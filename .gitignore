@@ -1,0 +1,41 @@
+# Local credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dependency and build output
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+frontend/dist-*/
+build/
+coverage/
+
+# 运行期数据：演示库与上传文件由启动时生成，不进入版本库
+backend/data/app.db
+backend/data/app.db-wal
+backend/data/app.db-shm
+backend/data/files/
+
+# Temporary document previews
+/.qa_*/
+/qa-original/
+/qa_page_*.png
+/check_*.png
+/report_qa*.pdf
+/qa_*.pdf
+
+# Editor and operating system temporary files
+~$*
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini
