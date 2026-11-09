@@ -5,7 +5,7 @@
   --v3-table:linear-gradient(160deg,#ffffffd1,#ffffff7a);
   --v3-tint:linear-gradient(160deg,#2f72c829,#2f72c814);
   --v3-primary:linear-gradient(135deg,#5c97d8,#2f72c8);
-  --v3-chip-bg:#ffffff59; --v3-chip-ink:#4a6274; --v3-cite-bg:#ffffff80;
+  --v3-chip-bg:#ffffff59; --v3-chip-ink:#4a6274; --v3-cite-bg:#ffffff80; --v3-hit-bg:#2f72c814;
   --v3-step-done-bg:#e6f2ec; --v3-step-todo-bg:#f1f4f8;
   --v3-input-bg:#ffffffb8; --v3-tab-bg:#ffffff59; --v3-btn-ghost-bg:#ffffffcc; --v3-ok-ink:#ffffff;
   --v3-r-card:16px; --v3-r-panel:20px; --v3-r-chip:14px; --v3-r-num:6px;
@@ -39,7 +39,7 @@
   --v3-glass:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
   --v3-table:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
   --v3-tint:linear-gradient(160deg,rgba(79,148,242,.16),rgba(79,148,242,.08));
-  --v3-chip-bg:rgba(255,255,255,.08); --v3-chip-ink:#c3cbd4; --v3-cite-bg:rgba(255,255,255,.08);
+  --v3-chip-bg:rgba(255,255,255,.08); --v3-chip-ink:#c3cbd4; --v3-cite-bg:rgba(255,255,255,.08); --v3-hit-bg:rgba(79,148,242,.16);
   --v3-step-done-bg:rgba(88,201,154,.15); --v3-step-todo-bg:rgba(255,255,255,.06);
   --v3-input-bg:rgba(255,255,255,.08); --v3-tab-bg:rgba(255,255,255,.06); --v3-btn-ghost-bg:rgba(255,255,255,.10); --v3-ok-ink:#052018;
 }
