@@ -5,12 +5,15 @@
   --v3-table:linear-gradient(160deg,#ffffffd1,#ffffff7a);
   --v3-tint:linear-gradient(160deg,#2f72c829,#2f72c814);
   --v3-primary:linear-gradient(135deg,#5c97d8,#2f72c8);
+  --v3-chip-bg:#ffffff59; --v3-chip-ink:#4a6274; --v3-cite-bg:#ffffff80;
+  --v3-step-done-bg:#e6f2ec; --v3-step-todo-bg:#f1f4f8;
+  --v3-input-bg:#ffffffb8; --v3-tab-bg:#ffffff59; --v3-btn-ghost-bg:#ffffffcc; --v3-ok-ink:#ffffff;
   --v3-r-card:16px; --v3-r-panel:20px; --v3-r-chip:14px; --v3-r-num:6px;
 }
 .v3-hero{display:flex;gap:24px;padding:26px;border-radius:var(--v3-r-panel);background:var(--v3-glass);align-items:center;}
 .v3-hero__lead{font-size:36px;font-weight:700;color:var(--v3-ink);}
 .v3-hero__rest{font-size:36px;font-weight:700;color:#7b93a8;}
-.v3-chip{display:inline-flex;gap:6px;align-items:center;height:28px;padding:0 12px;border-radius:var(--v3-r-chip);background:#ffffff59;font-size:11.5px;color:#4a6274;}
+.v3-chip{display:inline-flex;gap:6px;align-items:center;height:28px;padding:0 12px;border-radius:var(--v3-r-chip);background:var(--v3-chip-bg);font-size:11.5px;color:var(--v3-chip-ink);}
 .v3-card{border-radius:var(--v3-r-card);background:var(--v3-glass);padding:14px;}
 .v3-table{border-radius:var(--v3-r-panel);background:var(--v3-table);overflow:hidden;}
 .v3-table__row{display:grid;grid-template-columns:1fr 190px 86px;gap:12px;align-items:center;height:64px;padding:0 16px;border-bottom:1px solid #ffffff8c;}
@@ -22,10 +25,10 @@
 .v3-gauge__seg{flex:1;height:5px;border-radius:2px;background:var(--v3-track);}
 .v3-gauge__seg.is-on{background:var(--v3-accent);}
 .v3-stepnum{width:20px;height:20px;border-radius:var(--v3-r-num);display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:600;}
-.v3-stepnum.done{background:#e6f2ec;color:var(--v3-ok);}
+.v3-stepnum.done{background:var(--v3-step-done-bg);color:var(--v3-ok);}
 .v3-stepnum.cur{background:var(--v3-accent);color:#fff;}
-.v3-stepnum.todo{background:#f1f4f8;color:var(--v3-muted2);}
-.v3-cite{display:inline-flex;gap:5px;align-items:center;padding:2px 9px;border-radius:99px;background:#ffffff80;font-size:9.5px;color:var(--v3-soft);}
+.v3-stepnum.todo{background:var(--v3-step-todo-bg);color:var(--v3-muted2);}
+.v3-cite{display:inline-flex;gap:5px;align-items:center;padding:2px 9px;border-radius:99px;background:var(--v3-cite-bg);font-size:9.5px;color:var(--v3-soft);}
 .v3-suggest{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:var(--v3-r-card);background:var(--v3-tint);}
 
 /* 深色主题：只覆写 v3 变量与 hero 副色，v4 变量不受影响 */
@@ -36,5 +39,8 @@
   --v3-glass:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
   --v3-table:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
   --v3-tint:linear-gradient(160deg,rgba(79,148,242,.16),rgba(79,148,242,.08));
+  --v3-chip-bg:rgba(255,255,255,.08); --v3-chip-ink:#c3cbd4; --v3-cite-bg:rgba(255,255,255,.08);
+  --v3-step-done-bg:rgba(88,201,154,.15); --v3-step-todo-bg:rgba(255,255,255,.06);
+  --v3-input-bg:rgba(255,255,255,.08); --v3-tab-bg:rgba(255,255,255,.06); --v3-btn-ghost-bg:rgba(255,255,255,.10); --v3-ok-ink:#052018;
 }
 :root[data-theme="dark"] .v3-hero__rest{color:#98a2ac;}

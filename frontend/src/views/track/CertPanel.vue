@@ -22,7 +22,7 @@ const heatColor = (l: number) => l === 3 ? "var(--v3-accent)" : l === 2 ? "#2f72
     </div>
     <div class="v3-card" style="display:flex;flex-direction:column">
       <div v-for="c in d.checks" :key="c.name" style="display:flex;gap:11px;align-items:center;height:40px;border-bottom:1px solid #ffffff8c">
-        <span style="width:18px;height:18px;border-radius:6px;display:flex;align-items:center;justify-content:center" :style="{ background: c.done ? 'var(--v3-ok)' : '#ffffff99' }"><Check v-if="c.done" :size="11" color="#fff" /></span>
+        <span style="width:18px;height:18px;border-radius:6px;display:flex;align-items:center;justify-content:center" :style="{ background: c.done ? 'var(--v3-ok)' : '#ffffff99' }"><Check v-if="c.done" :size="11" style="color:var(--v3-ok-ink)" /></span>
         <span style="flex:1;font-size:12px" :style="{ color: c.done ? 'var(--v3-faint)' : 'var(--v3-ink)' }">{{ c.name }}</span>
         <span style="font-size:9.5px;color:var(--v3-faint)">{{ c.meta }}</span>
       </div>

@@ -10,7 +10,7 @@ const tabs = [ { key: "kaoyan", label: "考研" }, { key: "competition", label: 
 </script>
 <template>
   <div style="display:flex;flex-direction:column;gap:18px">
-    <div style="display:flex;gap:4px;padding:4px;border-radius:14px;background:#ffffff59;width:max-content">
+    <div style="display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--v3-tab-bg);width:max-content">
       <button v-for="t in tabs" :key="t.key" type="button" @click="router.push({ query: { tab: t.key } })"
         :style="{ height: '32px', padding: '0 14px', border: 0, borderRadius: '10px', fontSize: '12px', cursor: 'pointer', background: tab === t.key ? 'var(--v3-primary)' : 'transparent', color: tab === t.key ? '#fff' : 'var(--v3-soft)', fontWeight: tab === t.key ? 600 : 400 }">{{ t.label }}</button>
       <button type="button" disabled style="height:32px;padding:0 14px;border:0;background:transparent;color:var(--v3-faint);font-size:12px">保研 · 待开放</button>

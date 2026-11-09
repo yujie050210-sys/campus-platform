@@ -19,7 +19,7 @@ const flow = [ { name: "自查学分与绩点", det: "", state: "done" as const 
   <div v-if="data" style="display:flex;flex-direction:column;gap:22px">
     <div class="v3-hero">
       <div style="flex:1;display:flex;flex-direction:column;gap:13px">
-        <span style="font-size:10.5px;font-weight:600;color:#4a6274">毕业进度总览 <span style="color:var(--v3-muted2)">GRADUATION</span></span>
+        <span style="font-size:10.5px;font-weight:600;color:var(--v3-muted)">毕业进度总览 <span style="color:var(--v3-muted2)">GRADUATION</span></span>
         <span><span class="v3-hero__lead">还差 {{ data.items.filter(i => i.status !== "ok").length }} 项</span><span class="v3-hero__rest"> 达成毕业要求</span></span>
         <span style="display:flex;gap:8px">
           <span class="v3-chip">总学分 <b style="color:var(--v3-warn)">{{ data.credits[0] }}/{{ data.credits[1] }}</b></span>
