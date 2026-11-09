@@ -1,0 +1,25 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { loadKaoyan } from "../../mock/features";
+import SegmentGauge from "../../components/v3/SegmentGauge.vue";
+import StepList from "../../components/v3/StepList.vue";
+const d = ref<Awaited<ReturnType<typeof loadKaoyan>> | null>(null);
+onMounted(async () => { d.value = await loadKaoyan(); });
+const road = [ { name: "基础阶段", det: "教材过一遍 + 基础笔记", state: "done" as const }, { name: "强化阶段", det: "专题突破 + 习题册", state: "done" as const }, { name: "真题阶段", det: "近 15 年真题套卷 + 错题归因", state: "cur" as const }, { name: "冲刺阶段", det: "模拟卷 + 背诵押题", state: "todo" as const } ];
+</script>
+<template>
+  <div v-if="d" style="display:flex;flex-direction:column;gap:18px">
+    <div class="v3-hero">
+      <div style="flex:1"><span class="v3-hero__lead">{{ d.days }} 天</span><span class="v3-hero__rest"> 后初试 · {{ d.school }}</span></div>
+      <SegmentGauge :value="d.progress" label="复习进度" :count="`${d.done} / ${d.total} 任务完成`" />
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div v-for="s in d.subjects" :key="s.code" class="v3-card">
+        <span style="display:flex;gap:8px;align-items:center"><b style="padding:0 7px;height:20px;border-radius:6px;background:#2f72c81f;color:var(--v3-accent);font-size:9px">{{ s.code }}</b><span style="font-size:13.5px;font-weight:600;color:var(--v3-ink)">{{ s.name }}</span></span>
+        <span style="display:block;font-size:11.5px;color:var(--v3-muted);margin-top:6px">{{ s.scope }}</span>
+        <span style="display:block;font-size:11.5px;color:var(--v3-soft);margin-top:6px">{{ s.progress }}% · {{ s.source }}</span>
+      </div>
+    </div>
+    <div class="v3-card"><StepList :steps="road" /></div>
+  </div>
+</template>
