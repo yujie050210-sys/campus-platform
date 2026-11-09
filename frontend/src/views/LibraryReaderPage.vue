@@ -18,7 +18,7 @@ onMounted(async () => { doc.value = await loadReaderDoc(Number(route.params.docI
       <span style="display:flex;gap:8px;align-items:center">
         <b style="font-size:16px;color:var(--v3-ink)">{{ doc.title }}</b>
         <CiteChip :text="`v${doc.versionNo} · ${doc.publisher} · ${doc.effectiveAt} 生效`" />
-        <button type="button" style="border:0;background:#ffffff80;border-radius:99px;padding:2px 9px;font-size:9.5px;color:var(--v3-accent);cursor:pointer" @click="showDiff = !showDiff">版本差异</button>
+        <button type="button" style="border:0;background:var(--v3-cite-bg);border-radius:99px;padding:2px 9px;font-size:9.5px;color:var(--v3-accent);cursor:pointer" @click="showDiff = !showDiff">版本差异</button>
       </span>
       <VersionDiffCard v-if="showDiff" old-version="v0" :new-version="`v${doc.versionNo}`" :changes="demoVersionChanges" />
       <section v-for="s in doc.sections" :key="s.id" class="v3-card">
