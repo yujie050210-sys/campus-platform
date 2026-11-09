@@ -13,8 +13,8 @@ const showDiff = ref(false);
 onMounted(async () => { doc.value = await loadReaderDoc(Number(route.params.docId)); });
 </script>
 <template>
-  <div v-if="doc" style="display:flex;gap:18px;align-items:flex-start">
-    <div style="flex:1;display:flex;flex-direction:column;gap:14px">
+  <div v-if="doc" style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start">
+    <div style="flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:14px">
       <span style="display:flex;gap:8px;align-items:center">
         <b style="font-size:16px;color:var(--v3-ink)">{{ doc.title }}</b>
         <CiteChip :text="`v${doc.versionNo} · ${doc.publisher} · ${doc.effectiveAt} 生效`" />

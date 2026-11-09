@@ -11,6 +11,7 @@ import {
   BookOpen,
   CalendarCheck2,
   CalendarRange,
+  ClipboardList,
   Command,
   GraduationCap,
   Languages,
@@ -59,6 +60,7 @@ const adminNav: NavItem[] = [
   { label: "管理概览", to: "/admin/overview", icon: CalendarCheck2 },
   { label: "知识文档", to: "/admin/documents", icon: BookOpen },
   { label: "构建任务", to: "/admin/tasks", icon: ListChecks },
+  { label: "知识缺口", to: "/admin/knowledge-gaps", icon: ClipboardList },
   { label: "问答记录", to: "/admin/messages", icon: MessagesSquare },
   { label: "用户反馈", to: "/admin/feedback", icon: Bell },
   { label: "聊天治理", to: "/admin/chat-reports", icon: LineChart },
@@ -87,6 +89,7 @@ const sectionName = computed(() => {
     if (name.startsWith("admin-message")) return "问答记录";
     if (name === "admin-feedback") return "用户反馈";
     if (name.startsWith("admin-chat")) return "聊天治理";
+    if (name === "admin-knowledge-gaps") return "知识缺口";
     if (name === "password") return "设置";
     return "管理概览";
   }

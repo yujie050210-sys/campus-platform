@@ -13,6 +13,7 @@ const road = [ { name: "基础阶段", det: "教材过一遍 + 基础笔记", st
       <div style="flex:1"><span class="v3-hero__lead">{{ d.days }} 天</span><span class="v3-hero__rest"> 后初试 · {{ d.school }}</span></div>
       <SegmentGauge :value="d.progress" label="复习进度" :count="`${d.done} / ${d.total} 任务完成`" />
     </div>
+    <RouterLink to="/track/compare" style="display:inline-flex;align-items:center;align-self:flex-start;height:30px;padding:0 12px;border-radius:99px;background:var(--v3-cite-bg);color:var(--v3-accent);font-size:11.5px;text-decoration:none;white-space:nowrap">选校对比：复试线 / 报录比 / 专业课</RouterLink>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div v-for="s in d.subjects" :key="s.code" class="v3-card">
         <span style="display:flex;gap:8px;align-items:center"><b style="padding:0 7px;height:20px;border-radius:6px;background:#2f72c81f;color:var(--v3-accent);font-size:9px">{{ s.code }}</b><span style="font-size:13.5px;font-weight:600;color:var(--v3-ink)">{{ s.name }}</span></span>
