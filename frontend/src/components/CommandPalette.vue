@@ -1,0 +1,477 @@
+<script setup lang="ts">
+/**
+ * 全局命令面板：⌘K / Ctrl+K 唤起。
+ * 两种用途：
+ * 1. 跳转与动作（页面导航、开始专注、切换主题、重置演示数据）；
+ * 2. 一句话速记 —— 输入里带日期/时间/时长就解析成待办，先存本地，后端接口后补。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import {
+  BookOpen,
+  CalendarDays,
+  CornerDownLeft,
+  LayoutGrid,
+  Library,
+  MessageSquare,
+  Moon,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Sun,
+  Timer,
+} from "lucide-vue-next";
+import { addCapture, parseCapture, resetDemo, weekdayLabel } from "../mock/store";
+import { useTheme } from "../stores/theme";
+
+const router = useRouter();
+const theme = useTheme();
+
+const open = ref(false);
+const query = ref("");
+const active = ref(0);
+const inputRef = ref<HTMLInputElement | null>(null);
+const panelRef = ref<HTMLElement | null>(null);
+const savedTip = ref("");
+/** 打开前的焦点元素：关闭后归还，避免焦点掉到 body */
+let lastActive: HTMLElement | null = null;
+/** 选中条目切页时置 true：这一路不归还焦点（否则会在 180ms 后把焦点从新页标题抢回触发按钮） */
+let skipRestore = false;
+
+type Item = {
+  id: string;
+  label: string;
+  hint: string;
+  icon: typeof Search;
+  run: () => void;
+};
+
+const parsed = computed(() => parseCapture(query.value));
+
+const navigations: Item[] = [
+  { id: "today", label: "今日学习", hint: "任务、打卡、专注", icon: LayoutGrid, run: () => go("/today") },
+  { id: "schedule", label: "本周安排", hint: "周视图 · 拖拽改期", icon: CalendarDays, run: () => go("/schedule") },
+  { id: "plans", label: "学习计划", hint: "计划与进度", icon: BookOpen, run: () => go("/plans") },
+  { id: "library", label: "学习资料", hint: "个人与校园资料", icon: Library, run: () => go("/library") },
+  { id: "assistant", label: "AI 助手", hint: "带来源的回答", icon: Sparkles, run: () => go("/assistant") },
+  { id: "community", label: "学习交流", hint: "实时聊天室", icon: MessageSquare, run: () => go("/community") },
+  { id: "insights", label: "学习记录", hint: "统计与复盘", icon: Timer, run: () => go("/insights") },
+  { id: "design", label: "设计系统", hint: "令牌与组件预览", icon: LayoutGrid, run: () => go("/design") },
+];
+
+const actions: Item[] = [
+  {
+    id: "theme",
+    label: theme.resolved.value === "dark" ? "切换到浅色" : "切换到深色",
+    hint: "外观",
+    icon: theme.resolved.value === "dark" ? Sun : Moon,
+    run: () => {
+      theme.toggleTheme();
+      close();
+    },
+  },
+  {
+    id: "focus",
+    label: "开始 25 分钟专注",
+    hint: "计时",
+    icon: Timer,
+    run: () => go("/focus?minutes=25"),
+  },
+  {
+    id: "reset",
+    label: "重置本地演示数据",
+    hint: "速记与拖拽草稿",
+    icon: RotateCcw,
+    run: () => {
+      resetDemo();
+      savedTip.value = "本地演示数据已重置";
+      window.setTimeout(() => (savedTip.value = ""), 1800);
+    },
+  },
+];
+
+const items = computed<Item[]>(() => {
+  const keyword = query.value.trim();
+  const pool = [...navigations, ...actions];
+  const matched = keyword ? pool.filter((item) => item.label.includes(keyword) || item.hint.includes(keyword)) : pool;
+  if (keyword && parsed.value.matched) {
+    const capture: Item = {
+      id: "capture",
+      label: `记录「${parsed.value.title}」`,
+      hint: `${parsed.value.date} ${weekdayLabel(parsed.value.date)}${parsed.value.clock ? ` ${parsed.value.clock}` : ""} · ${parsed.value.minutes} 分钟`,
+      icon: Plus,
+      run: () => {
+        const created = addCapture(parsed.value);
+        savedTip.value = `已加入待办：${created.date} · ${created.minutes} 分钟（本地草稿）`;
+        query.value = "";
+        window.setTimeout(() => (savedTip.value = ""), 2400);
+      },
+    };
+    return [capture, ...matched];
+  }
+  return matched;
+});
+
+watch(query, () => {
+  active.value = 0;
+});
+
+function go(path: string) {
+  // 选中条目会切页：这一路不要归还焦点，焦点归新页标题（见 AppShell.onPageEnter）
+  skipRestore = true;
+  close();
+  void router.push(path);
+}
+
+function openPalette() {
+  if (!open.value) lastActive = document.activeElement as HTMLElement | null;
+  skipRestore = false;
+  open.value = true;
+  query.value = "";
+  active.value = 0;
+  void nextTick(() => inputRef.value?.focus());
+}
+
+function close() {
+  open.value = false;
+}
+
+/** 焦点归还：等面板真正离场（@after-leave）后再还，避免还进 aria-modal 还没摘掉的树里 */
+function restoreFocus() {
+  const target = lastActive;
+  lastActive = null;
+  if (skipRestore) {
+    skipRestore = false;
+    return;
+  }
+  if (target && document.contains(target)) target.focus({ preventScroll: true });
+}
+
+/** 面板内 Tab / Shift+Tab 循环（3 行逻辑，不引依赖；只取 DOM 更新后的可见节点） */
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.key !== "Tab") return;
+  const panel = panelRef.value;
+  if (!panel) return;
+  const nodes = Array.from(
+    panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((node) => node.getClientRects().length > 0);
+  if (!nodes.length) return;
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function submit() {
+  const item = items.value[active.value];
+  if (item) item.run();
+}
+
+function move(step: number) {
+  if (!items.value.length) return;
+  active.value = (active.value + step + items.value.length) % items.value.length;
+}
+
+function onKeydown(event: KeyboardEvent) {
+  const isCombo = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+  if (isCombo) {
+    event.preventDefault();
+    open.value ? close() : openPalette();
+    return;
+  }
+  if (!open.value) return;
+  if (event.key === "Escape") close();
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    move(1);
+  }
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    move(-1);
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    submit();
+  }
+}
+
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+
+defineExpose({ openPalette });
+</script>
+
+<template>
+  <Teleport to="body">
+    <Transition name="palette" @after-leave="restoreFocus">
+      <div v-if="open" class="palette-layer" @click.self="close">
+        <div
+          ref="panelRef"
+          class="palette"
+          role="dialog"
+          aria-modal="true"
+          aria-label="命令面板"
+          @keydown="onPanelKeydown"
+        >
+          <div class="palette__input">
+            <Search :size="17" class="palette__icon" />
+            <input
+              ref="inputRef"
+              v-model="query"
+              type="text"
+              placeholder="跳转、执行动作，或写「明天 19:00 复习线代 45 分钟」"
+              spellcheck="false"
+            />
+            <kbd>ESC</kbd>
+          </div>
+
+          <p v-if="savedTip" class="palette__tip">{{ savedTip }}</p>
+
+          <ul class="palette__list">
+            <li v-for="(item, index) in items" :key="item.id">
+              <button
+                type="button"
+                class="row"
+                :class="{ active: index === active }"
+                @mouseenter="active = index"
+                @click="item.run()"
+              >
+                <component :is="item.icon" :size="15" class="row__icon" />
+                <span class="row__label">{{ item.label }}</span>
+                <span class="row__hint">{{ item.hint }}</span>
+                <CornerDownLeft v-if="index === active" :size="13" class="row__enter" />
+              </button>
+            </li>
+            <li v-if="!items.length" class="palette__empty">
+              没有匹配项。试着输入「明天」「45 分钟」这类关键词。
+            </li>
+          </ul>
+
+          <footer class="palette__foot">
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span><kbd>↵</kbd> 执行</span>
+            <span class="grow" />
+            <span class="muted">速记结果先存本地，接口就绪后自动同步</span>
+          </footer>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<style scoped>
+.palette-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: rgba(0, 0, 0, 0.32);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 16px 16px;
+}
+
+/* 模糊层必须是无子元素的伪元素：面板要做 transform（§9.5-1）。
+   放在 .palette-layer 本体上会让面板的 translateY + scale 命中「后代」一侧。 */
+.palette-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.palette {
+  position: relative;
+  z-index: 1;
+  width: min(640px, 100%);
+  background-color: var(--color-card);
+  border: 1px solid var(--color-hairline);
+  border-radius: 18px;
+  box-shadow: var(--product-shadow);
+  overflow: hidden;
+  /* 常驻 transition：进场 280ms / 退场在 .palette-leave-active 里压到 180ms。
+     不能写在 -enter-active 上——遮罩 160ms 结束时 Vue 会摘掉 enter-active，
+     面板的过渡会被打断成跳变。 */
+  transition:
+    opacity var(--dur-slow) var(--ease-enter),
+    transform var(--dur-slow) var(--ease-enter);
+}
+
+.palette__input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.palette__icon {
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+
+.palette__input input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 16px;
+  color: var(--color-ink);
+}
+
+.palette__input input::placeholder {
+  color: var(--color-muted);
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--color-parchment);
+  color: var(--color-muted);
+  border: 1px solid var(--color-hairline);
+}
+
+.palette__tip {
+  margin: 10px 18px 0;
+  font-size: 12px;
+  color: var(--color-success);
+  background: var(--color-success-bg);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.palette__list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--color-body);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.row.active {
+  background-color: var(--color-parchment);
+}
+
+.row__icon {
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+
+.row__label {
+  font-size: 14px;
+  color: var(--color-ink);
+}
+
+.row__hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+
+.row__enter {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.palette__empty {
+  padding: 18px 14px;
+  font-size: 13px;
+  color: var(--color-muted);
+  list-style: none;
+}
+
+.palette__foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--color-divider);
+  font-size: 11px;
+  color: var(--color-muted);
+  background: var(--color-pearl);
+}
+
+.palette__foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.palette__foot .grow {
+  flex: 1;
+}
+
+.palette-enter-active {
+  transition: opacity 160ms var(--ease-standard);
+}
+
+.palette-leave-active {
+  transition: opacity 180ms var(--ease-exit);
+}
+
+.palette-enter-from,
+.palette-leave-to {
+  opacity: 0;
+}
+
+/* 进场：位移 + 缩放（m-panel 语义）；退场只 opacity（消失的东西不需要位移） */
+.palette-enter-from .palette {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--shift-md))) scale(var(--enter-scale));
+}
+
+.palette-leave-to .palette {
+  opacity: 0;
+}
+
+.palette-leave-active .palette {
+  transition-timing-function: var(--ease-exit);
+  transition-duration: 180ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-enter-from .palette {
+    transform: none;
+  }
+}
+
+@media (max-width: 734px) {
+  .palette-layer {
+    padding-top: 8vh;
+  }
+  .row__hint {
+    display: none;
+  }
+}
+</style>

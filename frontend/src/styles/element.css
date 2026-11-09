@@ -1,0 +1,145 @@
+:root {
+  --el-color-primary: #0066cc;
+  --el-color-primary-light-3: #4a94dd;
+  --el-color-primary-light-5: #80b3e8;
+  --el-color-primary-light-7: #b3d1f2;
+  --el-color-primary-light-8: #cce0f6;
+  --el-color-primary-light-9: #e6f0fb;
+  --el-color-primary-dark-2: #0052a3;
+  --el-font-family: var(--font-text);
+  --el-text-color-primary: #1d1d1f;
+  --el-text-color-regular: #1d1d1f;
+  --el-border-color: #e0e0e0;
+  --el-border-color-light: #f0f0f0;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-box-shadow-light: 0 8px 30px rgba(0, 0, 0, 0.08);
+}
+
+.el-dialog {
+  border-radius: 18px;
+  padding: 24px 24px 18px;
+}
+
+.el-dialog__header {
+  padding: 0 0 12px;
+  margin-right: 0;
+}
+
+.el-dialog__title {
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.el-dialog__body {
+  padding: 4px 0 8px;
+  font-size: 14px;
+}
+
+.el-dialog__footer {
+  padding: 12px 0 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 遮罩虚化挪到无子元素的伪元素上：Element Plus 的 dialog-fade 对
+   .el-overlay-dialog 做 translateY，如果 blur 还在 .el-overlay 本体上，
+   就命中「磨砂元素的后代做 transform」这条禁忌（docs/动效设计规范.md §9.5-1）。
+   .el-overlay-dialog 是 position: fixed，DOM 顺序在后，天然画在伪元素之上。 */
+.el-overlay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+/* 浮层时长对齐 m-panel：进 280ms / 退 200ms（不改结构，只覆盖时长） */
+.dialog-fade-enter-active,
+.dialog-fade-enter-active .el-overlay-dialog {
+  animation-duration: 280ms;
+}
+
+.dialog-fade-leave-active,
+.dialog-fade-leave-active .el-overlay-dialog {
+  animation-duration: 200ms;
+}
+
+.el-message {
+  border-radius: 999px;
+  border: 1px solid var(--color-hairline);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
+}
+
+.el-message__content {
+  font-size: 13px;
+}
+
+/* ================= 深色主题：Element Plus 浮层 =================
+   对话框、消息条默认使用 --el-bg-color 白底，暗色下必须显式改写。 */
+:root[data-theme="dark"] {
+  --el-color-primary: #4f94f2;
+  --el-color-primary-light-3: #6fa9f5;
+  --el-color-primary-light-5: #8fc3f7;
+  --el-color-primary-light-7: rgba(79, 148, 242, 0.50);
+  --el-color-primary-light-8: rgba(79, 148, 242, 0.35);
+  --el-color-primary-light-9: rgba(79, 148, 242, 0.18);
+  --el-color-primary-dark-2: #3d7cd8;
+
+  --el-bg-color: #0b0d10;
+  --el-bg-color-overlay: #0b0d10;
+  --el-bg-color-page: #050607;
+  --el-text-color-primary: #f1f4f7;
+  --el-text-color-regular: #c3cbd4;
+  --el-text-color-secondary: #98a2ac;
+  --el-text-color-placeholder: #76818d;
+  --el-border-color: rgba(255, 255, 255, 0.14);
+  --el-border-color-light: rgba(255, 255, 255, 0.08);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
+  --el-fill-color-blank: rgba(255, 255, 255, 0.04);
+  --el-fill-color-light: rgba(255, 255, 255, 0.05);
+  --el-mask-color: rgba(0, 0, 0, 0.66);
+  --el-box-shadow-light: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="dark"] .el-dialog {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 55%),
+    #0b0d10;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-theme="dark"] .el-dialog__title {
+  color: var(--v4-ink);
+}
+
+:root[data-theme="dark"] .el-dialog__body {
+  color: var(--v4-ink-soft);
+}
+
+:root[data-theme="dark"] .el-dialog__headerbtn .el-dialog__close {
+  color: #98a2ac;
+}
+
+:root[data-theme="dark"] .el-dialog__headerbtn:hover .el-dialog__close {
+  color: #f1f4f7;
+}
+
+:root[data-theme="dark"] .el-overlay {
+  background-color: rgba(0, 0, 0, 0.66);
+}
+
+:root[data-theme="dark"] .el-message {
+  background: #101419;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.50);
+}
+
+:root[data-theme="dark"] .el-message__content {
+  color: #f1f4f7;
+}

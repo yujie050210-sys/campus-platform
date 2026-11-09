@@ -1,0 +1,220 @@
+/* 设计令牌 · 今日学习时刻表 V4
+   来源：pen 稿「今日学习 · 时刻表 V4」（ink #20364B / accent #2F72C8 / 白蓝柔光玻璃）
+   旧令牌名全部保留为语义别名，管理端与既有组件不需要改类名。 */
+:root {
+  /* ---- V4 基础色 ---- */
+  --v4-accent: #2f72c8;
+  --v4-accent-deep: #22599f;
+  --v4-accent-light: #5c97d8;
+  --v4-accent-soft: rgba(47, 114, 200, 0.12);
+  --v4-accent-line: rgba(47, 114, 200, 0.24);
+  --v4-ink: #20364b;
+  --v4-ink-soft: #496074;
+  --v4-ink-muted: #5d7488;
+  --v4-ink-faint: #7e93a6;
+  --v4-rule: rgba(81, 108, 133, 0.16);
+  --v4-rule-light: rgba(81, 108, 133, 0.09);
+
+  --v4-stage: #c9ddef;
+  --v4-stage-top: #cfe2f2;
+  --v4-stage-bottom: #c3d9ec;
+  --v4-glow-core: #ffffff;
+  --v4-glow-core-mid: rgba(241, 248, 254, 0.5);
+  --v4-glow-a: rgba(143, 184, 222, 0.66);
+  --v4-glow-b: rgba(127, 169, 210, 0.62);
+  --v4-glass: rgba(255, 255, 255, 0.70);
+  --v4-glass-strong: rgba(255, 255, 255, 0.78);
+  --v4-glass-weak: rgba(255, 255, 255, 0.50);
+  --v4-glass-stroke: rgba(255, 255, 255, 0.84);
+  --v4-glass-highlight: rgba(255, 255, 255, 0.95);
+
+  --v4-shadow-window: 0 24px 64px rgba(30, 69, 108, 0.24);
+  --v4-shadow-panel: 0 10px 28px rgba(43, 82, 117, 0.08);
+  --v4-shadow-lift: 0 14px 34px rgba(43, 82, 117, 0.14);
+  --v4-shadow-accent: 0 6px 14px rgba(47, 114, 200, 0.30);
+
+  --v4-radius-window: 26px;
+  --v4-radius-panel: 20px;
+  --v4-radius-card: 18px;
+  --v4-radius-ticket: 12px;
+  --v4-radius-item: 10px;
+
+  /* ---- 语义别名（旧代码依赖） ---- */
+  --color-primary: var(--v4-accent);
+  --color-primary-focus: #1f5fae;
+  --color-primary-hover: var(--v4-accent-deep);
+  --color-primary-on-dark: #8fc3f7;
+  --color-ink: var(--v4-ink);
+  --color-body: #2c4257;
+  --color-body-muted: #c3d6e6;
+  --color-muted: var(--v4-ink-muted);
+  --color-muted-80: var(--v4-ink-soft);
+
+  --color-canvas: #dcebf8;
+  --color-card: var(--v4-glass);
+  --color-parchment: rgba(255, 255, 255, 0.4);
+  --color-pearl: rgba(255, 255, 255, 0.55);
+  --color-tile: #1c3a56;
+  --color-tile-2: #224663;
+  --color-tile-3: #17324b;
+  --color-black: #0b1a29;
+
+  --color-hairline: var(--v4-rule);
+  --color-divider: var(--v4-rule-light);
+  --color-chip: rgba(81, 108, 133, 0.24);
+
+  --color-success: #2c7a5b;
+  --color-success-bg: rgba(44, 122, 91, 0.10);
+  --color-warning: #96660f;
+  --color-warning-bg: rgba(196, 143, 44, 0.14);
+  --color-danger: #b4473f;
+  --color-danger-bg: rgba(196, 80, 74, 0.10);
+  --color-info: #2f72c8;
+  --color-info-bg: rgba(47, 114, 200, 0.09);
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: var(--v4-radius-card);
+  --radius-pill: 9999px;
+
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 20px;
+  --space-xl: 28px;
+  --space-xxl: 40px;
+  --space-section: 56px;
+
+  --nav-height: 44px;
+  --subnav-height: 52px;
+  --content-max: 1280px;
+  --reading-max: 768px;
+
+  --font-display: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", Inter, sans-serif;
+  --font-text: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", Inter, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, "JetBrains Mono", Consolas, monospace;
+
+  --nav-frost: rgba(246, 251, 255, 0.82);
+  --nav-frost-border: rgba(81, 108, 133, 0.12);
+
+  --product-shadow: var(--v4-shadow-window);
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* ---- 动效：时长阶梯 ---- */
+  --dur-instant: 90ms;
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+  --dur-slow: 280ms;
+  --dur-deliberate: 400ms;
+  --dur-ceiling: 520ms;
+
+  --ease-standard: var(--ease);
+  --ease-enter: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 0.9, 0.4);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  --shift-xs: 2px;
+  --shift-sm: 4px;
+  --shift-md: 8px;
+  --shift-lg: 12px;
+  --shift-ceiling: 16px;
+
+  --press-scale: 0.97;
+  --press-scale-sm: 0.94;
+  --enter-scale: 0.98;
+  --scale-ceiling: 1.02;
+
+  --stagger: 24ms;
+
+  --motion-bloom-alpha: 0.16;
+  --motion-hairline-glow: 0;
+  --color-control-border: #7b93a8;
+
+  --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 42%);
+  --ambient-blue: rgba(47, 114, 200, 0.18);
+  --ambient-blue-light: rgba(47, 114, 200, 0.08);
+
+  color-scheme: light;
+}
+
+/* 深色主题：白蓝玻璃换成深海军蓝玻璃，只覆盖语义变量 */
+:root[data-theme="dark"] {
+  /* 暗色场景取自 pen 帧「今日学习 · 时刻表 V4 · 暗色」(vtD7a) / 「登录 · … · 暗色」(rKRrX) */
+  --v4-accent: #4f94f2;
+  --v4-accent-deep: #3d7cd8;
+  --v4-accent-light: #6fa9f5;
+  --v4-accent-soft: rgba(79, 148, 242, 0.12);
+  --v4-accent-line: rgba(79, 148, 242, 0.35);
+  --v4-ink: #f1f4f7;
+  --v4-ink-soft: #c3cbd4;
+  --v4-ink-muted: #98a2ac;
+  --v4-ink-faint: #76818d;
+  --v4-rule: rgba(255, 255, 255, 0.09);
+  --v4-rule-light: rgba(255, 255, 255, 0.05);
+
+  --v4-stage: #050607;
+  --v4-stage-top: #000000;
+  --v4-stage-bottom: #050607;
+  --v4-glow-core: rgba(255, 255, 255, 0);
+  --v4-glow-core-mid: rgba(0, 0, 0, 0);
+  --v4-glow-a: rgba(79, 148, 242, 0.03);
+  --v4-glow-b: rgba(79, 148, 242, 0.02);
+  --v4-glass: rgba(255, 255, 255, 0.02);
+  --v4-glass-strong: rgba(255, 255, 255, 0.06);
+  --v4-glass-weak: rgba(255, 255, 255, 0.02);
+  --v4-glass-stroke: rgba(255, 255, 255, 0.16);
+  --v4-glass-highlight: rgba(255, 255, 255, 0.35);
+
+  --v4-shadow-window: 0 24px 70px rgba(0, 0, 0, 0.80);
+  --v4-shadow-panel: 0 10px 28px rgba(0, 0, 0, 0.40);
+  --v4-shadow-lift: 0 16px 36px rgba(0, 0, 0, 0.48);
+  --v4-shadow-accent: 0 5px 12px rgba(47, 114, 200, 0.35);
+
+  --color-primary: var(--v4-accent);
+  --color-primary-focus: #6fa9f5;
+  --color-primary-hover: #6fa9f5;
+  --color-primary-on-dark: #8fc3f7;
+  --color-ink: var(--v4-ink);
+  --color-body: #dce3ea;
+  --color-body-muted: #98a2ac;
+  --color-muted: var(--v4-ink-muted);
+  --color-muted-80: var(--v4-ink-soft);
+
+  --color-canvas: #050607;
+  --color-card: var(--v4-glass);
+  --color-parchment: rgba(255, 255, 255, 0.04);
+  --color-pearl: rgba(255, 255, 255, 0.05);
+  --color-tile: #0a0c0f;
+  --color-tile-2: #101318;
+  --color-tile-3: #07090b;
+  --color-black: #000000;
+
+  --color-hairline: var(--v4-rule);
+  --color-divider: var(--v4-rule-light);
+  --color-chip: rgba(255, 255, 255, 0.14);
+
+  --color-success: #58c99a;
+  --color-success-bg: rgba(88, 201, 154, 0.12);
+  --color-warning: #e8bd6a;
+  --color-warning-bg: rgba(232, 189, 106, 0.12);
+  --color-danger: #f08b83;
+  --color-danger-bg: rgba(240, 139, 131, 0.12);
+  --color-info: #8fc3f7;
+  --color-info-bg: rgba(79, 148, 242, 0.12);
+
+  --nav-frost: rgba(5, 6, 7, 0.86);
+  --nav-frost-border: rgba(255, 255, 255, 0.08);
+
+  --motion-bloom-alpha: 0.30;
+  --motion-hairline-glow: 1;
+  --color-control-border: #6b7681;
+
+  --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 42%);
+  --ambient-blue: rgba(79, 148, 242, 0.16);
+  --ambient-blue-light: rgba(79, 148, 242, 0.08);
+
+  color-scheme: dark;
+}
+
