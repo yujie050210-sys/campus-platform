@@ -525,3 +525,9 @@ git commit -m "fix(frontend): polish F1 increment-2 after browser walkthrough"
 - 类型一致：ReaderDoc/GapRow 复用 demo.ts；reader.ts loader 签名与页面消费一致。
 - 无占位符：所有代码步实码。
 - 增量1+增量2 合计覆盖 spec F1 全部页面；F2-F4 与真实后端不在本两计划范围（spec 已声明后置）。
+
+### 终审对账补充（post-review reconciliation）
+
+- 阅读器在 正文 + 引用高亮 之外补了 目录（锚点 TOC）：各 section 带 `:id`，标题下方目录锚链到对应小节，满足 spec §4 的 正文 + 目录 + 引用高亮。
+- 管理端缺口表列按 Task 1 的 `GapRow`（问题/被问/拒答/最近/建议）落地，这是 spec §4 示例字段（频次/状态/指派）的细化；状态/指派属管理流转能力，延后 F2。
+- 本条为终审后的对账记录，不构成新增需求，也不改变既有验收口径。

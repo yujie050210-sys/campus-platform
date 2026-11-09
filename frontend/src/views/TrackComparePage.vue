@@ -7,7 +7,6 @@ onMounted(async () => { schools.value = await loadSchools(); });
 <template>
   <div style="display:flex;flex-direction:column;gap:10px">
     <div style="display:flex;align-items:center;gap:8px">
-      <b style="font-size:13.5px;color:var(--v3-ink)">选校对比</b>
       <span style="padding:1px 8px;border-radius:99px;background:var(--v3-cite-bg);font-size:10px;color:var(--v3-ink)">演示模型</span>
       <span style="font-size:10.5px;color:var(--v3-muted2)">复试线/报录比为虚构数据，仅作功能演示</span>
     </div>

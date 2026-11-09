@@ -13,6 +13,8 @@ describe("LibraryReaderPage", () => {
     const w = mount(LibraryReaderPage, { global: { plugins: [router], stubs: { Teleport: true } } });
     await new Promise((r) => setTimeout(r, 0));
     expect(w.text()).toContain("学籍管理规定");
+    expect(w.text()).toContain("目录");
+    expect(w.findAll('a[href^="#"]')).toHaveLength(2);
     await w.find("[data-hit]").trigger("click");
     expect(w.text()).toContain("生效");
 
