@@ -3,7 +3,13 @@ import { mount } from "@vue/test-utils";
 import { createRouter, createMemoryHistory } from "vue-router";
 import TrackPage from "./TrackPage.vue";
 
-const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/track", name: "track", component: TrackPage }] });
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [
+    { path: "/track", name: "track", component: TrackPage },
+    { path: "/track/compare", name: "track-compare", component: { template: "<div />" } },
+  ],
+});
 
 describe("TrackPage hub", () => {
   it("defaults to kaoyan and switches to cert via query", async () => {
