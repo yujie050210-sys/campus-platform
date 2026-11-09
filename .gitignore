@@ -24,6 +24,11 @@ backend/data/app.db-wal
 backend/data/app.db-shm
 backend/data/files/
 
+# Local assistant caches, browser profiles and SDD scratch
+.workbuddy/
+.superpowers/
+tools/.edge-*/
+
 # Temporary document previews
 /.qa_*/
 /qa-original/
