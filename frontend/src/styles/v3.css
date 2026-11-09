@@ -27,3 +27,14 @@
 .v3-stepnum.todo{background:#f1f4f8;color:var(--v3-muted2);}
 .v3-cite{display:inline-flex;gap:5px;align-items:center;padding:2px 9px;border-radius:99px;background:#ffffff80;font-size:9.5px;color:var(--v3-soft);}
 .v3-suggest{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:var(--v3-r-card);background:var(--v3-tint);}
+
+/* 深色主题：只覆写 v3 变量与 hero 副色，v4 变量不受影响 */
+:root[data-theme="dark"] {
+  --v3-ink:#f1f4f7; --v3-soft:#c3cbd4; --v3-muted:#98a2ac; --v3-muted2:#98a2ac; --v3-faint:#76818d;
+  --v3-accent:#4f94f2; --v3-deep:#7db4f7; --v3-ok:#5ec99a; --v3-warn:#e0b25e; --v3-warn2:#e6bd6d;
+  --v3-track:rgba(255,255,255,.10);
+  --v3-glass:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+  --v3-table:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+  --v3-tint:linear-gradient(160deg,rgba(79,148,242,.16),rgba(79,148,242,.08));
+}
+:root[data-theme="dark"] .v3-hero__rest{color:#98a2ac;}

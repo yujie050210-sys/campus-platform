@@ -7,4 +7,9 @@ describe("F1 increment-1 routes", () => {
     expect(router.resolve("/track").name).toBe("track");
     expect(router.resolve("/services").name).toBe("services");
   });
+  it("rail only where panels teleport: graduation on, track/services off", () => {
+    expect(router.resolve("/graduation").meta.rail).toBe(true);
+    expect(router.resolve("/track").meta.rail).toBe(false);
+    expect(router.resolve("/services").meta.rail).toBe(false);
+  });
 });

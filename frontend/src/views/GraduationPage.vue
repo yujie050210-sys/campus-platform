@@ -33,7 +33,7 @@ const flow = [ { name: "自查学分与绩点", det: "", state: "done" as const 
         <span><span style="display:block;font-size:13.5px;font-weight:600;color:var(--v3-ink)">{{ i.name }}</span><span style="font-size:11.5px;color:var(--v3-muted)">{{ i.detail }}</span></span>
         <span style="font-size:11.5px;color:var(--v3-soft);text-align:right">{{ i.current }}</span>
         <span style="font-size:11.5px;font-weight:600" :style="{ color: statusColor(i.status) }">{{ statusText(i.status) }}</span>
-        <CiteChip :text="i.sourceRef" />
+        <span :title="i.sourceRef" style="display:block;max-width:24px;overflow:hidden;white-space:nowrap"><CiteChip :text="i.sourceRef" /></span>
       </div>
     </div>
     <Teleport to="#app-rail">
