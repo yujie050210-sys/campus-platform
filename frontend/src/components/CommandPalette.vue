@@ -3,7 +3,8 @@
  * 全局命令面板：⌘K / Ctrl+K 唤起。
  * 两种用途：
  * 1. 跳转与动作（页面导航、开始专注、切换主题、重置演示数据）；
- * 2. 一句话速记 —— 输入里带日期/时间/时长就解析成待办，先存本地，后端接口后补。
+ * 2. 一句话速记 —— 输入里带日期/时间/时长就解析成待办，直接 POST /tasks。
+ *    旧版本地草稿不自动导入，只在面板里提供人工确认入口。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -11,6 +12,7 @@ import {
   BookOpen,
   CalendarDays,
   CornerDownLeft,
+  GraduationCap,
   LayoutGrid,
   Library,
   MessageSquare,
@@ -18,11 +20,15 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Settings,
+  Shield,
   Sparkles,
   Sun,
   Timer,
 } from "lucide-vue-next";
-import { addCapture, parseCapture, resetDemo, weekdayLabel } from "../mock/store";
+import { api, ApiError, newIdempotencyKey } from "../api/client";
+import type { Task } from "../api/types";
+import { demoState, parseCapture, removeCapture, resetDemo, weekdayLabel } from "../mock/store";
 import { useTheme } from "../stores/theme";
 
 const router = useRouter();
@@ -34,20 +40,108 @@ const active = ref(0);
 const inputRef = ref<HTMLInputElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const savedTip = ref("");
+/** 速记提交失败 / 草稿导入失败的可见提示。 */
+const captureError = ref("");
+const captureBusy = ref(false);
+const importing = ref(false);
 /** 打开前的焦点元素：关闭后归还，避免焦点掉到 body */
 let lastActive: HTMLElement | null = null;
 /** 选中条目切页时置 true：这一路不归还焦点（否则会在 180ms 后把焦点从新页标题抢回触发按钮） */
 let skipRestore = false;
+/** 失败重试复用同一 key：同一份解析结果不会重复建任务。 */
+let captureKey: string | null = null;
+let captureSignature = "";
 
 type Item = {
   id: string;
   label: string;
   hint: string;
   icon: typeof Search;
-  run: () => void;
+  run: () => void | Promise<void>;
 };
 
 const parsed = computed(() => parseCapture(query.value));
+
+function signatureOf(): string {
+  const p = parsed.value;
+  return JSON.stringify([p.title, p.date, p.minutes, p.clock]);
+}
+
+function clearTipLater(ms = 2400) {
+  window.setTimeout(() => (savedTip.value = ""), ms);
+}
+
+/** 速记 → POST /tasks；成功后立即离开本地草稿路径。 */
+async function submitCapture() {
+  if (captureBusy.value) return;
+  const p = parsed.value;
+  if (!p.matched) return;
+
+  const signature = signatureOf();
+  if (!captureKey || signature !== captureSignature) {
+    captureKey = newIdempotencyKey();
+    captureSignature = signature;
+  }
+  const key = captureKey;
+
+  const body: Record<string, unknown> = {
+    title: p.title,
+    scheduled_date: p.date,
+    estimated_minutes: p.minutes,
+  };
+  // 解析不出时间时不传字段（不是 null）：让后端保持 planned_start_time 为空。
+  if (p.clock) body.planned_start_time = p.clock;
+
+  captureBusy.value = true;
+  captureError.value = "";
+  try {
+    await api<Task>("/tasks", {
+      method: "POST",
+      body,
+      headers: { "X-Idempotency-Key": key },
+    });
+    captureKey = null;
+    captureSignature = "";
+    savedTip.value = `已加入待办：${p.date} · ${p.minutes} 分钟`;
+    query.value = "";
+    clearTipLater();
+  } catch (err) {
+    captureError.value = `速记提交失败：${(err as ApiError).message || "请重试"}`;
+  } finally {
+    captureBusy.value = false;
+  }
+}
+
+/** 旧本地草稿：只有用户点击才逐条提交；失败即停，剩余草稿保留。 */
+async function importDrafts() {
+  if (importing.value || !demoState.captures.length) return;
+  importing.value = true;
+  captureError.value = "";
+  let imported = 0;
+  try {
+    for (const draft of [...demoState.captures]) {
+      const body: Record<string, unknown> = {
+        title: draft.title,
+        scheduled_date: draft.date,
+        estimated_minutes: draft.minutes,
+      };
+      if (draft.clock) body.planned_start_time = draft.clock;
+      await api<Task>("/tasks", {
+        method: "POST",
+        body,
+        headers: { "X-Idempotency-Key": newIdempotencyKey() },
+      });
+      removeCapture(draft.id);
+      imported += 1;
+    }
+    savedTip.value = `已导入 ${imported} 条本地草稿`;
+    clearTipLater();
+  } catch (err) {
+    captureError.value = `导入中断：${(err as ApiError).message || "请重试"}；剩余草稿仍保留在本地`;
+  } finally {
+    importing.value = false;
+  }
+}
 
 const navigations: Item[] = [
   { id: "today", label: "今日学习", hint: "任务、打卡、专注", icon: LayoutGrid, run: () => go("/today") },
@@ -57,6 +151,10 @@ const navigations: Item[] = [
   { id: "assistant", label: "AI 助手", hint: "带来源的回答", icon: Sparkles, run: () => go("/assistant") },
   { id: "community", label: "学习交流", hint: "实时聊天室", icon: MessageSquare, run: () => go("/community") },
   { id: "insights", label: "学习记录", hint: "统计与复盘", icon: Timer, run: () => go("/insights") },
+  { id: "graduation", label: "毕业自查", hint: "学分与学位自查", icon: GraduationCap, run: () => go("/graduation") },
+  { id: "settings", label: "设置中心", hint: "个人资料、偏好与账号", icon: Settings, run: () => go("/settings") },
+  { id: "settings-ai", label: "AI 模型设置", hint: "BYOK / 本机模型 / Mock", icon: Sparkles, run: () => go("/settings/ai") },
+  { id: "settings-security", label: "账号与安全", hint: "修改密码、设备会话与隐私", icon: Shield, run: () => go("/settings/security") },
   { id: "design", label: "设计系统", hint: "令牌与组件预览", icon: LayoutGrid, run: () => go("/design") },
 ];
 
@@ -81,7 +179,7 @@ const actions: Item[] = [
   {
     id: "reset",
     label: "重置本地演示数据",
-    hint: "速记与拖拽草稿",
+    hint: "本地速记草稿",
     icon: RotateCcw,
     run: () => {
       resetDemo();
@@ -93,7 +191,18 @@ const actions: Item[] = [
 
 const items = computed<Item[]>(() => {
   const keyword = query.value.trim();
-  const pool = [...navigations, ...actions];
+  const drafts: Item[] = demoState.captures.length
+    ? [
+        {
+          id: "import-drafts",
+          label: `${demoState.captures.length} 条本地草稿待导入`,
+          hint: importing.value ? "导入中…" : "逐条加入待办，成功后移出本地",
+          icon: RotateCcw,
+          run: () => importDrafts(),
+        },
+      ]
+    : [];
+  const pool = [...drafts, ...navigations, ...actions];
   const matched = keyword ? pool.filter((item) => item.label.includes(keyword) || item.hint.includes(keyword)) : pool;
   if (keyword && parsed.value.matched) {
     const capture: Item = {
@@ -101,12 +210,7 @@ const items = computed<Item[]>(() => {
       label: `记录「${parsed.value.title}」`,
       hint: `${parsed.value.date} ${weekdayLabel(parsed.value.date)}${parsed.value.clock ? ` ${parsed.value.clock}` : ""} · ${parsed.value.minutes} 分钟`,
       icon: Plus,
-      run: () => {
-        const created = addCapture(parsed.value);
-        savedTip.value = `已加入待办：${created.date} · ${created.minutes} 分钟（本地草稿）`;
-        query.value = "";
-        window.setTimeout(() => (savedTip.value = ""), 2400);
-      },
+      run: () => submitCapture(),
     };
     return [capture, ...matched];
   }
@@ -130,6 +234,7 @@ function openPalette() {
   open.value = true;
   query.value = "";
   active.value = 0;
+  captureError.value = "";
   void nextTick(() => inputRef.value?.focus());
 }
 
@@ -234,6 +339,7 @@ defineExpose({ openPalette });
           </div>
 
           <p v-if="savedTip" class="palette__tip">{{ savedTip }}</p>
+          <p v-if="captureError" class="palette__tip palette__tip--error" role="alert">{{ captureError }}</p>
 
           <ul class="palette__list">
             <li v-for="(item, index) in items" :key="item.id">
@@ -259,7 +365,7 @@ defineExpose({ openPalette });
             <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
             <span><kbd>↵</kbd> 执行</span>
             <span class="grow" />
-            <span class="muted">速记结果先存本地，接口就绪后自动同步</span>
+            <span class="muted">速记直接加入待办，失败重试不会重复创建</span>
           </footer>
         </div>
       </div>
@@ -351,6 +457,11 @@ kbd {
   background: var(--color-success-bg);
   border-radius: 8px;
   padding: 7px 10px;
+}
+
+.palette__tip--error {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
 }
 
 .palette__list {

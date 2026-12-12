@@ -10,12 +10,26 @@ name = "campus_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# 组 A：M3-D 基线保留依赖（tauri 仅增开托盘/图标 feature）
+tauri = { version = "=2.12.5", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# 组 B：总方案批准新增依赖（reqwest 0.13 禁用 TLS，仅访问 HTTP loopback）
+tauri-plugin-notification = "=2.7.0"
+tauri-plugin-global-shortcut = "=2.3.0"
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+
+# 组 C：agy 批准由 Cargo.lock 提升为直接依赖（0 新增包）
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures-util = "0.3"
+url = "2"
+sha2 = "0.10.9"
 
 [profile.release]
 codegen-units = 1

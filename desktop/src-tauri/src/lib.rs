@@ -1,179 +1,304 @@
-//! Tauri 2 桌面壳：启动 Python sidecar，等健康检查通过后把窗口指向本地 HTTP。
+//! 校园知识服务平台 · Tauri 2 轻量桌面端（M4-A 瘦身架构，零 Python Sidecar）。
 //!
-//! 设计要点（这些是踩过坑之后的选择，改动前先看 desktop/README.md）：
-//! 1. 窗口加载 `http://127.0.0.1:<port>` 而不是内置资源 —— 保证与后端同源，
-//!    Cookie / CSRF / Origin / WebSocket 四处都不用改。
-//! 2. sidecar 用 `resources` 分发目录而不是 `externalBin` —— 允许 PyInstaller `--onedir`，
-//!    启动比 `--onefile` 快 2~5 秒，也不用配 shell 插件权限。
-//! 3. 端口每次启动动态分配，数据库与上传目录放 %APPDATA%，不写安装目录。
+//! 严格遵循冻结 v1.3：
+//! - 彻底移除 Sidecar 启动、端口盲扫（8000/8010/8080）与 `127.0.0.1:8000` 兜底；
+//! - Debug 与 Release 统一以 `WebviewUrl::App("index.html")` 加载（Local capability，零 remote 域）；
+//! - 无边框自绘标题栏（`.decorations(false)` + `.shadow(true)` + `.disable_drag_drop_handler()`）；
+//! - `on_navigation` / `on_new_window` 拦截一切外链并定向通知 `main` 窗口提供复制提示；
+//! - 仅暴露 10 个 AppManifest 受控 IPC 命令 + 17 项逐项最小权限；
+//! - 卸载前由 NSIS `NSIS_HOOK_PREUNINSTALL` 调用 `--cleanup-credentials` 定向清理本应用凭据。
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::process::{Child, Command};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+pub mod config;
+pub mod credentials;
+pub mod desktop;
+pub mod local_gateway;
 
-use tauri::Manager;
+use config::{
+    compile_time_api_origin, detect_and_update_realm, is_allowed_main_navigation,
+    resolve_app_data_dir, sanitize_blocked_url, RuntimeConfig,
+};
+use credentials::{
+    cleanup_service_entries_on_uninstall, ClearTokenResult, CredentialError, CredentialStore,
+    LoadTokenResult, SaveTokenResult, WindowsKeyringBackend,
+};
+use desktop::{
+    get_update_status, register_global_shortcut, setup_tray, show_and_focus_main_window,
+    spawn_background_scheduler, DesktopError, DesktopRuntimeState, RemindersSyncRequest,
+    RemindersSyncResponse, TrayFocusRequest, TrayFocusResponse, UpdateStatusResponse,
+};
+use local_gateway::{
+    ChatCancelRequest, ChatCancelResponse, ChatStartRequest, ChatStartResponse, GatewayError,
+    GatewayStreamEvent, ListModelsRequest, ListModelsResponse, LocalGatewayManager,
+};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// 保存 sidecar 句柄，退出时统一回收，避免残留进程。
-struct ApiProcess(Mutex<Option<Child>>);
+struct AppRuntimeMeta {
+    api_origin: Option<String>,
+    realm_changed: bool,
+    previous_api_origin: Option<String>,
+    shortcut_registered: AtomicBool,
+}
 
-/// release 构建是 windows 子系统，没有控制台，eprintln 会被丢掉。
-/// 把关键节点同时写进 %APPDATA%\com.yujie.campus\desktop.log，白屏时能查。
-fn log(app: &tauri::App, message: &str) {
-    eprintln!("[desktop] {message}");
-    let Ok(dir) = app.path().app_data_dir() else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_secs())
-        .unwrap_or(0);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
+/// 写脱敏日志至 `%APPDATA%\com.yujie.campus\desktop.log`（严禁记录任何 Token/Cookie/正文）。
+fn log_line(msg: &str) {
+    let dir = resolve_app_data_dir();
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(dir.join("desktop.log"))
     {
-        let _ = writeln!(file, "[{stamp}] {message}");
+        let _ = writeln!(file, "{msg}");
     }
 }
 
-/// 拿一个空闲端口：bind 到 0 让系统分配，读出来立刻释放。
-fn free_port() -> u16 {
-    match TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener.local_addr().map(|addr| addr.port()).unwrap_or(8000),
-        Err(_) => 8000,
-    }
+#[tauri::command]
+fn desktop_get_runtime_config(meta: State<'_, Arc<AppRuntimeMeta>>) -> RuntimeConfig {
+    RuntimeConfig::build(
+        meta.api_origin.clone(),
+        meta.realm_changed,
+        meta.previous_api_origin.clone(),
+        meta.shortcut_registered.load(Ordering::Relaxed),
+    )
 }
 
-/// 极简 HTTP GET，只判断状态行是不是 200，避免为一次探活引入 http 客户端依赖。
-fn http_ok(port: u16, path: &str) -> bool {
-    let addr = format!("127.0.0.1:{port}");
-    let Ok(mut stream) = TcpStream::connect(&addr) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
-    let mut buffer = String::new();
-    if stream.read_to_string(&mut buffer).is_err() {
-        return false;
-    }
-    buffer.starts_with("HTTP/1.1 200") || buffer.starts_with("HTTP/1.0 200")
+#[tauri::command]
+fn desktop_auth_save_token(
+    store: State<'_, Arc<CredentialStore>>,
+    origin: String,
+    token: String,
+    expected_gen: u64,
+) -> Result<SaveTokenResult, CredentialError> {
+    store.save_token(&origin, &token, expected_gen)
 }
 
-/// 轮询 /health/ready，直到就绪或超时。
-fn wait_ready(port: u16, timeout: Duration) -> bool {
-    let started = Instant::now();
-    while started.elapsed() < timeout {
-        if http_ok(port, "/health/ready") {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
+#[tauri::command]
+fn desktop_auth_load_token(
+    store: State<'_, Arc<CredentialStore>>,
+    origin: String,
+) -> Result<LoadTokenResult, CredentialError> {
+    store.load_token(&origin)
 }
 
-/// 打包后 sidecar 的位置：resource_dir/binaries/campus-api/campus-api.exe
-fn sidecar_exe(app: &tauri::App) -> Option<PathBuf> {
-    let dir = app.path().resource_dir().ok()?;
-    let exe = dir.join("binaries").join("campus-api").join("campus-api.exe");
-    if exe.exists() {
-        Some(exe)
-    } else {
-        None
-    }
+#[tauri::command]
+fn desktop_auth_clear_token(
+    store: State<'_, Arc<CredentialStore>>,
+    origin: String,
+    expected_token_sha256: String,
+    expected_gen: u64,
+) -> Result<ClearTokenResult, CredentialError> {
+    store.clear_token(&origin, &expected_token_sha256, expected_gen)
 }
 
-/// 启动 sidecar，注入端口与数据目录。
-fn spawn_sidecar(app: &tauri::App, port: u16) -> Result<Child, Box<dyn std::error::Error>> {
-    let exe = sidecar_exe(app).ok_or("未找到内置后端，请先运行 npm run sidecar:build")?;
-    let data_dir = app.path().app_data_dir()?;
-    let files_dir = data_dir.join("files");
-    std::fs::create_dir_all(&files_dir)?;
-
-    // SQLAlchemy 的 sqlite URL 需要正斜杠；Windows 路径要手工替换。
-    let db_path = data_dir.join("app.db");
-    let db_url = format!("sqlite:///{}", db_path.to_string_lossy().replace('\\', "/"));
-
-    let child = Command::new(&exe)
-        .env("PORT", port.to_string())
-        .env("DATABASE_URL", db_url)
-        .env("FILE_STORAGE_ROOT", files_dir.to_string_lossy().to_string())
-        .env("DEMO_MODE", "true")
-        .env("LOG_LEVEL", "warning")
-        .spawn()?;
-    Ok(child)
+#[tauri::command]
+async fn local_gateway_list_models(
+    gateway: State<'_, Arc<LocalGatewayManager>>,
+    req: ListModelsRequest,
+) -> Result<ListModelsResponse, GatewayError> {
+    gateway.list_models(req).await
 }
 
-/// 兜底：开发时本机已经用 venv 起过后端，就直接连它。
-fn local_backend_port() -> Option<u16> {
-    [8000u16, 8010, 8080]
-        .into_iter()
-        .find(|port| http_ok(*port, "/health/live"))
+#[tauri::command]
+async fn local_gateway_chat_start(
+    app: AppHandle,
+    gateway: State<'_, Arc<LocalGatewayManager>>,
+    req: ChatStartRequest,
+) -> Result<ChatStartResponse, GatewayError> {
+    let app_handle = app.clone();
+    gateway
+        .start_chat(req, move |event| match event {
+            GatewayStreamEvent::Chunk(payload) => {
+                let _ = app_handle.emit_to("main", "local-gateway://chunk", payload);
+            }
+            GatewayStreamEvent::Done(payload) => {
+                let _ = app_handle.emit_to("main", "local-gateway://done", payload);
+            }
+            GatewayStreamEvent::Error(payload) => {
+                let _ = app_handle.emit_to("main", "local-gateway://error", payload);
+            }
+        })
+        .await
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[tauri::command]
+async fn local_gateway_cancel(
+    gateway: State<'_, Arc<LocalGatewayManager>>,
+    req: ChatCancelRequest,
+) -> Result<ChatCancelResponse, GatewayError> {
+    gateway.cancel(&req.request_id).await
+}
+
+#[tauri::command]
+fn desktop_tray_set_focus(
+    runtime: State<'_, Arc<DesktopRuntimeState>>,
+    req: TrayFocusRequest,
+) -> TrayFocusResponse {
+    runtime.update_focus(req)
+}
+
+#[tauri::command]
+fn desktop_reminders_sync(
+    runtime: State<'_, Arc<DesktopRuntimeState>>,
+    req: RemindersSyncRequest,
+) -> Result<RemindersSyncResponse, DesktopError> {
+    runtime.sync_reminders(req)
+}
+
+#[tauri::command]
+fn desktop_get_update_status() -> UpdateStatusResponse {
+    get_update_status()
+}
+
 pub fn run() {
-    tauri::Builder::default()
-        .manage(ApiProcess(Mutex::new(None)))
-        .setup(|app| {
-            // 1) 开发模式：显式指定前端地址（通常是 Vite 的 5173），不启 sidecar。
-            let mut target = std::env::var("CAMPUS_DEV_URL").ok();
+    // P1-08 / P2-11：NSIS 卸载前内部清理入口，不创建 WebView，不触碰业务数据目录。
+    if std::env::args().any(|arg| arg == "--cleanup-credentials") {
+        let app_data_dir = resolve_app_data_dir();
+        let compile_origin = compile_time_api_origin();
+        let backend = WindowsKeyringBackend;
+        let removed = cleanup_service_entries_on_uninstall(
+            &app_data_dir,
+            compile_origin.as_deref(),
+            &backend,
+        );
+        log_line(&format!(
+            "[uninstall] cleanup-credentials finished (removed={removed})"
+        ));
+        std::process::exit(0);
+    }
 
-            // 2) 打包模式：启 sidecar，等就绪。
-            if target.is_none() && sidecar_exe(app).is_some() {
-                let port = free_port();
-                match spawn_sidecar(app, port) {
-                    Ok(child) => {
-                        *app.state::<ApiProcess>().0.lock().unwrap() = Some(child);
-                        log(app, &format!("sidecar 已启动，端口 {port}，等待就绪…"));
-                        if wait_ready(port, Duration::from_secs(40)) {
-                            log(app, "sidecar 就绪");
-                            target = Some(format!("http://127.0.0.1:{port}"));
-                        } else {
-                            log(app, "后端在 40 秒内未就绪，改用已在本机运行的后端");
+    let app_data_dir = resolve_app_data_dir();
+    let api_origin = compile_time_api_origin();
+    let (realm_changed, previous_api_origin) =
+        detect_and_update_realm(&app_data_dir, api_origin.as_deref());
+
+    let runtime_meta = Arc::new(AppRuntimeMeta {
+        api_origin: api_origin.clone(),
+        realm_changed,
+        previous_api_origin,
+        shortcut_registered: AtomicBool::new(false),
+    });
+    let credential_store = Arc::new(CredentialStore::new_windows(app_data_dir));
+    let gateway_manager = Arc::new(LocalGatewayManager::new());
+    let desktop_state = Arc::new(DesktopRuntimeState::new());
+
+    log_line(&format!(
+        "[startup] mode={} configured={} realm_changed={}",
+        if cfg!(debug_assertions) {
+            "development"
+        } else if config::is_acceptance_loopback_http_enabled() {
+            "acceptance"
+        } else {
+            "production"
+        },
+        api_origin.is_some(),
+        realm_changed,
+    ));
+
+    let meta_for_setup = Arc::clone(&runtime_meta);
+    let state_for_setup = Arc::clone(&desktop_state);
+    let gw_for_setup = Arc::clone(&gateway_manager);
+    let gw_for_exit = Arc::clone(&gateway_manager);
+    let state_for_exit = Arc::clone(&desktop_state);
+
+    let app = tauri::Builder::default()
+        .manage(runtime_meta)
+        .manage(credential_store)
+        .manage(gateway_manager)
+        .manage(desktop_state)
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_and_focus_main_window(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            desktop_get_runtime_config,
+            desktop_auth_save_token,
+            desktop_auth_load_token,
+            desktop_auth_clear_token,
+            local_gateway_list_models,
+            local_gateway_chat_start,
+            local_gateway_cancel,
+            desktop_tray_set_focus,
+            desktop_reminders_sync,
+            desktop_get_update_status,
+        ])
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let nav_handle = app_handle.clone();
+            let new_win_handle = app_handle.clone();
+
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("校园知识服务平台")
+                    .inner_size(1280.0, 820.0)
+                    .min_inner_size(1024.0, 680.0)
+                    .center()
+                    .decorations(false)
+                    .shadow(true)
+                    .resizable(true)
+                    .disable_drag_drop_handler()
+                    .on_navigation(move |url| {
+                        if is_allowed_main_navigation(url) {
+                            return true;
                         }
+                        let safe = sanitize_blocked_url(url);
+                        let _ = nav_handle.emit_to(
+                            "main",
+                            "desktop://external-link-blocked",
+                            serde_json::json!({ "url": safe }),
+                        );
+                        false
+                    })
+                    .on_new_window(move |url, _features| {
+                        let safe = sanitize_blocked_url(&url);
+                        let _ = new_win_handle.emit_to(
+                            "main",
+                            "desktop://external-link-blocked",
+                            serde_json::json!({ "url": safe }),
+                        );
+                        tauri::webview::NewWindowResponse::Deny
+                    })
+                    .build()?;
+
+            let state_for_close = Arc::clone(&state_for_setup);
+            let win_for_close = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if !state_for_close.is_quitting() {
+                        api.prevent_close();
+                        let _ = win_for_close.hide();
                     }
-                    Err(error) => log(app, &format!("启动内置后端失败：{error}")),
                 }
+            });
+
+            if let Err(err) = setup_tray(&app_handle, Arc::clone(&state_for_setup), gw_for_setup) {
+                log_line(&format!("[tray] setup failed: {err}"));
             }
+            spawn_background_scheduler(app_handle.clone(), state_for_setup);
 
-            // 3) 兜底：连本机已在运行的后端（开发常用）。
-            if target.is_none() {
-                target = local_backend_port().map(|port| format!("http://127.0.0.1:{port}"));
+            let shortcut_ok = register_global_shortcut(&app_handle);
+            meta_for_setup
+                .shortcut_registered
+                .store(shortcut_ok, Ordering::Relaxed);
+            if !shortcut_ok {
+                log_line("[shortcut] Alt+Space registration failed (possible conflict); continuing");
             }
-
-            log(app, &format!("窗口将加载 {target:?}"));
-            let url: tauri::Url = match target {
-                Some(value) => value.parse()?,
-                None => {
-                    log(app, "没有可用后端：请先启动 backend，或运行 npm run sidecar:build");
-                    "http://127.0.0.1:8000".parse()?
-                }
-            };
-
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
-                .title("校园知识服务平台")
-                .inner_size(1280.0, 860.0)
-                .min_inner_size(960.0, 620.0)
-                .center()
-                .build()?;
 
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("构建 Tauri 应用失败")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(mut child) = app.state::<ApiProcess>().0.lock().unwrap().take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            }
-        });
+        .expect("构建 Tauri 应用失败");
+
+    app.run(move |_app_handle, event| {
+        if let RunEvent::Exit = event {
+            state_for_exit.mark_quitting();
+            tauri::async_runtime::block_on(async {
+                gw_for_exit.cancel_all().await;
+            });
+        }
+    });
 }

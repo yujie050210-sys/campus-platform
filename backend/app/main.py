@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -10,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from app.academics.routes import router as academics_router
 from app.admin.routes import router as admin_router
 from app.agent.routes import router as agent_router
 from app.auth.routes import router as auth_router
@@ -22,20 +26,60 @@ from app.core.errors import AppError, app_error_handler, new_request_id
 from app.knowledge.routes import router as library_router
 from app.privacy.routes import router as privacy_router
 from app.study.routes import router as study_router
+from app.settings.routes import router as settings_router
+from app.tracks.routes import router as tracks_router
+from app.sync.routes import router as sync_router
+from app.notifications.routes import router as notifications_router
+from app.wiki.routes import router as wiki_router
 
 API_PREFIX = "/api/v1"
 
 
+def _recover_eval_exports() -> bool:
+    from app.admin.eval_candidates import export_lock, get_export_dir, recover_pending_exports
+    export_dir = get_export_dir()
+    try:
+        with export_lock(export_dir):
+            with SessionLocal() as db:
+                recover_pending_exports(db, export_dir)
+    except AppError as exc:
+        if exc.code != "EXPORT_MANIFEST_CORRUPTED":
+            raise
+        logging.getLogger(__name__).critical("export_subsystem_degraded code=%s", exc.code)
+        return True
+    return False
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    if settings.require_redis_pubsub and not settings.redis_url:
+        raise RuntimeError("REQUIRE_REDIS_PUBSUB requires REDIS_URL")
+    init_db()
+    if settings.demo_mode and _is_empty():
+        from app.db.seed import seed_demo_data
+        seed_demo_data()
+    # File locking can wait for another API worker; keep that wait off the
+    # asyncio loop while preserving strict recovery-before-serving ordering.
+    app.state.export_subsystem_degraded = await asyncio.to_thread(_recover_eval_exports)
+    from app.community.ws import start_community_runtime, stop_community_runtime
+    await start_community_runtime()
+    try:
+        yield
+    finally:
+        await stop_community_runtime()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title=settings.app_name, version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title=settings.app_name, version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json",
+                  lifespan=_lifespan)
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.origins,
+        allow_origins=list(dict.fromkeys([*settings.origins, *settings.desktop_origins_list])),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-Id"],
+        expose_headers=["X-Request-Id", "Accept-Ranges", "Content-Range", "Content-Length", "ETag", "Content-Disposition"],
     )
 
     @app.middleware("http")
@@ -67,6 +111,12 @@ def create_app() -> FastAPI:
         community_router,
         admin_router,
         privacy_router,
+        academics_router,
+        tracks_router,
+        settings_router,
+        sync_router,
+        notifications_router,
+        wiki_router,
     ):
         app.include_router(router, prefix=API_PREFIX)
     app.include_router(ws_router)
@@ -82,6 +132,10 @@ def create_app() -> FastAPI:
                 connection.execute(text("SELECT 1"))
         except Exception:  # noqa: BLE001
             return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
+        if settings.redis_url:
+            from app.community.ws import bus_ready
+            if not bus_ready():
+                return JSONResponse(status_code=503, content={"status":"unavailable","database":"up","redis":"down"})
         return {"status": "ok", "database": "up", "provider": settings.model_provider}
 
     # 桌面端把前端产物打进了 sidecar，路径由 FRONTEND_DIST 指定；
@@ -98,14 +152,6 @@ def create_app() -> FastAPI:
             if full_path and candidate.is_file():
                 return FileResponse(candidate)
             return FileResponse(dist / "index.html")
-
-    @app.on_event("startup")
-    def _startup() -> None:
-        init_db()
-        if settings.demo_mode and _is_empty():
-            from app.db.seed import seed_demo_data
-
-            seed_demo_data()
 
     return app
 

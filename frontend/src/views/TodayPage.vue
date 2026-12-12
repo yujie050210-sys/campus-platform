@@ -20,13 +20,55 @@ import {
   Settings2,
 } from "lucide-vue-next";
 import { api, ApiError, newIdempotencyKey, todayISO } from "../api/client";
-import type { LibraryDocument, Summary, Task, TodayResponse } from "../api/types";
+import { fetchAcademicTimetable } from "../api/academics";
+import type {
+  AcademicTimetableResponse,
+  LibraryDocument,
+  Summary,
+  Task,
+  TodayResponse,
+} from "../api/types";
 import { useFocus } from "../stores/focus";
-import { weekdayLabel } from "../mock/store";
+import { usePreferences } from "../stores/preferences";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import {
+  getAuthSessionGen,
+  isBrowserOnline,
+  isNetworkError,
+  isSessionStaleError,
+} from "../offline/network";
+import { cacheDocumentCatalog } from "../offline/bm25";
+import {
+  cacheTodayFromRest,
+  checkinTodayLocal,
+  createTaskLocal,
+  getSnapshot,
+  getSummaryLocal,
+  getTodayLocal,
+  saveSnapshot,
+  toggleTaskLocal,
+  type TaskViewModel,
+} from "../offline/repository";
+import { triggerPushDebounced } from "../offline/syncEngine";
+import {
+  addBizDays,
+  bizDateTimeToUtcIso,
+  bizWeekday1to7,
+  bizWeekdayLabel,
+  detectTaskCourseConflicts,
+  formatDeadlineCountdown,
+  formatMinutesToHHMM,
+  getDailyCourses,
+  hasHalfOpenOverlap,
+  parseTimeToMinutes,
+  toBizDateISO,
+  type TimelineCourseBlock,
+} from "../utils/timeline";
 import heroLake from "../assets/hero-lake.jpg";
 
 const router = useRouter();
 const focus = useFocus();
+const preferences = usePreferences();
 
 const data = ref<TodayResponse | null>(null);
 const loading = ref(true);
@@ -45,10 +87,59 @@ const pendingDone = ref<Set<number>>(new Set());
 const isChecked = (task: Task) => task.status === "done" || pendingDone.value.has(task.id);
 
 const dialogOpen = ref(false);
+const draftKind = ref<"task" | "deadline">("task");
 const draftTitle = ref("");
 const draftMinutes = ref(30);
 const draftDate = ref(todayISO());
+const draftStartTime = ref("");
+const draftEndTime = ref("");
+const draftDueTime = ref("23:59");
+const draftPlanId = ref<number | null>(null);
 const creating = ref(false);
+const timetable = ref<AcademicTimetableResponse | null>(null);
+
+const todayBizDate = computed(() => data.value?.date || toBizDateISO());
+const todayCourses = computed<TimelineCourseBlock[]>(() => {
+  if (!timetable.value) return [];
+  return getDailyCourses({
+    date: todayBizDate.value,
+    timetable: timetable.value,
+    termStartMonday: preferences.prefs.term_start_monday,
+    calendar: preferences.calendar,
+    customPeriods: preferences.prefs.custom_period_times_json,
+  });
+});
+
+const deadlines = computed<Task[]>(() => data.value?.deadlines ?? []);
+
+const draftConflicts = computed<TimelineCourseBlock[]>(() => {
+  if (!preferences.prefs.conflict_alert_enabled) return [];
+  if (draftKind.value !== "task" || !draftStartTime.value || draftDate.value !== todayBizDate.value) {
+    return [];
+  }
+  return detectTaskCourseConflicts(
+    { planned_start_time: draftStartTime.value, estimated_minutes: draftMinutes.value },
+    todayCourses.value,
+  );
+});
+
+function syncEndFromStartAndMinutes() {
+  const s = parseTimeToMinutes(draftStartTime.value);
+  if (s == null) {
+    draftEndTime.value = "";
+    return;
+  }
+  const dur = Math.min(480, Math.max(5, Number(draftMinutes.value) || 30));
+  draftEndTime.value = formatMinutesToHHMM(Math.min(23 * 60 + 59, s + dur));
+}
+
+function syncMinutesFromStartAndEnd() {
+  const s = parseTimeToMinutes(draftStartTime.value);
+  const e = parseTimeToMinutes(draftEndTime.value);
+  if (s != null && e != null && e > s) {
+    draftMinutes.value = Math.min(480, Math.max(5, e - s));
+  }
+}
 
 const checkinOpen = ref(false);
 const checkinNote = ref("");
@@ -102,36 +193,105 @@ function fmtMin(total: number): string {
 const nowMinutes = computed(() => clockNow.value.getHours() * 60 + clockNow.value.getMinutes());
 const nowLabel = computed(() => fmtMin(nowMinutes.value));
 
-const weekText = computed(() => {
-  const date = clockNow.value;
-  const year = date.getMonth() >= 7 ? date.getFullYear() : date.getFullYear() - 1;
-  const start = new Date(year, 8, 1);
-  const weeks = Math.floor((date.getTime() - start.getTime()) / 604800000) + 1;
-  return `第 ${Math.max(1, weeks)} 周`;
-});
+const weekText = computed(() => preferences.weekInfo.label);
+const weekTargetHours = computed(() => Number((preferences.weeklyTargetMinutes / 60).toFixed(1)));
 
 interface Slot {
   task: Task;
   start: number;
   end: number;
   isDone: boolean;
+  isSuggested: boolean;
+  conflicts: TimelineCourseBlock[];
 }
 
 const slots = computed<Slot[]>(() => {
   const base = scheduleBase.value || nowMinutes.value;
-  const done = [...doneTasks.value].sort((a, b) => String(a.completed_at).localeCompare(String(b.completed_at)));
+  const courseOccupied = todayCourses.value
+    .filter((c) => c.hasClockTime && c.startMinutes != null && c.endMinutes != null)
+    .map((c) => ({ start: c.startMinutes!, end: c.endMinutes! }));
+
+  const done = [...doneTasks.value].sort((a, b) =>
+    String(a.completed_at).localeCompare(String(b.completed_at)),
+  );
   const doneSlots: Slot[] = [];
-  let cursor = Math.max(8 * 60, base - 10 - done.reduce((sum, task) => sum + task.estimated_minutes + 5, 0));
+  let cursor = Math.max(
+    8 * 60,
+    base - 10 - done.reduce((sum, task) => sum + task.estimated_minutes + 5, 0),
+  );
   for (const task of done) {
-    doneSlots.push({ task, start: cursor, end: cursor + task.estimated_minutes, isDone: true });
-    cursor += task.estimated_minutes + 5;
+    const explicitStart = parseTimeToMinutes(task.planned_start_time);
+    const s = explicitStart ?? cursor;
+    doneSlots.push({
+      task,
+      start: s,
+      end: s + task.estimated_minutes,
+      isDone: true,
+      isSuggested: explicitStart == null,
+      conflicts: [],
+    });
+    if (explicitStart == null) cursor += task.estimated_minutes + 5;
   }
+
   const todoSlots: Slot[] = [];
-  let start = Math.max(Math.ceil((base + 10) / 5) * 5, cursor + 10);
-  for (const task of todoTasks.value) {
-    todoSlots.push({ task, start, end: start + task.estimated_minutes, isDone: false });
-    start += task.estimated_minutes + 10;
+  const occupied = [...courseOccupied];
+  const timedTodo: Task[] = [];
+  const untimedTodo: Task[] = [];
+  for (const t of todoTasks.value) {
+    if (parseTimeToMinutes(t.planned_start_time) != null) {
+      timedTodo.push(t);
+      const s = parseTimeToMinutes(t.planned_start_time)!;
+      occupied.push({ start: s, end: s + Math.max(5, t.estimated_minutes) });
+    } else {
+      untimedTodo.push(t);
+    }
   }
+  occupied.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  for (const task of timedTodo) {
+    const s = parseTimeToMinutes(task.planned_start_time)!;
+    const conflicts = preferences.prefs.conflict_alert_enabled
+      ? detectTaskCourseConflicts(task, todayCourses.value)
+      : [];
+    todoSlots.push({
+      task,
+      start: s,
+      end: s + task.estimated_minutes,
+      isDone: false,
+      isSuggested: false,
+      conflicts,
+    });
+  }
+
+  let start = Math.max(Math.ceil((base + 10) / 5) * 5, cursor + 10);
+  for (const task of untimedTodo) {
+    const dur = Math.max(5, task.estimated_minutes);
+    let candidate = start;
+    let moved = true;
+    while (moved && candidate + dur <= 23 * 60 + 30) {
+      moved = false;
+      for (const blk of occupied) {
+        if (hasHalfOpenOverlap(candidate, candidate + dur, blk.start, blk.end)) {
+          candidate = blk.end + 10;
+          moved = true;
+          break;
+        }
+      }
+    }
+    occupied.push({ start: candidate, end: candidate + dur });
+    occupied.sort((a, b) => a.start - b.start || a.end - b.end);
+    todoSlots.push({
+      task,
+      start: candidate,
+      end: candidate + dur,
+      isDone: false,
+      isSuggested: true,
+      conflicts: [],
+    });
+    start = candidate + dur + 10;
+  }
+
+  todoSlots.sort((a, b) => a.start - b.start || a.task.id - b.task.id);
   return [...doneSlots, ...todoSlots];
 });
 
@@ -196,7 +356,7 @@ const bars = computed(() => {
   const max = Math.max(30, ...days.map((day) => day.focus_seconds / 60));
   return days.map((day) => ({
     date: day.date,
-    label: weekdayLabel(day.date).slice(1),
+    label: bizWeekdayLabel(day.date).slice(1),
     minutes: Math.round(day.focus_seconds / 60),
     height: Math.max(3, Math.round((day.focus_seconds / 60 / max) * 44)),
     today: day.date === data.value?.date,
@@ -206,7 +366,7 @@ const bars = computed(() => {
 const checkinCells = computed(() =>
   (week.value?.days || []).map((day) => ({
     date: day.date,
-    label: weekdayLabel(day.date).slice(1),
+    label: bizWeekdayLabel(day.date).slice(1),
     day: Number(day.date.slice(8, 10)),
     done: day.checked_in,
     today: day.date === data.value?.date,
@@ -217,47 +377,180 @@ const roundNo = computed(() => (summary.value?.totals.full_pomodoros || 0) + 1);
 const currentFocus = computed(() => data.value?.focus || null);
 
 /* ---- 数据 ---- */
-function isoLocal(date: Date): string {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+function currentWeek(): { start: string; end: string } {
+  const today = toBizDateISO();
+  const dow = bizWeekday1to7(today);
+  const start = addBizDays(today, -(dow - 1));
+  return { start, end: addBizDays(start, 6) };
 }
 
-function currentWeek(): { start: string; end: string } {
-  const now = new Date();
-  const shift = (now.getDay() + 6) % 7;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() - shift);
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  return { start: isoLocal(monday), end: isoLocal(sunday) };
+async function loadTimetableIfConfigured() {
+  const term = preferences.prefs.current_term?.trim() || "";
+  if (!term) {
+    timetable.value = null;
+    return;
+  }
+  const db = getActiveLocalDb();
+  const cacheKey = `timetable:${term}`;
+  if (!isBrowserOnline()) {
+    if (db) {
+      const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
+      timetable.value = snap?.data ?? null;
+    }
+    return;
+  }
+  try {
+    const res = await fetchAcademicTimetable(term);
+    timetable.value = res;
+    if (db) {
+      void saveSnapshot(db, cacheKey, res).catch(() => {});
+    }
+  } catch {
+    if (db) {
+      const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
+      timetable.value = snap?.data ?? null;
+    }
+  }
 }
 
 async function load(showSkeleton = false) {
   if (showSkeleton) loading.value = true;
   error.value = "";
+  const range = currentWeek();
+  const db = getActiveLocalDb();
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
+  const capturedAuthGen = getAuthSessionGen();
+  const isSameSession = () =>
+    getAuthSessionGen() === capturedAuthGen &&
+    (db != null
+      ? getActiveLocalDb() === db &&
+        getActiveOfflineUserId() === capturedUid &&
+        getRuntimeAuthEpoch() === capturedEpoch
+      : getActiveLocalDb() == null);
+  if (!isBrowserOnline()) {
+    if (db) {
+      try {
+        const [today, weekly] = await Promise.all([
+          getTodayLocal(db),
+          getSummaryLocal(db, range.start, range.end),
+        ]);
+        if (!isSameSession()) return;
+        data.value = today;
+        weekSummary.value = weekly;
+        if (today.focus) focus.apply(today.focus);
+        scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
+      } catch {
+        if (!isSameSession()) return;
+        error.value = "读取本地学习数据失败";
+      }
+    }
+    loading.value = false;
+    return;
+  }
   try {
-    const range = currentWeek();
     const [today, weekly] = await Promise.all([
       api<TodayResponse>("/today"),
       api<Summary>(`/study/summary?start=${range.start}&end=${range.end}`).catch(() => null),
     ]);
+    if (!isSameSession()) return;
     data.value = today;
     weekSummary.value = weekly;
     if (today.focus) focus.apply(today.focus);
     scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
+    if (db && capturedUid != null) {
+      void cacheTodayFromRest(db, today, capturedUid, capturedEpoch).catch(() => {});
+    }
   } catch (err) {
-    error.value = (err as ApiError).message;
+    if (isSessionStaleError(err) || !isSameSession()) {
+      return;
+    }
+    if (isNetworkError(err) && db) {
+      const [today, weekly] = await Promise.all([
+        getTodayLocal(db),
+        getSummaryLocal(db, range.start, range.end),
+      ]);
+      if (!isSameSession()) return;
+      data.value = today;
+      weekSummary.value = weekly;
+      if (today.focus) focus.apply(today.focus);
+      scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
+    } else {
+      error.value = (err as ApiError).message;
+    }
   } finally {
     loading.value = false;
   }
 }
 
 async function loadRecent() {
+  const db = getActiveLocalDb();
+  if (!isBrowserOnline()) {
+    if (db) {
+      const docs = await db.cached_documents.where("scope").equals("campus").toArray();
+      recentDocs.value = docs
+        .map((d) => d.meta)
+        .filter((m): m is LibraryDocument => Boolean(m))
+        .slice(0, 2);
+    } else {
+      recentDocs.value = [];
+    }
+    return;
+  }
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
   try {
     const result = await api<{ items: LibraryDocument[] }>("/library?scope=campus");
+    if (
+      db != null &&
+      (getActiveLocalDb() !== db ||
+        getActiveOfflineUserId() !== capturedUid ||
+        getRuntimeAuthEpoch() !== capturedEpoch)
+    ) {
+      return;
+    }
     recentDocs.value = result.items.slice(0, 2);
-  } catch {
-    recentDocs.value = [];
+    if (db && capturedUid != null) {
+      void cacheDocumentCatalog(db, result.items, capturedUid, capturedEpoch).catch(() => {});
+    }
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      const docs = await db.cached_documents.where("scope").equals("campus").toArray();
+      recentDocs.value = docs
+        .map((d) => d.meta)
+        .filter((m): m is LibraryDocument => Boolean(m))
+        .slice(0, 2);
+    } else {
+      recentDocs.value = [];
+    }
+  }
+}
+
+async function finishToggleUi(task: Task, willDone: boolean) {
+  if (willDone) pendingDone.value.add(task.id);
+  else pendingDone.value.delete(task.id);
+  await new Promise((resolve) => window.setTimeout(resolve, CHECK_DRAW_MS));
+  await load(false);
+  pendingDone.value.delete(task.id);
+  busyId.value = null;
+  await nextTick();
+  const el = document.querySelector<HTMLElement>(`[data-task-id="${task.id}"]`);
+  if (el) {
+    el.focus({ preventScroll: true });
+  } else {
+    const label = document.querySelector<HTMLElement>("[data-done-label]");
+    if (label) {
+      label.tabIndex = -1;
+      label.focus({ preventScroll: true });
+    }
+  }
+  announce.value = willDone
+    ? `已把「${task.title}」标记完成，已移入已完成区`
+    : `已撤销「${task.title}」的完成状态`;
+  if (willDone && allDone.value) {
+    bloom.value = true;
+    window.clearTimeout(bloomTimer);
+    bloomTimer = window.setTimeout(() => (bloom.value = false), 600);
   }
 }
 
@@ -265,36 +558,38 @@ async function toggle(task: Task) {
   if (busyId.value === task.id) return;
   busyId.value = task.id;
   const willDone = task.status !== "done";
+  const db = getActiveLocalDb();
+  const taskKey = (task as TaskViewModel).client_uuid ?? task.id;
+  if (!isBrowserOnline() && db) {
+    try {
+      await toggleTaskLocal(db, taskKey);
+      triggerPushDebounced();
+      await finishToggleUi(task, willDone);
+    } catch {
+      pendingDone.value.delete(task.id);
+      ElMessage.error("本地更新任务状态失败");
+    } finally {
+      busyId.value = null;
+    }
+    return;
+  }
   try {
-    await api(`/tasks/${task.id}/${task.status === "done" ? "reopen" : "complete"}`, { method: "POST" });
-    if (willDone) pendingDone.value.add(task.id);
-    else pendingDone.value.delete(task.id);
-    await new Promise((resolve) => window.setTimeout(resolve, CHECK_DRAW_MS));
-    await load(false);
-    pendingDone.value.delete(task.id);
-    busyId.value = null;
-    await nextTick();
-    const el = document.querySelector<HTMLElement>(`[data-task-id="${task.id}"]`);
-    if (el) {
-      el.focus({ preventScroll: true });
-    } else {
-      const label = document.querySelector<HTMLElement>("[data-done-label]");
-      if (label) {
-        label.tabIndex = -1;
-        label.focus({ preventScroll: true });
-      }
-    }
-    announce.value = willDone
-      ? `已把「${task.title}」标记完成，已移入已完成区`
-      : `已撤销「${task.title}」的完成状态`;
-    if (willDone && allDone.value) {
-      bloom.value = true;
-      window.clearTimeout(bloomTimer);
-      bloomTimer = window.setTimeout(() => (bloom.value = false), 600);
-    }
+    await api(`/tasks/${task.id}/${task.status === "done" ? "reopen" : "complete"}`, {
+      method: "POST",
+      body: { expected_version: task.version },
+    });
+    await finishToggleUi(task, willDone);
   } catch (err) {
+    if (isNetworkError(err) && db) {
+      await toggleTaskLocal(db, taskKey);
+      triggerPushDebounced();
+      await finishToggleUi(task, willDone);
+      return;
+    }
     pendingDone.value.delete(task.id);
-    ElMessage.error((err as ApiError).message);
+    const apiError = err as ApiError;
+    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "已被修改，已刷新" : apiError.message);
+    await load(false);
   } finally {
     busyId.value = null;
   }
@@ -305,23 +600,79 @@ async function createTask() {
     ElMessage.warning("请填写任务名称");
     return;
   }
+  const safeMinutes = Math.min(480, Math.max(5, Math.round(Number(draftMinutes.value) || 30)));
+  const dueAtIso =
+    draftKind.value === "deadline" ? bizDateTimeToUtcIso(draftDate.value, draftDueTime.value || "23:59") : null;
+  const plannedTime = draftKind.value === "task" && draftStartTime.value ? draftStartTime.value : null;
+
   creating.value = true;
+  const db = getActiveLocalDb();
+  const resetDraft = () => {
+    dialogOpen.value = false;
+    draftTitle.value = "";
+    draftKind.value = "task";
+    draftStartTime.value = "";
+    draftEndTime.value = "";
+    draftDueTime.value = "23:59";
+    draftPlanId.value = null;
+  };
+  if (!isBrowserOnline() && db) {
+    try {
+      await createTaskLocal(db, {
+        title: draftTitle.value,
+        scheduled_date: draftDate.value,
+        planned_start_time: plannedTime,
+        estimated_minutes: safeMinutes,
+        kind: draftKind.value,
+        due_at: dueAtIso,
+        plan_id: draftPlanId.value,
+      });
+      triggerPushDebounced();
+      resetDraft();
+      ElMessage.success(draftKind.value === "deadline" ? "DDL 已保存（离线）" : "任务已加入当天安排（离线）");
+      await load(false);
+    } catch {
+      ElMessage.error("本地创建任务失败");
+    } finally {
+      creating.value = false;
+    }
+    return;
+  }
   try {
     await api("/tasks", {
       method: "POST",
       body: {
         title: draftTitle.value,
         scheduled_date: draftDate.value,
-        estimated_minutes: draftMinutes.value,
+        planned_start_time: plannedTime,
+        estimated_minutes: safeMinutes,
+        kind: draftKind.value,
+        ...(dueAtIso ? { due_at: dueAtIso } : {}),
+        ...(draftPlanId.value != null ? { plan_id: draftPlanId.value } : {}),
       },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
-    dialogOpen.value = false;
-    draftTitle.value = "";
-    ElMessage.success("任务已加入当天安排");
+    resetDraft();
+    ElMessage.success(draftKind.value === "deadline" ? "DDL 已创建" : "任务已加入当天安排");
     await load(false);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await createTaskLocal(db, {
+        title: draftTitle.value,
+        scheduled_date: draftDate.value,
+        planned_start_time: plannedTime,
+        estimated_minutes: safeMinutes,
+        kind: draftKind.value,
+        due_at: dueAtIso,
+        plan_id: draftPlanId.value,
+      });
+      triggerPushDebounced();
+      resetDraft();
+      ElMessage.success("任务已加入当天安排（离线）");
+      await load(false);
+    } else {
+      ElMessage.error((err as ApiError).message);
+    }
   } finally {
     creating.value = false;
   }
@@ -329,6 +680,23 @@ async function createTask() {
 
 async function submitCheckin() {
   checkinBusy.value = true;
+  const db = getActiveLocalDb();
+  if (!isBrowserOnline() && db) {
+    try {
+      await checkinTodayLocal(db, { note: checkinNote.value, share_note: checkinShare.value });
+      triggerPushDebounced();
+      ElMessage.success("已记录今天的打卡（离线）");
+      checkinOpen.value = false;
+      checkinNote.value = "";
+      checkinShare.value = false;
+      await load(false);
+    } catch {
+      ElMessage.error("本地打卡失败");
+    } finally {
+      checkinBusy.value = false;
+    }
+    return;
+  }
   try {
     await api("/checkins", {
       method: "POST",
@@ -341,7 +709,17 @@ async function submitCheckin() {
     checkinShare.value = false;
     await load(false);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await checkinTodayLocal(db, { note: checkinNote.value, share_note: checkinShare.value });
+      triggerPushDebounced();
+      ElMessage.success("已记录今天的打卡（离线）");
+      checkinOpen.value = false;
+      checkinNote.value = "";
+      checkinShare.value = false;
+      await load(false);
+    } else {
+      ElMessage.error((err as ApiError).message);
+    }
   } finally {
     checkinBusy.value = false;
   }
@@ -366,6 +744,11 @@ function adjustFocus(step: number) {
 }
 
 function openTask(task: Task) {
+  const ext = task as TaskViewModel;
+  if (task.plan_id != null && task.plan_id < 0 && ext.plan_client_uuid) {
+    router.push(`/plans/local:${ext.plan_client_uuid}`);
+    return;
+  }
   if (task.plan_id) router.push(`/plans/${task.plan_id}`);
 }
 
@@ -393,6 +776,7 @@ onBeforeUnmount(() => {
 onMounted(() => {
   void load(true);
   void loadRecent();
+  void loadTimetableIfConfigured();
   clockTimer = window.setInterval(() => (clockNow.value = new Date()), 1000);
 });
 </script>
@@ -536,7 +920,7 @@ onMounted(() => {
               <span class="metric__label">本周里程</span>
               <span class="metric__value"><span class="metric__num">{{ weekHours }}</span><span class="metric__unit">小时</span></span>
             </div>
-            <span class="metric__delta">目标 9 小时</span>
+            <span class="metric__delta">目标 {{ weekTargetHours }} 小时</span>
           </div>
         </section>
 
@@ -550,7 +934,7 @@ onMounted(() => {
             <RouterLink class="v4-link" to="/schedule">全部安排 <ArrowRight :size="11" /></RouterLink>
           </header>
 
-          <div v-if="emptyDay" class="v4-empty">
+          <div v-if="emptyDay && !todayCourses.length" class="v4-empty">
             <strong>今天还没有安排任务</strong>
             <p>先建立一条学习计划，或直接添加临时任务。系统不会预填虚假的学习时长。</p>
             <div class="row">
@@ -560,6 +944,29 @@ onMounted(() => {
           </div>
 
           <div v-else class="timetable">
+            <div v-if="todayCourses.length" class="course-block" data-testid="today-courses-block">
+              <div
+                v-for="course in todayCourses"
+                :key="course.key"
+                class="t-row is-course"
+                data-testid="today-course-row"
+              >
+                <span class="t-time">{{ course.startTime || course.sectionLabel }}</span>
+                <span class="t-station"><i class="t-station__line" /><i class="t-station__dot" /></span>
+                <span class="t-main">
+                  <span class="t-name">{{ course.course_name }}</span>
+                  <span class="t-sub">
+                    {{ course.sectionLabel }}
+                    <template v-if="course.startTime && course.endTime"> · {{ course.startTime }}-{{ course.endTime }}</template>
+                    <template v-if="course.location"> · {{ course.location }}</template>
+                  </span>
+                </span>
+                <span class="t-dur">课程</span>
+                <span class="t-status t-status--course">只读课表</span>
+                <span class="t-arrow" />
+              </div>
+            </div>
+
             <div v-if="doneSlots.length" class="done-block">
             <div v-for="slot in doneSlots" :key="slot.task.id" class="t-row is-done">
               <span class="t-time">{{ fmtMin(slot.start) }}</span>
@@ -615,7 +1022,11 @@ onMounted(() => {
                 <span class="t-name">{{ slot.task.title }}</span>
                 <span class="t-sub">
                   {{ slot.task.plan_title || "临时任务" }}
+                  <template v-if="slot.isSuggested"> · 建议时段</template>
                   <template v-if="slot.task.is_overdue"> · 已逾期</template>
+                  <span v-if="slot.conflicts.length" class="conflict-pill" data-testid="task-conflict-pill">
+                    与「{{ slot.conflicts[0].course_name }}」时间重叠
+                  </span>
                 </span>
               </span>
               <span class="t-dur">{{ slot.task.estimated_minutes }} 分钟</span>
@@ -687,29 +1098,86 @@ onMounted(() => {
       </div>
     </Transition>
 
-    <!-- 新建任务 -->
-    <el-dialog v-model="dialogOpen" title="新建任务" width="420px" align-center>
+    <!-- 新建任务 / DDL -->
+    <el-dialog v-model="dialogOpen" title="新建任务 / DDL" width="460px" align-center>
       <div class="stack-sm">
+        <div class="row">
+          <button
+            class="btn btn-sm"
+            :class="draftKind === 'task' ? 'btn-primary' : 'btn-quiet'"
+            type="button"
+            @click="draftKind = 'task'"
+          >
+            学习任务
+          </button>
+          <button
+            class="btn btn-sm"
+            :class="draftKind === 'deadline' ? 'btn-primary' : 'btn-quiet'"
+            type="button"
+            data-testid="draft-kind-deadline"
+            @click="draftKind = 'deadline'"
+          >
+            截止日期 (DDL)
+          </button>
+        </div>
+
         <label class="field">
-          <span>任务名称</span>
+          <span>{{ draftKind === "deadline" ? "DDL 事项名称" : "任务名称" }}</span>
           <input v-model="draftTitle" class="input" placeholder="例如：复习二叉树遍历" @keyup.enter="createTask" />
         </label>
+
         <div class="row">
           <label class="field grow">
-            <span>日期</span>
+            <span>{{ draftKind === "deadline" ? "截止日期" : "日期" }}</span>
             <input v-model="draftDate" class="input" type="date" />
           </label>
-          <label class="field grow">
-            <span>预计分钟</span>
-            <input v-model.number="draftMinutes" class="input" type="number" min="5" max="480" step="5" />
+          <label v-if="draftKind === 'deadline'" class="field grow">
+            <span>截止时刻 (Asia/Shanghai)</span>
+            <input v-model="draftDueTime" class="input" type="time" />
+          </label>
+          <label v-else class="field grow">
+            <span>预计分钟 (5–480)</span>
+            <input
+              v-model.number="draftMinutes"
+              class="input"
+              type="number"
+              min="5"
+              max="480"
+              step="5"
+              @change="syncEndFromStartAndMinutes"
+            />
           </label>
         </div>
+
+        <div v-if="draftKind === 'task'" class="row">
+          <label class="field grow">
+            <span>计划开始时刻（可选）</span>
+            <input v-model="draftStartTime" class="input" type="time" @change="syncEndFromStartAndMinutes" />
+          </label>
+          <label class="field grow">
+            <span>计划结束时刻（联动）</span>
+            <input v-model="draftEndTime" class="input" type="time" @change="syncMinutesFromStartAndEnd" />
+          </label>
+        </div>
+
+        <label v-if="data?.plans?.length" class="field">
+          <span>所属学习计划（可选）</span>
+          <select v-model="draftPlanId" class="select">
+            <option :value="null">不归属计划（临时任务）</option>
+            <option v-for="p in data.plans" :key="p.id" :value="p.id">{{ p.title }}</option>
+          </select>
+        </label>
+
+        <p v-if="draftConflicts.length" class="conflict-warn" data-testid="draft-conflict-warning">
+          提醒：所选时段与今日课程「{{ draftConflicts.map((c) => c.course_name).join("、") }}」存在重叠；你仍可确认保存。
+        </p>
+
         <p class="fine-print">预计时长只是估计，不计入实测学习时长。</p>
       </div>
       <template #footer>
         <button class="btn btn-quiet btn-sm" type="button" @click="dialogOpen = false">取消</button>
         <button class="btn btn-primary btn-sm" type="button" :disabled="creating" @click="createTask">
-          {{ creating ? "保存中…" : "加入今日" }}
+          {{ creating ? "保存中…" : draftKind === "deadline" ? "保存 DDL" : "加入今日" }}
         </button>
       </template>
     </el-dialog>
@@ -888,6 +1356,32 @@ onMounted(() => {
       <hr class="rail-rule" />
       <div class="rail-gap" />
 
+      <div class="ddl-rail" data-testid="today-deadlines-rail">
+        <div class="load-head">
+          <span class="load-title">近 7 天 DDL</span>
+          <span class="load-total">{{ deadlines.length }} 项</span>
+        </div>
+        <div v-if="deadlines.length" class="ddl-list">
+          <div v-for="ddl in deadlines" :key="`ddl-${ddl.id}`" class="ddl-item" data-testid="today-deadline-item">
+            <span class="ddl-item__title">{{ ddl.title }}</span>
+            <span
+              class="ddl-item__badge"
+              :class="{
+                'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
+                'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
+              }"
+            >
+              {{ formatDeadlineCountdown(ddl.due_at).label }}
+            </span>
+          </div>
+        </div>
+        <p v-else class="rail-note">近 7 天暂无待办截止事项。</p>
+      </div>
+
+      <div class="rail-gap" />
+      <hr class="rail-rule" />
+      <div class="rail-gap" />
+
       <div class="tip">
         <span class="tip__icon"><ArrowLeftRight :size="11" /></span>
         <span class="tip__text">
@@ -953,5 +1447,81 @@ onMounted(() => {
 .checkin-btn:disabled {
   opacity: 0.62;
   cursor: default;
+}
+
+.t-row.is-course {
+  opacity: 0.72;
+  background: rgba(45, 118, 210, 0.06);
+  border-radius: 10px;
+}
+
+.t-status--course {
+  background: rgba(45, 118, 210, 0.12);
+  color: var(--color-primary);
+}
+
+.conflict-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--color-warning-bg, rgba(245, 158, 11, 0.15));
+  color: var(--color-warning, #b45309);
+  font-size: 10.5px;
+}
+
+.conflict-warn {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #9a6700;
+}
+
+.ddl-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ddl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ddl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ddl-item__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ddl-item__badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--color-pearl);
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+
+.ddl-item__badge.is-urgent {
+  background: rgba(245, 158, 11, 0.15);
+  color: #9a6700;
+}
+
+.ddl-item__badge.is-overdue {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 </style>

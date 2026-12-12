@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ArrowRight, Upload } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import StatusTag from "../../components/StatusTag.vue";
+import RagMetricsPanel from "./RagMetricsPanel.vue";
 import { api, ApiError, formatDateTime } from "../../api/client";
 import type { AdminOverview } from "../../api/types";
 
@@ -72,7 +73,11 @@ onMounted(load);
           </div>
         </section>
         <p class="fine-print metric-note">{{ data.metric_note }}</p>
+      </template>
 
+      <RagMetricsPanel class="rag-section" />
+
+      <template v-if="!loading && data">
         <div class="grid-2 lists">
           <section class="card">
             <header class="row-between">
@@ -174,6 +179,10 @@ onMounted(load);
 
 .metric-note {
   margin-top: 8px;
+}
+
+.rag-section {
+  margin-top: 24px;
 }
 
 .lists {

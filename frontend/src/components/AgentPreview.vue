@@ -3,26 +3,33 @@ import { computed, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { ArrowUpRight, Check, X } from "lucide-vue-next";
 import { api, ApiError, newIdempotencyKey } from "../api/client";
-import type { AgentAction } from "../api/types";
+import type { AgentAction, AgentClarify, AgentClarifyCandidate } from "../api/types";
+import PlanDayBuilder from "./PlanDayBuilder.vue";
 
-const props = defineProps<{ action: AgentAction }>();
-const emit = defineEmits<{ (e: "resolved", action: AgentAction): void; (e: "cancel"): void }>();
+const props = defineProps<{ action?: AgentAction | null; clarify?: AgentClarify | null }>();
+const emit = defineEmits<{
+  (e: "resolved", action: AgentAction): void;
+  (e: "cancel"): void;
+  (e: "choose", candidate: AgentClarifyCandidate): void;
+}>();
 
 const busy = ref(false);
-const localStatus = ref(props.action.status);
-const result = ref(props.action.result);
+const localStatus = ref(props.action?.status ?? "pending");
+const result = ref(props.action?.result ?? {});
 
-const preview = computed(() => props.action.preview);
+const preview = computed(() => props.action?.preview ?? {});
 const tasks = computed(() => preview.value.plan?.tasks || []);
 const expiresLabel = computed(() => {
+  if (!props.action) return "";
   const diff = new Date(props.action.expires_at).getTime() - Date.now();
   if (diff <= 0) return "预览已过期";
   return `有效期剩余 ${Math.ceil(diff / 60000)} 分钟`;
 });
 
-const isPlan = computed(() => props.action.action_type === "plan.create");
+const isPlan = computed(() => props.action?.action_type === "plan.create");
 
 async function confirm() {
+  if (!props.action) return;
   busy.value = true;
   try {
     const data = await api<{ action: AgentAction }>(`/agent/actions/${props.action.id}/confirm`, {
@@ -39,13 +46,19 @@ async function confirm() {
     if (err.code === "ACTION_EXPIRED" || err.code === "VERSION_CONFLICT" || err.code === "PREVIEW_MISMATCH") {
       localStatus.value = "expired";
     }
-    ElMessage.error(err.message);
+    if (err.code === "MUTATION_KEY_CONFLICT" || err.code === "MUTATION_IN_PROGRESS") {
+      ElMessage.error("该操作正在处理或已处理，请刷新");
+    } else {
+      // 兜底：未知错误码显示服务端消息（含已移除错误码的旧服务端）。
+      ElMessage.error(err.message);
+    }
   } finally {
     busy.value = false;
   }
 }
 
 async function cancel() {
+  if (!props.action) return;
   busy.value = true;
   try {
     await api(`/agent/actions/${props.action.id}/cancel`, { method: "POST" });
@@ -55,10 +68,44 @@ async function cancel() {
     busy.value = false;
   }
 }
+
+/** 候选必须由用户点选；组件不设置任何默认选中项。 */
+function choose(candidate: AgentClarifyCandidate) {
+  if (busy.value) return;
+  emit("choose", candidate);
+}
 </script>
 
 <template>
-  <section class="preview" :class="{ done: localStatus === 'succeeded' }" aria-label="待确认的操作">
+  <section v-if="clarify" class="preview preview--clarify" aria-label="需要补充信息">
+    <header class="preview__head">
+      <div>
+        <p class="preview__eyebrow">需要补充信息</p>
+        <h3>选择要调整的任务</h3>
+      </div>
+      <span class="tag tag-warning">未写入</span>
+    </header>
+
+    <p class="clarify-reason">{{ clarify.reason }}</p>
+
+    <ul class="clarify-list">
+      <li v-for="candidate in clarify.candidates" :key="candidate.id" class="clarify-item">
+        <div>
+          <p class="clarify-title">{{ candidate.title }}</p>
+          <p class="fine-print">{{ candidate.scheduled_date }}</p>
+        </div>
+        <button class="btn btn-sm btn-quiet" type="button" :disabled="busy" @click="choose(candidate)">
+          选择
+        </button>
+      </li>
+    </ul>
+
+    <p class="fine-print clarify-note">
+      不会预先选中任何任务；点选后会带上你的原始需求重新生成预览，仍需再次确认才会写入。
+    </p>
+  </section>
+
+  <section v-else-if="action" class="preview" :class="{ done: localStatus === 'succeeded' }" aria-label="待确认的操作">
     <header class="preview__head">
       <div>
         <p class="preview__eyebrow">待确认的操作</p>
@@ -97,12 +144,13 @@ async function cancel() {
     </dl>
 
     <div v-if="tasks.length" class="task-preview">
-      <div v-for="(task, index) in tasks.slice(0, 6)" :key="index" class="task-line">
-        <span class="task-date num">{{ task.scheduled_date.slice(5) }}</span>
-        <span class="task-title">{{ task.title }}</span>
-        <span class="task-min num">{{ task.estimated_minutes }}′</span>
-      </div>
-      <p v-if="tasks.length > 6" class="fine-print">另有 {{ tasks.length - 6 }} 条任务未展开</p>
+      <PlanDayBuilder
+        :model-value="tasks"
+        :start-date="preview.plan?.start_date || tasks[0]?.scheduled_date || ''"
+        :end-date="preview.plan?.end_date || tasks[tasks.length - 1]?.scheduled_date || ''"
+        :daily-minutes="preview.plan?.daily_minutes || 60"
+        :readonly="true"
+      />
     </div>
 
     <div v-if="localStatus === 'succeeded'" class="result-line">
@@ -186,6 +234,40 @@ async function cancel() {
 
 .facts dd {
   margin: 0;
+}
+
+.clarify-reason {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.clarify-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.clarify-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: var(--color-canvas);
+}
+
+.clarify-title {
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+.clarify-note {
+  margin-top: 12px;
 }
 
 .task-preview {

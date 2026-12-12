@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 from sqlalchemy import select
 
@@ -41,6 +42,7 @@ DOCS: list[dict] = [
         "group": "学籍管理规定",
         "category": "学籍管理",
         "grades": ["2023级"],
+        "effective": "2023-09-01",
         "file": """# 重庆文理学院本科生学籍管理规定（演示）
 
 ## 第一章 入学与注册
@@ -77,6 +79,7 @@ DOCS: list[dict] = [
         "group": "学籍管理规定",
         "category": "学籍管理",
         "grades": ["2024级"],
+        "effective": "2024-09-01",
         "file": """# 重庆文理学院本科生学籍管理规定（2024 级修订·演示）
 
 ## 修订说明
@@ -205,6 +208,46 @@ DOCS: list[dict] = [
 """,
     },
     {
+        "title": "重庆文理学院校园办事指南（演示）",
+        "category": "综合",
+        "departments": [],
+        "grades": [],
+        "file": """# 重庆文理学院校园办事指南（演示）
+
+## 在读证明
+
+在读证明分中文版与英文版。中文版在教务系统「证明开具」模块在线提交，填写用途与份数，经学院教务秘书审核后，到行政楼一楼自助打印终端刷身份证打印，自动加盖教务公章。审核一般需要一到两个工作日，自助终端开放时间为工作日八点半至十七点半。英文版需选择英文模板，审核通过后到教务处人工盖章，另需两个工作日。办理材料：本人身份证或校园卡；委托他人办理的，还需委托书和代办人身份证。
+
+## 成绩单打印
+
+中文成绩单可在自助打印终端直接打印，也可在教务系统申请后打印。英文成绩单需在教务系统提交翻译审核，审核通过后到教务处盖章。打印前请确认课程成绩已全部录入；对成绩有异议的，应先向开课学院申请复核。自助终端支持校园卡或身份证，收费标准以终端提示为准。
+
+## 请假与销假
+
+请假三天以内含三天，由辅导员审批；三天以上至两周，由二级学院分管学生工作的负责人审批；两周以上报学生处备案。请假应事前通过学工系统提交申请，写明事由、起止时间与联系方式，病假还需附医院证明。请假结束后应在一天内登录系统销假；未按时销假的，按无故缺勤处理。突发疾病或紧急情况可先电话报告辅导员，事后补办手续。
+
+## 补办学生证
+
+学生证遗失后，应先在学校主页或学工系统挂失，防止被冒用；然后携带本人身份证和一张一寸免冠照片，到学生处学生事务大厅填写补办申请表。补办一般需要三到五个工作日，领取时需本人签字。需要火车票学生优惠卡的，在补办时一并申请；优惠卡每年充值一次，地点为学生事务大厅。
+
+## 宿舍报修
+
+宿舍水电、家具、门窗、网络等维修，可通过后勤报修系统或宿舍楼值班室登记。报修时请写明楼栋、房间号、故障现象与联系电话。一般维修在二十四小时内响应；水管爆裂、停电等紧急情况，请直接联系宿舍值班室或后勤维修电话。网络故障先由网络信息中心排查，寝室自购路由器不在免费维修范围内。
+
+## 费用报销
+
+医药费、活动经费等报销，需填写报销单，附正规发票、费用明细和相关审批材料；活动经费还须附活动方案与签到表。报销材料先由所在学院或部门负责人签字，再送财务处审核。财务处一般每周集中审核一次，审核通过后打入本人银行卡。发票抬头应为重庆文理学院，个人消费发票不予报销。
+
+## 户口迁移
+
+新生户口迁移遵循自愿原则。需要迁入的，入学时提交户口迁移证、身份证复印件和录取通知书，由保卫处统一办理。迁出时，凭毕业证或退学证明到保卫处领取常住人口登记表，再到派出所办理迁出手续。户口在校期间一般不得随意迁出，具体以保卫处通知为准。
+
+## 奖学金申请
+
+国家奖学金、国家励志奖学金和校内奖学金每学年评审一次。申请国家奖学金要求学习成绩排名与综合考评排名均位于前百分之十，且无不及格科目；申请国家励志奖学金要求家庭经济困难且成绩优秀。申请材料包括申请审批表、加盖教务处公章的成绩单、获奖证书复印件和个人陈述。评审程序为学生申请、班级民主评议、学院初评公示、学校复核与审定。同一学年内，国家奖学金与国家励志奖学金不能同时获得。
+""",
+    },
+    {
         "title": "重庆文理学院第二课堂学分实施办法（待审核·演示）",
         "category": "培养方案",
         "departments": [],
@@ -269,6 +312,7 @@ def _actor(user: User) -> Actor:
         display_name=user.display_name,
         department=user.department,
         grade=user.grade,
+        school_id=user.school_id,
     )
 
 
@@ -305,9 +349,11 @@ def seed_demo_data() -> None:
         db.add_all([admin, student_a, student_b])
         db.commit()
 
-        room = ChatRoom(name="学习交流室", description="重庆文理学院学生的学习讨论室（演示环境）")
-        db.add(room)
-        db.commit()
+        from app.db.models import School
+        if db.get(School, 3442) is None:
+            db.add(School(id=3442, code="3442", name="重庆文理学院", province="重庆", city="重庆"))
+            db.commit()
+        room = chat.ensure_community_rooms(db, 3442)[0]
 
         admin_actor = _actor(admin)
         with tempfile.TemporaryDirectory() as tmp:
@@ -331,7 +377,7 @@ def seed_demo_data() -> None:
                         publisher="重庆文理学院（演示）",
                         source_url="",
                         published_at=None,
-                        effective_at=None,
+                        effective_at=spec.get("effective"),
                         expires_at=None,
                         departments=spec.get("departments", []),
                         grades=spec.get("grades", []),
@@ -370,6 +416,7 @@ def seed_demo_data() -> None:
 
         today = clock.local_date()
         plan = StudyPlan(
+            client_uuid=str(uuid4()),
             owner_id=student_a.id,
             title="数据结构期末复习",
             goal="覆盖线性表、树、图与排序算法，完成两套真题。",
@@ -381,6 +428,7 @@ def seed_demo_data() -> None:
         db.flush()
         tasks = [
             StudyTask(
+                client_uuid=str(uuid4()),
                 owner_id=student_a.id,
                 plan_id=plan.id,
                 title="复习二叉树遍历与完全二叉树性质",
@@ -389,6 +437,7 @@ def seed_demo_data() -> None:
                 priority="high",
             ),
             StudyTask(
+                client_uuid=str(uuid4()),
                 owner_id=student_a.id,
                 plan_id=plan.id,
                 title="完成图论章节习题 1–10",
@@ -397,6 +446,7 @@ def seed_demo_data() -> None:
                 priority="normal",
             ),
             StudyTask(
+                client_uuid=str(uuid4()),
                 owner_id=student_a.id,
                 plan_id=plan.id,
                 title="整理排序算法复杂度对比表",
@@ -405,6 +455,7 @@ def seed_demo_data() -> None:
                 priority="normal",
             ),
             StudyTask(
+                client_uuid=str(uuid4()),
                 owner_id=student_a.id,
                 plan_id=None,
                 title="提交毕业设计开题报告初稿",
@@ -420,6 +471,7 @@ def seed_demo_data() -> None:
         for offset in (2, 1):
             db.add(
                 DailyCheckin(
+                    client_uuid=str(uuid4()),
                     user_id=student_a.id,
                     local_date=today - timedelta(days=offset),
                     note="按计划完成了当天的复习任务。" if offset == 1 else "",
@@ -436,6 +488,7 @@ def seed_demo_data() -> None:
             start_local = datetime.combine(today - timedelta(days=offset), start_clock, tzinfo=LOCAL_TZ)
             end_local = start_local + timedelta(minutes=minutes)
             session = FocusSession(
+                client_uuid=str(uuid4()),
                 owner_id=student_a.id,
                 task_id=tasks[task_index].id,
                 status="completed",
@@ -460,6 +513,17 @@ def seed_demo_data() -> None:
         for asker, question, key in (
             (actor_a, "国家奖学金的奖励标准是多少？", "seed-qa-1"),
             (actor_b, "图书馆可以续借多久？", "seed-qa-2"),
+        ):
+            conv = conversations.create_conversation(asker, db, "campus", question)
+            conversations.send_message(asker, db, conv["id"], question, key)
+
+        # 预置「知识缺口」样本：这些主题没有已发布资料覆盖，会走真实拒答链路，
+        # 管理端知识缺口页因此有可核查的真实聚合数据，而不是前端假数据。
+        for asker, question, key in (
+            (actor_a, "第二课堂学分怎么认定？", "seed-gap-1"),
+            (actor_b, "第二课堂学分怎么认定？", "seed-gap-2"),
+            (actor_a, "宿舍水电费在哪里缴纳？", "seed-gap-3"),
+            (actor_b, "校医院周末可以看病吗？", "seed-gap-4"),
         ):
             conv = conversations.create_conversation(asker, db, "campus", question)
             conversations.send_message(asker, db, conv["id"], question, key)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -77,6 +78,31 @@ def post_message(
     return service.send_message(actor, db, conversation_id, payload.content, payload.client_request_id)
 
 
+@router.post("/conversations/{conversation_id}/messages/stream")
+def post_message_stream(conversation_id: int, payload: MessageInput,
+                        actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    events = service.stream_message(actor, db, conversation_id, payload.content, payload.client_request_id)
+    return StreamingResponse(events, media_type="text/event-stream; charset=utf-8",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+
+
+@router.post("/conversations/{conversation_id}/prepare-retrieval")
+def prepare_retrieval(conversation_id: int, payload: MessageInput,
+                      actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    return service.prepare_retrieval(actor, db, conversation_id, payload.content, payload.client_request_id)
+
+
+class CommitLocalAnswerInput(BaseModel):
+    retrieval_ticket: str = Field(min_length=1, max_length=1023)
+    answer_text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/conversations/{conversation_id}/commit-local-answer")
+def commit_local_answer(conversation_id: int, payload: CommitLocalAnswerInput,
+                        actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    return service.commit_local_answer(actor, db, conversation_id, payload.retrieval_ticket, payload.answer_text)
+
+
 @router.get("/sources/{citation_id}")
 def get_source(citation_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
     return knowledge.get_source(actor, db, citation_id)
@@ -87,3 +113,15 @@ def post_feedback(
     message_id: int, payload: FeedbackInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)
 ):
     return service.submit_feedback(actor, db, message_id, payload.rating, payload.issue_type, payload.comment)
+
+
+class CancelMessageInput(BaseModel):
+    request_id: str
+
+
+@router.post("/conversations/{conversation_id}/messages/cancel")
+def cancel_message(
+    conversation_id: int, payload: CancelMessageInput,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    return service.cancel_message(actor, db, conversation_id, payload.request_id)

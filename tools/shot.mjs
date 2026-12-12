@@ -1,5 +1,5 @@
 // 无依赖截图工具：用 Edge headless + CDP，支持登录与深浅色。
-// 用法: node shot.mjs <url> <out.png> [--login=2023001] [--theme=dark] [--full] [--wait=1500]
+// 用法: node shot.mjs <url> <out.png> [--login=2023001] [--theme=dark] [--full] [--wait=1500] [--w=390] [--h=844]
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -33,7 +33,7 @@ const proc = spawn(EDGE, [
   "--no-default-browser-check",
   `--remote-debugging-port=${PORT}`,
   `--user-data-dir=${profile}`,
-  "--window-size=1440,900",
+  `--window-size=${Number(opt.w || 1440)},${Number(opt.h || 900)}`,
   "about:blank",
 ], { stdio: "ignore" });
 
@@ -137,13 +137,6 @@ try {
       expression: `(() => { const b = [...document.querySelectorAll("button")].find(x => x.textContent.includes("开始专注")); if (b) b.click(); })()`,
     });
     await sleep(1600);
-  }
-
-  if (opt.click) {
-    await send("Runtime.evaluate", {
-      expression: `document.querySelector(${JSON.stringify(opt.click)})?.click()`,
-    });
-    await sleep(Number(opt["click-wait"] || 800));
   }
 
   if (opt.click) {

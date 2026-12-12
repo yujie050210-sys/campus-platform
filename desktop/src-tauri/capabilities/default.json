@@ -1,7 +1,25 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "桌面壳只需要核心权限；窗口加载的是本地 HTTP 页面，不使用 IPC。",
+  "description": "M4-A 最小 17 项逐项权限：2 事件只读 + 5 标题栏窗口 + 10 自定义命令（无 core:default、无 core:event:default、无 remote）。",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "allow-desktop-get-runtime-config",
+    "allow-desktop-auth-save-token",
+    "allow-desktop-auth-load-token",
+    "allow-desktop-auth-clear-token",
+    "allow-local-gateway-list-models",
+    "allow-local-gateway-chat-start",
+    "allow-local-gateway-cancel",
+    "allow-desktop-tray-set-focus",
+    "allow-desktop-reminders-sync",
+    "allow-desktop-get-update-status"
+  ]
 }

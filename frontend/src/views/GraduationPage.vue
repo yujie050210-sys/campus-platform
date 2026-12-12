@@ -1,46 +1,647 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { loadGraduation, type GraduationSummary } from "../mock/features";
-import { buildSecondClassSuggestion, type Activity } from "../features/suggestion";
-import SegmentGauge from "../components/v3/SegmentGauge.vue";
-import CiteChip from "../components/v3/CiteChip.vue";
-import StepList from "../components/v3/StepList.vue";
-import ComputedSuggestionCard from "../components/v3/ComputedSuggestionCard.vue";
-const data = ref<GraduationSummary | null>(null);
-onMounted(async () => { data.value = await loadGraduation(); });
-const acts: Activity[] = [ { id: "vol", name: "志愿服务", points: 2, month: "2026-11" }, { id: "comp", name: "学科竞赛", points: 1.5, month: "2026-11" } ];
-const suggestion = computed(() => data.value ? buildSecondClassSuggestion(data.value.secondClass[0], data.value.secondClass[1], acts) : null);
-const pct = computed(() => data.value ? Math.round((data.value.items.filter((i) => i.status === "ok").length / data.value.items.length) * 100) : 0);
-const statusColor = (s: string) => s === "ok" ? "var(--v3-ok)" : s === "doing" ? "var(--v3-warn2)" : "var(--v3-muted2)";
-const statusText = (s: string) => s === "ok" ? "达标" : s === "doing" ? "进行中" : "待完成";
-const flow = [ { name: "自查学分与绩点", det: "", state: "done" as const }, { name: "补齐第二课堂学分", det: "", state: "cur" as const }, { name: "完成毕业设计（论文）", det: "", state: "todo" as const }, { name: "毕业资格预审", det: "", state: "todo" as const }, { name: "领取毕业证与学位证", det: "", state: "todo" as const } ];
+import { computed, defineAsyncComponent, onMounted, ref } from "vue";
+import { RefreshCw, Upload } from "lucide-vue-next";
+import GpaSimulator from "../components/academics/GpaSimulator.vue";
+import { fetchGrades, fetchGraduation } from "../api/academics";
+
+const ImportDialog = defineAsyncComponent(
+  () => import("../components/academics/ImportDialog.vue"),
+);
+import { ApiError } from "../api/client";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { isBrowserOnline, isNetworkError } from "../offline/network";
+import { getSnapshot, saveSnapshot } from "../offline/repository";
+import type {
+  GradeItem,
+  GradesResponse,
+  GraduationBranch,
+  GraduationResponse,
+  ReasonCode,
+  SourceRef,
+  Verdict,
+} from "../api/types";
+
+const REASON_LABELS: Record<ReasonCode, string> = {
+  rule_missing: "尚未配置规则",
+  source_blocked: "规则或成绩的来源不可用",
+  grade_missing: "还没有导入成绩",
+  rule_indeterminate: "数据不足，无法判定",
+};
+
+const VERDICT_LABELS: Record<Verdict, string> = {
+  met: "达标",
+  unmet: "未达标",
+  unknown: "待确认",
+};
+
+const graduationData = ref<GraduationResponse | null>(null);
+const gradesData = ref<GradesResponse | null>(null);
+const loading = ref(true);
+const error = ref("");
+const expandedCourses = ref<Record<string, boolean>>({});
+const importOpen = ref(false);
+
+function verdictLabel(status: Verdict): string {
+  return VERDICT_LABELS[status];
+}
+
+function reasonLabel(code: ReasonCode | null): string {
+  if (!code) return "";
+  return REASON_LABELS[code];
+}
+
+function formatNumeric(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "—";
+  }
+  return String(value);
+}
+
+function sourceShortHash(refObj: SourceRef): string {
+  if (!refObj.file_sha256) return "无来源";
+  return refObj.file_sha256.slice(0, 8);
+}
+
+const studentProfileText = computed(() => {
+  const student = graduationData.value?.student;
+  if (!student) return "未填写院系/年级";
+  const parts = [student.department?.trim(), student.grade?.trim()].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "未填写院系/年级";
+});
+
+const allRulesMissing = computed(() => {
+  const data = graduationData.value;
+  if (!data) return false;
+  return (
+    data.graduation.status === "unknown" &&
+    data.graduation.reason_code === "rule_missing" &&
+    data.degree.status === "unknown" &&
+    data.degree.reason_code === "rule_missing"
+  );
+});
+
+const branches = computed<GraduationBranch[]>(() => {
+  const data = graduationData.value;
+  if (!data) return [];
+  return [data.graduation, data.degree];
+});
+
+function attemptsForCourse(courseName: string): GradeItem[] {
+  const items = gradesData.value?.items ?? [];
+  return items.filter((item) => item.course_name === courseName);
+}
+
+function toggleCourse(courseName: string) {
+  expandedCourses.value = {
+    ...expandedCourses.value,
+    [courseName]: !expandedCourses.value[courseName],
+  };
+}
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  const db = getActiveLocalDb();
+  if (!isBrowserOnline() && db) {
+    try {
+      const [gradSnap, gradesSnap] = await Promise.all([
+        getSnapshot<GraduationResponse>(db, "graduation"),
+        getSnapshot<GradesResponse>(db, "grades"),
+      ]);
+      if (gradSnap?.data && gradesSnap?.data) {
+        graduationData.value = gradSnap.data;
+        gradesData.value = gradesSnap.data;
+      } else {
+        error.value = "尚未缓存毕业自查与成绩快照，请联网后加载一次";
+      }
+    } catch {
+      error.value = "读取本地毕业自查缓存失败";
+    } finally {
+      loading.value = false;
+    }
+    return;
+  }
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
+  try {
+    const [grad, grades] = await Promise.all([fetchGraduation(), fetchGrades()]);
+    graduationData.value = grad;
+    gradesData.value = grades;
+    if (db && capturedUid != null) {
+      void saveSnapshot(db, "graduation", grad, capturedUid, capturedEpoch).catch(() => {});
+      void saveSnapshot(db, "grades", grades, capturedUid, capturedEpoch).catch(() => {});
+    }
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      const [gradSnap, gradesSnap] = await Promise.all([
+        getSnapshot<GraduationResponse>(db, "graduation"),
+        getSnapshot<GradesResponse>(db, "grades"),
+      ]);
+      if (gradSnap?.data && gradesSnap?.data) {
+        graduationData.value = gradSnap.data;
+        gradesData.value = gradesSnap.data;
+        return;
+      }
+    }
+    error.value =
+      err instanceof ApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : "学业与成绩信息加载失败，请稍后重试";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(load);
 </script>
+
 <template>
-  <div v-if="data" style="display:flex;flex-direction:column;gap:22px">
-    <div class="v3-hero">
-      <div style="flex:1;display:flex;flex-direction:column;gap:13px">
-        <span style="font-size:10.5px;font-weight:600;color:var(--v3-muted)">毕业进度总览 <span style="color:var(--v3-muted2)">GRADUATION</span></span>
-        <span><span class="v3-hero__lead">还差 {{ data.items.filter(i => i.status !== "ok").length }} 项</span><span class="v3-hero__rest"> 达成毕业要求</span></span>
-        <span style="display:flex;gap:8px">
-          <span class="v3-chip">总学分 <b style="color:var(--v3-warn)">{{ data.credits[0] }}/{{ data.credits[1] }}</b></span>
-          <span class="v3-chip">第二课堂 <b style="color:var(--v3-warn)">{{ data.secondClass[0] }}/{{ data.secondClass[1] }}</b></span>
-        </span>
+  <div class="page">
+    <div class="container grad-wrap">
+      <header class="grad-head">
+        <div>
+          <h2 class="grad-title" data-page-title>毕业自查</h2>
+          <p v-if="graduationData" class="grad-profile" data-testid="student-profile">
+            {{ studentProfileText }}
+          </p>
+        </div>
+        <div class="row">
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-testid="open-grade-import-btn"
+            @click="importOpen = true"
+          >
+            <Upload :size="13" /> 导入成绩单
+          </button>
+          <button type="button" class="btn btn-sm" :disabled="loading" @click="load">
+            <RefreshCw :size="13" /> {{ loading ? "刷新中…" : "刷新" }}
+          </button>
+        </div>
+      </header>
+
+      <div v-if="loading" class="stack" data-testid="loading-state" aria-busy="true">
+        <p class="grad-loading">加载中…</p>
+        <div class="skeleton" style="height: 120px" />
+        <div class="skeleton" style="height: 180px" />
       </div>
-      <SegmentGauge :value="pct" label="达标进度" :count="`${data.items.filter(i => i.status === 'ok').length} / ${data.items.length} 项达标`" />
+
+      <div v-else-if="error" class="grad-error" data-testid="error-state" role="alert">
+        <span>{{ error }}</span>
+        <button type="button" class="btn btn-sm" data-testid="retry-btn" @click="load">重试</button>
+      </div>
+
+      <template v-else-if="graduationData && gradesData">
+        <div
+          v-if="allRulesMissing"
+          class="grad-empty-banner"
+          data-testid="empty-rules-banner"
+          role="status"
+        >
+          尚未配置学业规则，无法给出毕业/学位结论
+        </div>
+
+        <section class="branch-grid" aria-label="毕业与学位要求核对">
+          <article
+            v-for="branch in branches"
+            :key="branch.kind"
+            class="card branch-card"
+            :data-testid="`branch-${branch.kind}`"
+          >
+            <div class="branch-card__head">
+              <h3 class="branch-card__title">
+                {{ branch.kind === "graduation" ? "毕业要求" : "学位要求" }}
+              </h3>
+              <span
+                class="status-pill"
+                :class="`status-pill--${branch.status}`"
+                data-testid="branch-status"
+              >
+                {{ verdictLabel(branch.status) }}
+              </span>
+            </div>
+
+            <div class="branch-card__rule" data-testid="branch-rule">
+              <template v-if="branch.rule">
+                <span>规则 v{{ branch.rule.version_no }} · 来源 {{ branch.rule.source_ref.label }}</span>
+                <span
+                  v-if="branch.rule.source_ref.usable === false"
+                  class="warn-badge"
+                  data-testid="source-unusable-badge"
+                >
+                  来源不可用
+                </span>
+              </template>
+              <span v-else>未绑定规则</span>
+            </div>
+
+            <p
+              v-if="branch.status === 'unknown' && branch.reason_code"
+              class="branch-card__reason"
+              data-testid="branch-reason"
+            >
+              {{ reasonLabel(branch.reason_code) }}
+            </p>
+
+            <div class="v3-table branch-table" data-testid="branch-items">
+              <div class="branch-table__head" aria-hidden="true">
+                <span>要求项</span>
+                <span>状态</span>
+                <span>要求</span>
+                <span>已得</span>
+                <span>差额</span>
+              </div>
+
+              <p
+                v-if="branch.items.length === 0"
+                class="branch-table__empty"
+                data-testid="branch-empty-items"
+              >
+                暂无要求明细
+              </p>
+
+              <div
+                v-for="item in branch.items"
+                :key="item.id"
+                class="v3-table__row branch-table__row"
+                data-testid="requirement-row"
+              >
+                <span class="req-name">
+                  <span>{{ item.title }}</span>
+                  <span
+                    v-if="item.status === 'unknown' && item.reason_code"
+                    class="req-reason"
+                    data-testid="item-reason"
+                  >
+                    {{ reasonLabel(item.reason_code) }}
+                  </span>
+                </span>
+                <span class="req-status">{{ verdictLabel(item.status) }}</span>
+                <span class="req-num">{{ formatNumeric(item.required) }}</span>
+                <span class="req-num">{{ formatNumeric(item.earned) }}</span>
+                <span class="req-num">{{ formatNumeric(item.deficit) }}</span>
+              </div>
+
+              <div class="branch-table__totals" data-testid="branch-totals">
+                <span>合计</span>
+                <span>—</span>
+                <span class="req-num">{{ formatNumeric(branch.totals.required) }}</span>
+                <span class="req-num">{{ formatNumeric(branch.totals.earned) }}</span>
+                <span class="req-num">{{ formatNumeric(branch.totals.deficit) }}</span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="card grades-card" aria-label="成绩与修读记录">
+          <div class="grades-card__head">
+            <h3 class="branch-card__title">成绩明细</h3>
+            <span class="grades-card__count">共 {{ gradesData.courses.length }} 门课程</span>
+          </div>
+
+          <p v-if="gradesData.courses.length === 0" class="branch-table__empty" data-testid="grades-empty">
+            还没有导入成绩
+          </p>
+
+          <div v-else class="v3-table grades-table">
+            <div class="grades-table__head" aria-hidden="true">
+              <span>课程名称</span>
+              <span>学分</span>
+              <span>有效分数</span>
+              <span>绩点</span>
+              <span>来源指纹</span>
+            </div>
+
+            <div
+              v-for="course in gradesData.courses"
+              :key="course.course_name"
+              class="grade-group"
+            >
+              <button
+                type="button"
+                class="v3-table__row grades-table__row"
+                data-testid="grade-course-row"
+                :aria-expanded="Boolean(expandedCourses[course.course_name])"
+                @click="toggleCourse(course.course_name)"
+              >
+                <span class="grade-course-name">
+                  <span>{{ course.course_name }}</span>
+                  <span class="grade-attempt-tag">{{ course.attempt_count }} 次修读</span>
+                </span>
+                <span class="req-num">{{ formatNumeric(course.credit) }}</span>
+                <span class="req-num">{{ formatNumeric(course.score_numeric) }}</span>
+                <span class="req-num">{{ formatNumeric(course.gpa) }}</span>
+                <span class="grade-source">
+                  <span data-testid="course-source-hash">{{ sourceShortHash(course.source_ref) }}</span>
+                  <span
+                    v-if="course.source_ref.usable === false"
+                    class="warn-badge"
+                    data-testid="grade-source-unusable"
+                  >
+                    来源不可用
+                  </span>
+                </span>
+              </button>
+
+              <div
+                v-if="expandedCourses[course.course_name]"
+                class="attempts-panel"
+                data-testid="course-attempts"
+              >
+                <div
+                  v-for="attempt in attemptsForCourse(course.course_name)"
+                  :key="attempt.id"
+                  class="attempt-row"
+                  data-testid="grade-attempt-row"
+                >
+                  <span>{{ attempt.term }}</span>
+                  <span>{{ attempt.attempt_key }}</span>
+                  <span>{{ attempt.score_raw }}</span>
+                  <span>GPA {{ formatNumeric(attempt.gpa) }}</span>
+                  <span>
+                    {{ sourceShortHash(attempt.source_ref) }}
+                    <span v-if="attempt.source_ref.usable === false" class="warn-badge">
+                      来源不可用
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <GpaSimulator :items="gradesData.items" />
+      </template>
+
+      <ImportDialog
+        v-if="importOpen"
+        v-model="importOpen"
+        default-kind="grades"
+        default-profile="flexible_v1"
+        @committed="
+          importOpen = false;
+          void load();
+        "
+      />
     </div>
-    <div class="v3-table">
-      <div v-for="i in data.items" :key="i.key" class="v3-table__row" :style="{ gridTemplateColumns: '1fr 120px 70px 24px' }">
-        <span><span style="display:block;font-size:13.5px;font-weight:600;color:var(--v3-ink)">{{ i.name }}</span><span style="font-size:11.5px;color:var(--v3-muted)">{{ i.detail }}</span></span>
-        <span style="font-size:11.5px;color:var(--v3-soft);text-align:right">{{ i.current }}</span>
-        <span style="font-size:11.5px;font-weight:600" :style="{ color: statusColor(i.status) }">{{ statusText(i.status) }}</span>
-        <span :title="i.sourceRef" style="display:block;max-width:24px;overflow:hidden;white-space:nowrap"><CiteChip :text="i.sourceRef" /></span>
-      </div>
-    </div>
-    <Teleport to="#app-rail">
-      <div style="display:flex;flex-direction:column;gap:16px">
-        <div class="v3-card"><StepList :steps="flow" /></div>
-        <ComputedSuggestionCard v-if="suggestion" :body="suggestion.body" button="生成补齐计划" @action="$router.push('/assistant')" />
-      </div>
-    </Teleport>
   </div>
 </template>
+
+<style scoped>
+.grad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.grad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.grad-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--v3-ink);
+}
+
+.grad-profile {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--v3-muted);
+}
+
+.grad-loading {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--v3-muted);
+}
+
+.grad-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  font-size: 13px;
+}
+
+.grad-empty-banner {
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  font-size: 13px;
+  background: rgba(217, 140, 35, 0.12);
+  color: var(--v3-warn2);
+  border: 1px solid rgba(217, 140, 35, 0.25);
+}
+
+.branch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.branch-card,
+.grades-card {
+  padding: 16px;
+}
+
+.branch-card__head,
+.grades-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.branch-card__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--v3-ink);
+}
+
+.grades-card__count {
+  font-size: 12px;
+  color: var(--v3-muted);
+}
+
+.status-pill {
+  padding: 2px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-pill--met {
+  background: rgba(34, 139, 94, 0.14);
+  color: var(--v3-ok);
+}
+
+.status-pill--unmet {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.status-pill--unknown {
+  background: rgba(120, 132, 148, 0.14);
+  color: var(--v3-muted);
+}
+
+.branch-card__rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--v3-soft);
+  margin-bottom: 8px;
+}
+
+.branch-card__reason {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--v3-warn2);
+}
+
+.warn-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.branch-table__head,
+.branch-table__row,
+.branch-table__totals {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) 68px 62px 62px 62px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.branch-table__head,
+.grades-table__head {
+  font-size: 11px;
+  color: var(--v3-muted2);
+  border-bottom: 1px solid var(--v3-track);
+}
+
+.branch-table__totals {
+  font-size: 12.5px;
+  font-weight: 600;
+  border-top: 1px solid var(--v3-track);
+  color: var(--v3-ink);
+}
+
+.branch-table__empty {
+  padding: 14px 12px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--v3-muted);
+}
+
+.req-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--v3-ink);
+}
+
+.req-reason {
+  font-size: 11px;
+  color: var(--v3-warn2);
+}
+
+.req-status {
+  font-size: 12px;
+  color: var(--v3-soft);
+}
+
+.req-num {
+  font-size: 12px;
+  text-align: right;
+  color: var(--v3-ink);
+}
+
+.grades-table__head,
+.grades-table__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) 72px 84px 72px minmax(110px, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+}
+
+.grades-table__row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.grades-table__row:hover {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.grade-course-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v3-ink);
+}
+
+.grade-attempt-tag {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--v3-muted);
+}
+
+.grade-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--v3-soft);
+}
+
+.attempts-panel {
+  padding: 6px 12px 10px 24px;
+  background: rgba(120, 132, 148, 0.06);
+  border-top: 1px dashed var(--v3-track);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.attempt-row {
+  display: grid;
+  grid-template-columns: 110px 90px 80px 90px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12px;
+  color: var(--v3-soft);
+}
+
+@media (max-width: 833px) {
+  .branch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

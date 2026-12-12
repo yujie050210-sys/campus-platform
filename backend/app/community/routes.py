@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.auth.service import Actor, require_student
+from app.auth.service import Actor, effective_school_id, require_student
 from app.community import service
 from app.community.ws import hub
 from app.core.db import get_db
@@ -25,10 +25,17 @@ class ReportInput(BaseModel):
     reason: str = ""
 
 
+class FeedInput(BaseModel):
+    checkin_id: int = Field(gt=0)
+    scope: str = Field(pattern="^(campus|national)$")
+    share_text: str | None = Field(default=None, max_length=300)
+    anonymous: bool = False
+
+
 @router.get("/rooms")
 def list_rooms(actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    service.default_room(db)
-    rooms = db.scalars(select(ChatRoom).order_by(ChatRoom.id)).all()
+    service.ensure_community_rooms(db, actor.school_id)
+    rooms = db.scalars(select(ChatRoom).where(service.accessible_rooms(actor)).order_by(ChatRoom.id)).all()
     from app.community.service import active_restriction
 
     restriction = active_restriction(db, actor.user_id)
@@ -41,6 +48,8 @@ def list_rooms(actor: Actor = Depends(require_student), db: Session = Depends(ge
                 "is_open": room.is_open,
                 "online": hub.online(room.id),
                 "last_seq": room.last_seq,
+                "room_kind": room.room_kind,
+                "school_id": room.school_id,
             }
             for room in rooms
         ],
@@ -66,11 +75,12 @@ def get_messages(
 @router.get("/rooms/{room_id}/events")
 def get_events(
     room_id: int,
-    after_seq: int = 0,
+    after_seq: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=500),
     actor: Actor = Depends(require_student),
     db: Session = Depends(get_db),
 ):
-    return service.list_events(actor, db, room_id, after_seq)
+    return service.list_events(actor, db, room_id, after_seq, limit)
 
 
 @router.post("/rooms/{room_id}/messages")
@@ -88,3 +98,20 @@ def report_message(
     message_id: int, payload: ReportInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)
 ):
     return service.report_message(actor, db, message_id, payload.reason)
+
+
+@router.post("/community/feed/checkins")
+def share_checkin(payload: FeedInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    return service.share_checkin(actor, db, payload.checkin_id, payload.scope, payload.share_text, payload.anonymous)
+
+
+@router.delete("/community/feed/checkins")
+def retract_checkin(payload: FeedInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    return service.retract_checkin(actor, db, payload.checkin_id, payload.scope)
+
+
+@router.get("/community/presence")
+def presence(room_id: int | None = None, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    from app.community.ws import presence_view
+    room = service._accessible_room(actor, db, room_id) if room_id is not None else service.default_room(db, actor.school_id)
+    return presence_view(room.id, room.school_id, room.room_kind)

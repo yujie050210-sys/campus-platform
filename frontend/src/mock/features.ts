@@ -2,8 +2,6 @@ export type GraduationItem = { key: string; name: string; detail: string; curren
 export type GraduationSummary = { credits: [number, number]; gpa: [number, number]; secondClass: [number, number]; items: GraduationItem[] };
 export type TrackSubject = { code: string; name: string; scope: string; progress: number; source: string };
 export type CertTarget = { name: string; tag: string; scope: string; progress: number; ddl: string; btn: string };
-export type ServiceCategory = { icon: string; name: string; det: string; tag: string };
-export type ServiceStep = { name: string; det: string; meta: string; state: "done" | "cur" | "todo" };
 
 export const demoGraduation: GraduationSummary = {
   credits: [112, 160], gpa: [2.8, 2.0], secondClass: [6.5, 10],
@@ -40,28 +38,8 @@ export const demoCert = { days: 33, progress: 60, done: 18, total: 30, streak: 1
     { name: "雅思 IELTS", tag: "计划中", scope: "学术类 · 目标 6.5 · 交换 / 保研加分", progress: 0, ddl: "待定", btn: "制定计划" },
   ] as CertTarget[],
   checks: [ { name: "听力 1 套（真题 2025-06）", meta: "25 min", done: true }, { name: "阅读 2 篇（长篇匹配 + 仔细）", meta: "30 min", done: true }, { name: "单词 100（核心词 List 12）", meta: "20 min", done: false }, { name: "翻译 1 段 + 对照复盘", meta: "15 min", done: false } ] };
-export const demoServices = {
-  categories: [
-    { icon: "calendar", name: "请假销假", det: "病假 / 事假审批与销假", tag: "线上" },
-    { icon: "file-text", name: "在读证明", det: "中英文在读证明开具", tag: "线上+自助" },
-    { icon: "printer", name: "成绩单打印", det: "中文 / 英文成绩单", tag: "线上+自助" },
-    { icon: "receipt", name: "费用报销", det: "医保 / 活动经费报销", tag: "线下" },
-    { icon: "credit-card", name: "补办学生证", det: "遗失补办 / 火车优惠卡", tag: "线上+线下" },
-    { icon: "wrench", name: "宿舍报修", det: "水电 / 家具 / 网络报修", tag: "线上" },
-    { icon: "map-pin", name: "户口迁移", det: "迁入 / 迁出办理", tag: "线下" },
-    { icon: "award", name: "奖学金申请", det: "评优评奖申报与公示", tag: "线上" },
-  ] as ServiceCategory[],
-  flow: { name: "开具在读证明（中文）", sourceRef: "教务处办事指南 v2", steps: [
-    { name: "登录教务系统提交申请", det: "进入「证明开具」模块，选择在读证明并填写用途。", meta: "线上 · 需统一身份认证", state: "done" },
-    { name: "学院教务审核", det: "辅导员 / 教务秘书在线审核学籍状态。", meta: "1-2 工作日 · 审核中短信通知", state: "cur" },
-    { name: "自助打印终端取件", det: "审核通过后到自助终端刷身份证打印，自动加盖教务公章。", meta: "行政楼 1 楼大厅 · 工作日 8:30-17:30", state: "todo" },
-    { name: "完成 · 英文版另申请", det: "英文版需教务处人工盖章，另走翻译审核流程。", meta: "英文版 +2 工作日", state: "todo" },
-  ] as ServiceStep[] },
-  cases: [ { name: "在读证明（中文）", state: "审核中" }, { name: "请假 3 天（事假）", state: "已办结" }, { name: "活动经费报销", state: "待提交" } ] };
-
 const clone = <T>(v: T): Promise<T> => Promise.resolve(structuredClone(v));
 export const loadGraduation = () => clone(demoGraduation);
 export const loadKaoyan = () => clone(demoKaoyan);
 export const loadCompetition = () => clone(demoCompetition);
 export const loadCert = () => clone(demoCert);
-export const loadServices = () => clone(demoServices);

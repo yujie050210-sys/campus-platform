@@ -27,7 +27,14 @@ backend/data/files/
 # Local assistant caches, browser profiles and SDD scratch
 .workbuddy/
 .superpowers/
+.zcode/
+.model-desk/
 tools/.edge-*/
+tools/.shots/
+
+# Agent evidence, baselines and handoff bundles: kept on disk, not in git
+tmp/
+dist-release/
 
 # Temporary document previews
 /.qa_*/
@@ -44,3 +51,4 @@ tools/.edge-*/
 .DS_Store
 Thumbs.db
 Desktop.ini
+.alma-snapshots

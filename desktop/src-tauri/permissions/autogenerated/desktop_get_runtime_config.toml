@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-get-runtime-config"
+description = "Enables the desktop_get_runtime_config command without any pre-configured scope."
+commands.allow = ["desktop_get_runtime_config"]
+
+[[permission]]
+identifier = "deny-desktop-get-runtime-config"
+description = "Denies the desktop_get_runtime_config command without any pre-configured scope."
+commands.deny = ["desktop_get_runtime_config"]

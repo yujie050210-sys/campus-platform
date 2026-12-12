@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { demoGraduation, loadGraduation, loadCert, demoServices } from "./features";
+import { demoGraduation, loadGraduation, loadCert } from "./features";
 
 describe("mock features determinism", () => {
   it("loader returns stable deep-equal data", async () => {
@@ -12,10 +12,8 @@ describe("mock features determinism", () => {
     expect(demoGraduation.items).toHaveLength(8);
     expect(demoGraduation.items.every((i) => i.sourceRef.length > 0)).toBe(true);
   });
-  it("cert and services shapes present", async () => {
+  it("cert shapes present", async () => {
     const cert = await loadCert();
     expect(cert.targets.length).toBeGreaterThan(0);
-    expect(demoServices.categories).toHaveLength(8);
-    expect(demoServices.flow.steps).toHaveLength(4);
   });
 });

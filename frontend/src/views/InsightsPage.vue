@@ -6,6 +6,9 @@ import PageHeader from "../components/PageHeader.vue";
 import EmptyState from "../components/EmptyState.vue";
 import { api, ApiError, formatMinutes, todayISO } from "../api/client";
 import type { Summary } from "../api/types";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { isBrowserOnline, isNetworkError } from "../offline/network";
+import { getInsightsLocal, saveSnapshot } from "../offline/repository";
 
 const summary = ref<Summary | null>(null);
 const sessions = ref<
@@ -28,6 +31,23 @@ async function load(showSkeleton = false) {
   // 否则整块内容先塌成骨架屏再长回来（"闪一下"）。
   if (showSkeleton) loading.value = true;
   error.value = "";
+  const db = getActiveLocalDb();
+  const snapKey = `summary:${start.value}:${end.value}`;
+  if (!isBrowserOnline() && db) {
+    try {
+      const local = await getInsightsLocal(db, start.value, end.value);
+      summary.value = local.summary;
+      sessions.value = local.sessions;
+      notes.value = local.notes;
+    } catch {
+      error.value = "读取本地学习记录失败";
+    } finally {
+      loading.value = false;
+    }
+    return;
+  }
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
   try {
     const [data, recent, noteData] = await Promise.all([
       api<Summary>(`/study/summary?start=${start.value}&end=${end.value}`),
@@ -37,8 +57,28 @@ async function load(showSkeleton = false) {
     summary.value = data;
     sessions.value = recent.items;
     notes.value = noteData.items.filter((n) => n.note);
+    if (db && capturedUid != null) {
+      void saveSnapshot(
+        db,
+        snapKey,
+        {
+          summary: data,
+          sessions: recent.items,
+          notes: notes.value,
+        },
+        capturedUid,
+        capturedEpoch,
+      ).catch(() => {});
+    }
   } catch (err) {
-    error.value = (err as ApiError).message;
+    if (isNetworkError(err) && db) {
+      const local = await getInsightsLocal(db, start.value, end.value);
+      summary.value = local.summary;
+      sessions.value = local.sessions;
+      notes.value = local.notes;
+    } else {
+      error.value = (err as ApiError).message;
+    }
   } finally {
     loading.value = false;
   }

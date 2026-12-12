@@ -8,26 +8,27 @@
 
 ## 当前状态（2026-11-09）
 
-- 分支：`feat/f1-frontend`；F1 前端两个增量已完成，提交范围 `95f24bd..e61b463`（20 个提交）。本仓库只跟踪源码与文档；`.workbuddy/`、`.superpowers/`、`desktop/src-tauri/target/` 等本地缓存不入库。
-- 学生端：今日学习、学习计划、计划详情、专注模式、学习资料（个人/校园）、AI 助手（校园问答 / 个人资料 / 学习操作）、学习交流、学习记录、毕业自查、成长赛道（考研/竞赛/考证）、校园办事、修改密码、隐私设置。
+- 分支：`feat/f1-frontend`；F1 两个增量已完成（`95f24bd..e61b463`），P1 后端接入已完成（工作区待提交）。本仓库只跟踪源码与文档；`.workbuddy/`、`.superpowers/`、`desktop/src-tauri/target/` 等本地缓存不入库。
+- 学生端：今日学习、一周安排、课表、学习计划、计划详情、专注模式、学习资料（个人/校园）、AI 助手（校园问答含办事入口 / 个人资料 / 学习操作）、学习交流、学习记录、毕业自查、成长赛道（考研/竞赛/考证）、修改密码、隐私设置。
 - 管理端：管理概览、知识文档、上传文档、文档详情、版本审核、构建任务、问答记录与详情、用户反馈、聊天举报、发言限制、**知识缺口**。
-- F1 前端功能层（mock 版）：**知识库阅读器**（引用预览 popover、版本差异卡、目录锚点）、**选校对比**、**管理端知识缺口**——数据来自 `frontend/src/mock/reader.ts`，尚未接后端。
+- F1 功能层：**知识库阅读器**（真实版本选择、引用预览 popover、版本差异卡、目录锚点）、**管理端知识缺口**（真实拒答聚合）、**选校对比**（仍为前端演示数据，含「演示模型」标注）。
+- 校园办事已并入 AI 助手：独立页与导航项删除，`/services` 重定向到 `/assistant`；办事答案由《重庆文理学院校园办事指南（演示）》支撑。
 - 后端：认证与会话、计划任务、专注与打卡、统计、双空间 RAG、受控 Agent、实时聊天（WebSocket）、知识治理、管理端、隐私导出与删除。
-- 桌面：Tauri 2 壳 + Python sidecar，可打包 NSIS 安装包（安装包需按最新代码重打）。
-- 前端验证：`vue-tsc` 类型检查通过；Vitest 14 个文件 / 26 个测试通过；`vite build` 成功；浏览器走查覆盖 525px 亮/暗两套主题。
+- 桌面：Tauri 2 轻量瘦身架构（零 Python Sidecar，内嵌静态前端 + 编译期远端 HTTPS API + Windows Credential Manager 双侧 CAS 凭据 + Rust 受限环回本机模型网关 + 托盘/后台通知/`Alt+Space`）。
+- 前端验证：`vue-tsc` 类型检查通过；Vitest 15 个文件 / 32 个测试通过；`vite build` 成功；浏览器走查覆盖 525px / 390px 与亮/暗两套主题。
 
 模块级完成度、验证记录与已知边界见 [实现状态与验证](docs/实现状态与验证.md)。**要接手继续开发、或答辩前复盘，先看 [交接文档](docs/交接文档.md)**——里面是现状、跑法、坑清单和没做完的事。
 
-## F1 前端功能层（2026-11-09）
+## F1 功能层（2026-11-09）
 
 | 页面 | 路由 | 数据来源 | 状态 |
 |---|---|---|---|
-| 知识库阅读器 | `/library/:docId` | `frontend/src/mock/reader.ts`（mock） | 前端完成；引用 popover 含来源/版本/生效日期，版本差异只展示结构化字段变更 |
-| 选校对比 | `/track/compare` | `mock/reader.ts`（演示模型，复试线/报录比虚构） | 前端完成 |
-| 管理端知识缺口 | `/admin/knowledge-gaps` | `mock/reader.ts`（mock） | 前端完成；`meta.role="admin"`，学生访问跳 `/403` |
-| 知识库列表 | `/library` | 后端真实接口 | 保持原状；尚未链接到 mock 阅读器（见交接文档 follow-up） |
+| 知识库阅读器 | `/library/:docId` | 后端 `GET /library/{id}?version=` | 完成；按适用性选版本，支持版本切换、引用 popover、结构化版本差异、目录锚点 |
+| 选校对比 | `/track/compare` | `mock/reader.ts`（演示模型，复试线/报录比虚构） | 前端完成，保留「演示模型」标注 |
+| 管理端知识缺口 | `/admin/knowledge-gaps` | 后端 `GET /admin/knowledge-gaps` | 完成；真实拒答聚合，`meta.role="admin"` |
+| 知识库列表 | `/library` | 后端真实接口 | 资料卡已链到阅读器 |
 
-实现记录：增量 1（壳层增强 + 毕业自查 + 成长赛道 + 校园办事）提交 `95f24bd..f502d0c`；增量 2（阅读器/对比/知识缺口）提交 `f502d0c..e61b463`。过程与裁决记录在 `.superpowers/sdd/2026-11-09-f1-*/progress.md`（本地工作区，不入库）。
+实现记录：增量 1（壳层增强 + 毕业自查 + 成长赛道 + 校园办事）提交 `95f24bd..f502d0c`；增量 2（阅读器/对比/知识缺口前端）提交 `f502d0c..e61b463`；P1 把阅读器与知识缺口接真实后端。过程与裁决记录在 `.superpowers/sdd/2026-11-09-f1-*/progress.md`（本地工作区，不入库）。
 
 ## 目录
 
@@ -48,10 +49,10 @@
 │   │   └── db/            # 模型与演示数据播种
 │   ├── data/              # 运行时生成：app.db、files/（不入库）
 │   └── requirements.txt
-├── desktop/               # Tauri 2 桌面壳（Win11）
-│   ├── src-tauri/         # Rust 壳、图标、权限、打包配置（target/ 不入库）
-│   ├── sidecar/           # PyInstaller 入口
-│   └── scripts/           # 打包 sidecar、生成图标、开发启动
+├── desktop/               # Tauri 2 轻量桌面壳（Win11，零 Sidecar）
+│   ├── src-tauri/         # Rust 壳、17 项最小权限、Credential Manager、本机环回网关、NSIS 卸载清理（target/ 不入库）
+│   ├── sidecar/           # 旧 PyInstaller 入口（仅磁盘留档回滚参考，已移出构建链）
+│   └── scripts/           # prepare-tauri-config 统一构建入口、生成图标、显式开发启动
 ├── frontend/
 │   ├── src/
 │   │   ├── api/           # 请求封装、类型
@@ -146,16 +147,16 @@ npm run build       # 类型检查 + 生产构建
 # 仓库根目录
 node tools/verify.mjs        # 键盘/触摸事件验收（需 5173）
 node tools/theme-check.mjs   # 亮/暗主题核对
-node tools/shot.mjs <url> <out.png> [--login=2023001] [--theme=dark] [--full]
+node tools/shot.mjs <url> <out.png> [--login=2023001] [--theme=dark] [--full] [--w=390] [--h=844]
 ```
 
-F1 增量 2 走查路径：
+F1 走查路径：
 
-1. 学生登录 → `/library/1`：点击高亮段落，确认 popover 含来源 + 版本 + 生效日期；点「版本差异」看 `v0 → v1` 结构化字段；点目录锚点跳转章节。
-2. `/track` 考研页 →「选校对比」→ `/track/compare`：3 列院校 + 「演示模型」标注。
+1. 学生登录 → `/library/1`：2023 级默认 v1、2024 级默认 v2；点版本按钮切换，确认出现「仅适用于 …」提示；点高亮段落，确认 popover 含来源 + 版本 + 生效日期；点「版本差异」看生效日期/适用年级/片段数；点目录锚点跳转章节。
+2. `/track` 考研页 →「选校对比」→ `/track/compare`：3 列院校 + 「演示模型」标注（390px 自动换行）。
 3. 学生访问 `/admin/knowledge-gaps` → 应跳 `/403`。
-4. 管理员登录 → `/admin/knowledge-gaps`：表头 + 3 行缺口数据。
-5. 525px 窄屏与暗色主题下重复 1-4，确认无横向溢出、popover 换行不挤压正文。
+4. 管理员登录 → `/admin/knowledge-gaps`：真实聚合缺口，含被问/拒答/最近/建议。
+5. 390px 与暗色主题下重复 1-4，确认无横向溢出、引用浮层贴底不遮挡关闭按钮。
 
 ### 后端健康检查
 
@@ -189,7 +190,7 @@ curl --noproxy '*' http://127.0.0.1:8000/health/ready    # {"status":"ok","datab
 - 不提交 `backend/data/`、`frontend/dist/`、`node_modules/`、`.venv/`、`.workbuddy/`、`.superpowers/`、`desktop/src-tauri/target/`。
 - 密钥放本地 `.env`，只提交无密钥的 `.env.example`；`MODEL_PROVIDER=mock` 时回答由抽取式生成，不产生外部模型调用。
 - 报告只修改明确要求的内容，不擅自改题、改模板或覆盖当前稿。
-- F1 新页面为**前端 mock**：`frontend/src/mock/reader.ts` 是单一数据源；接后端前不要把它当作真实数据。
+- F1 阅读器与知识缺口已接真实后端；`frontend/src/mock/reader.ts` 只剩选校对比演示数据，不要再往里加阅读器/缺口假数据。
 
 ## 文档索引
 
@@ -203,4 +204,4 @@ curl --noproxy '*' http://127.0.0.1:8000/health/ready    # {"status":"ok","datab
 | [前端设计](docs/前端设计.md) / [RAG规范](docs/RAG规范.md) | 路由/页面状态清单、检索与引用规范 |
 | [动效设计规范](docs/动效设计规范.md) / [动效体验审查](docs/动效体验审查.md) | 动效令牌、逐页分镜、键盘/读屏与降级 |
 | `docs/superpowers/plans/` + `specs/` | F1 两个增量的实施计划与绑定 spec |
-| `desktop/README.md` | 桌面端双轨用法、打包清单、桌面坑 |
+| `desktop/README.md` | 轻量桌面架构、三模式构建/验收、存储迁移、卸载凭据清理与回滚 |

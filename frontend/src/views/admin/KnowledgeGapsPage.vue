@@ -1,25 +1,595 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { loadGaps } from "../../mock/reader";
-import type { GapRow } from "../../mock/demo";
-const gaps = ref<GapRow[]>([]);
-onMounted(async () => { gaps.value = await loadGaps(); });
+import { computed, inject, onMounted, ref, watch } from "vue";
+import { routeLocationKey, routerKey } from "vue-router";
+import { PlusCircle, RefreshCw } from "lucide-vue-next";
+import PageHeader from "../../components/PageHeader.vue";
+import EmptyState from "../../components/EmptyState.vue";
+import EvalCandidatesPanel from "./EvalCandidatesPanel.vue";
+import { api, ApiError, formatDate } from "../../api/client";
+import type {
+  EvalCandidate,
+  KnowledgeGap,
+  KnowledgeGapCategory,
+  KnowledgeGapResult,
+} from "../../api/types";
+
+const route = inject(routeLocationKey, null);
+const router = inject(routerKey, null);
+
+type TabKey = "gaps" | "eval";
+
+const CATEGORY_META: Record<KnowledgeGapCategory, { label: string; tone: string }> = {
+  missing_document: { label: "真缺文档", tone: "warning" },
+  candidate_but_refused: { label: "有候选却拒答", tone: "danger" },
+  needs_profile: { label: "缺适用条件", tone: "info" },
+  config_or_system: { label: "配置/系统异常", tone: "muted" },
+  legacy_unknown: { label: "历史待核查", tone: "muted" },
+};
+
+const CATEGORY_ORDER: KnowledgeGapCategory[] = [
+  "missing_document",
+  "candidate_but_refused",
+  "needs_profile",
+  "config_or_system",
+  "legacy_unknown",
+];
+
+function resolveInitialTab(): TabKey {
+  if (route?.query?.tab === "eval") return "eval";
+  if (typeof window !== "undefined") {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("tab") === "eval") return "eval";
+  }
+  return "gaps";
+}
+
+const activeTab = ref<TabKey>(resolveInitialTab());
+const selectedCategory = ref<"" | KnowledgeGapCategory>("");
+
+const data = ref<KnowledgeGapResult | null>(null);
+const loading = ref(true);
+const error = ref("");
+const flash = ref("");
+const addingKey = ref<string | null>(null);
+const addedMap = ref<Record<string, number>>({});
+
+const allItems = computed(() => data.value?.items ?? []);
+const hasCategoryData = computed(
+  () =>
+    Boolean(data.value?.summary?.buckets) ||
+    allItems.value.some((item) => Boolean(item.category)),
+);
+
+const items = computed(() => {
+  if (!selectedCategory.value) return allItems.value;
+  return allItems.value.filter((item) => item.category === selectedCategory.value);
+});
+
+const categoryCounts = computed(() => {
+  const buckets = data.value?.summary?.buckets;
+  const counts: Record<KnowledgeGapCategory, number> = {
+    missing_document: 0,
+    candidate_but_refused: 0,
+    needs_profile: 0,
+    config_or_system: 0,
+    legacy_unknown: 0,
+  };
+  if (buckets) {
+    for (const key of CATEGORY_ORDER) {
+      counts[key] = Number(buckets[key] ?? 0);
+    }
+    return counts;
+  }
+  for (const item of allItems.value) {
+    if (item.category && item.category in counts) {
+      counts[item.category] += 1;
+    }
+  }
+  return counts;
+});
+
+const REASON_LABELS: Record<string, string> = {
+  NO_EVIDENCE: "无检索依据",
+  NO_PUBLISHED_SOURCE: "无已发布资料",
+  MISSING_SCOPE_CONDITION: "缺适用条件",
+};
+
+function reasonLabel(code: string): string {
+  return REASON_LABELS[code] || code || "未标注";
+}
+
+function categoryLabel(cat: KnowledgeGapCategory | undefined): string {
+  if (!cat) return "";
+  return CATEGORY_META[cat]?.label || cat;
+}
+
+function categoryTone(cat: KnowledgeGapCategory | undefined): string {
+  if (!cat) return "muted";
+  return CATEGORY_META[cat]?.tone || "muted";
+}
+
+function gapRowKey(gap: KnowledgeGap): string {
+  return gap.gap_key || `${gap.question}:${gap.category || ""}`;
+}
+
+function candidateIdOf(gap: KnowledgeGap): number | null {
+  const local = addedMap.value[gapRowKey(gap)];
+  if (typeof local === "number") return local;
+  return typeof gap.eval_candidate_id === "number" ? gap.eval_candidate_id : null;
+}
+
+function switchTab(next: TabKey) {
+  if (activeTab.value === next) return;
+  activeTab.value = next;
+  if (router?.replace && route) {
+    const nextQuery = { ...route.query };
+    if (next === "eval") nextQuery.tab = "eval";
+    else delete nextQuery.tab;
+    void router.replace({ query: nextQuery });
+  }
+  if (next === "gaps" && !data.value && !loading.value) {
+    void load();
+  }
+}
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    data.value = await api<KnowledgeGapResult>("/admin/knowledge-gaps");
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : "知识缺口加载失败，请稍后重试";
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function addToEvalCandidate(gap: KnowledgeGap) {
+  if (!gap.sample_message_id) return;
+  const key = gapRowKey(gap);
+  if (candidateIdOf(gap) != null || addingKey.value === key) return;
+  addingKey.value = key;
+  error.value = "";
+  flash.value = "";
+  try {
+    const created = await api<EvalCandidate>("/admin/eval-candidates", {
+      method: "POST",
+      body: {
+        source_type: "knowledge_gap",
+        message_id: gap.sample_message_id,
+      },
+    });
+    addedMap.value = { ...addedMap.value, [key]: created.id };
+    flash.value = `已脱敏加入评测候选 #${created.id}。`;
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : "加入评测候选失败";
+  } finally {
+    addingKey.value = null;
+  }
+}
+
+watch(
+  () => route?.query?.tab,
+  (next) => {
+    const target: TabKey = next === "eval" ? "eval" : "gaps";
+    if (activeTab.value !== target) {
+      activeTab.value = target;
+      if (target === "gaps" && !data.value) {
+        void load();
+      }
+    }
+  },
+);
+
+onMounted(() => {
+  if (activeTab.value === "gaps") {
+    void load();
+  } else {
+    loading.value = false;
+  }
+});
 </script>
+
 <template>
-  <div class="v3-table">
-    <div style="display:grid;grid-template-columns:1fr 60px 60px 90px 1fr;gap:12px;align-items:center;height:32px;padding:0 16px;font-size:10.5px;color:var(--v3-muted2);border-bottom:1px solid var(--v3-track)">
-      <span>问题</span>
-      <span style="text-align:right">被问</span>
-      <span style="text-align:right">拒答</span>
-      <span style="text-align:right">最近</span>
-      <span>建议</span>
-    </div>
-    <div v-for="g in gaps" :key="g.question" class="v3-table__row gap-row" style="grid-template-columns:1fr 60px 60px 90px 1fr">
-      <span style="font-size:12.5px;font-weight:600;color:var(--v3-ink)">{{ g.question }}</span>
-      <span style="font-size:11.5px;color:var(--v3-soft);text-align:right">{{ g.asked }}</span>
-      <span style="font-size:11.5px;color:var(--v3-warn2);text-align:right">{{ g.refused }}</span>
-      <span style="font-size:10.5px;color:var(--v3-muted2);text-align:right">{{ g.lastAsked }}</span>
-      <span style="font-size:11px;color:var(--v3-accent)">{{ g.suggestion }}</span>
+  <div class="page">
+    <div class="container">
+      <PageHeader
+        title="知识缺口"
+        subtitle="把学生真实提问里被拒答或需要澄清的问题聚合起来，区分缺口归因并沉淀为评测候选集。"
+      >
+        <template #actions>
+          <button
+            v-if="activeTab === 'gaps'"
+            type="button"
+            class="btn btn-sm"
+            :disabled="loading"
+            @click="load"
+          >
+            <RefreshCw :size="13" /> {{ loading ? "刷新中…" : "刷新" }}
+          </button>
+        </template>
+      </PageHeader>
+
+      <div class="tab-bar" role="tablist" aria-label="知识缺口与评测候选" data-testid="gaps-tab-switcher">
+        <div class="segmented">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'gaps'"
+            :class="{ active: activeTab === 'gaps' }"
+            data-testid="tab-gaps"
+            @click="switchTab('gaps')"
+          >
+            知识缺口
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'eval'"
+            :class="{ active: activeTab === 'eval' }"
+            data-testid="tab-eval"
+            @click="switchTab('eval')"
+          >
+            评测候选库
+          </button>
+        </div>
+      </div>
+
+      <EvalCandidatesPanel v-if="activeTab === 'eval'" />
+
+      <template v-else>
+        <p v-if="flash" class="gap-flash" data-testid="gap-flash">{{ flash }}</p>
+        <p v-if="error" class="gap-error" role="alert">{{ error }}</p>
+
+        <div v-if="loading" class="stack" aria-busy="true" aria-label="正在加载知识缺口">
+          <div class="skeleton" style="height: 48px" />
+          <div class="skeleton" style="height: 180px" />
+        </div>
+
+        <template v-else-if="data">
+          <div class="gap-summary">
+            <b>{{ data.summary.gap_count }}</b> 类缺口
+            <span class="gap-summary__dot">·</span>
+            <b>{{ data.summary.refused_total }}</b> 次拒答
+            <span class="gap-summary__note">{{ data.summary.note }}</span>
+          </div>
+
+          <div
+            v-if="hasCategoryData"
+            class="category-bar"
+            role="tablist"
+            aria-label="缺口五类归因筛选"
+            data-testid="gap-category-filter"
+          >
+            <button
+              type="button"
+              class="cat-chip"
+              :class="{ active: selectedCategory === '' }"
+              data-testid="cat-all"
+              @click="selectedCategory = ''"
+            >
+              全部 ({{ allItems.length }})
+            </button>
+            <button
+              v-for="cat in CATEGORY_ORDER"
+              :key="cat"
+              type="button"
+              class="cat-chip"
+              :class="{ active: selectedCategory === cat }"
+              :data-testid="`cat-${cat}`"
+              @click="selectedCategory = cat"
+            >
+              {{ categoryLabel(cat) }} ({{ categoryCounts[cat] }})
+            </button>
+          </div>
+
+          <EmptyState
+            v-if="!items.length"
+            title="暂无知识缺口"
+            description="最近没有出现被拒答或需要澄清的校园提问。等学生提问后，这里会按问题自动聚合。"
+          />
+
+          <div v-else class="v3-table gaps">
+            <div class="gaps__head" aria-hidden="true">
+              <span>问题</span>
+              <span>被问</span>
+              <span>拒答</span>
+              <span>最近</span>
+              <span>建议与操作</span>
+            </div>
+            <div v-for="gap in items" :key="gapRowKey(gap)" class="gap-row">
+              <span class="gap-question">
+                {{ gap.question }}
+                <span
+                  v-if="gap.category"
+                  class="gap-cat"
+                  :class="`gap-cat--${categoryTone(gap.category)}`"
+                  :data-testid="`gap-category-${gap.category}`"
+                >
+                  {{ categoryLabel(gap.category) }}
+                </span>
+                <span class="gap-reason">{{ reasonLabel(gap.reason_code) }}</span>
+              </span>
+              <span class="gap-num"><em>被问</em>{{ gap.asked }}</span>
+              <span class="gap-num gap-num--warn"><em>拒答</em>{{ gap.refused }}</span>
+              <span class="gap-date"><em>最近</em>{{ formatDate(gap.last_asked) }}</span>
+              <span class="gap-suggestion">
+                <span>{{ gap.suggestion }}</span>
+                <span v-if="gap.sample_message_id" class="gap-eval-action">
+                  <button
+                    v-if="candidateIdOf(gap) != null"
+                    type="button"
+                    class="gap-eval-btn gap-eval-btn--done"
+                    disabled
+                    data-testid="gap-added-badge"
+                  >
+                    已入候选 #{{ candidateIdOf(gap) }}
+                  </button>
+                  <button
+                    v-else
+                    type="button"
+                    class="gap-eval-btn"
+                    :disabled="addingKey === gapRowKey(gap)"
+                    data-testid="gap-add-eval-btn"
+                    @click="addToEvalCandidate(gap)"
+                  >
+                    <PlusCircle :size="12" />
+                    {{ addingKey === gapRowKey(gap) ? "入库中…" : "加入评测候选" }}
+                  </button>
+                </span>
+              </span>
+            </div>
+          </div>
+        </template>
+      </template>
     </div>
   </div>
 </template>
+
+<style scoped>
+.tab-bar {
+  margin-bottom: 16px;
+}
+
+.gap-flash {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.gap-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--v3-soft);
+  margin-bottom: 12px;
+}
+
+.gap-summary b {
+  font-size: 17px;
+  color: var(--v3-ink);
+}
+
+.gap-summary__dot {
+  color: var(--v3-faint);
+}
+
+.gap-summary__note {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  color: var(--v3-muted2);
+}
+
+.category-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.cat-chip {
+  border: 1px solid var(--color-hairline);
+  background: var(--color-pearl);
+  color: var(--color-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cat-chip.active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-canvas);
+  font-weight: 600;
+}
+
+.gaps__head,
+.gap-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) 56px 56px 96px minmax(0, 1.1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.gaps__head {
+  height: 34px;
+  font-size: 10.5px;
+  color: var(--v3-muted2);
+  border-bottom: 1px solid var(--v3-track);
+}
+
+.gaps__head span:nth-child(2),
+.gaps__head span:nth-child(3),
+.gaps__head span:nth-child(4) {
+  text-align: right;
+}
+
+.gap-row {
+  min-height: 62px;
+  border-bottom: 1px solid var(--v3-track);
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.gap-row:last-child {
+  border-bottom: 0;
+}
+
+.gap-question {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--v3-ink);
+  line-height: 1.6;
+}
+
+.gap-cat {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.gap-cat--warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.gap-cat--danger {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.gap-cat--info {
+  background: var(--color-pearl);
+  color: var(--color-primary);
+  border: 1px solid var(--color-hairline);
+}
+
+.gap-cat--muted {
+  background: var(--color-parchment);
+  color: var(--color-muted);
+}
+
+.gap-reason {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--v3-cite-bg);
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--v3-muted2);
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.gap-num,
+.gap-date {
+  font-size: 11.5px;
+  color: var(--v3-soft);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.gap-num--warn {
+  color: var(--v3-warn2);
+}
+
+.gap-num em,
+.gap-date em {
+  display: none;
+  font-style: normal;
+  color: var(--v3-muted2);
+  font-size: 10px;
+}
+
+.gap-suggestion {
+  font-size: 11px;
+  color: var(--v3-accent);
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: flex-start;
+}
+
+.gap-eval-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--color-hairline);
+  background: var(--color-pearl);
+  color: var(--color-primary);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.gap-eval-btn--done {
+  color: var(--color-success);
+  background: var(--color-success-bg);
+  border-color: transparent;
+  cursor: default;
+}
+
+.gap-error {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 833px) {
+  .gaps__head {
+    display: none;
+  }
+
+  .gap-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+    padding: 13px 14px;
+    min-height: 0;
+  }
+
+  .gap-question,
+  .gap-suggestion {
+    grid-column: 1 / -1;
+  }
+
+  .gap-question {
+    font-size: 13px;
+  }
+
+  .gap-num,
+  .gap-date {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    text-align: left;
+  }
+
+  .gap-num em,
+  .gap-date em {
+    display: inline;
+  }
+
+  .gap-suggestion {
+    padding-top: 6px;
+    border-top: 1px dashed var(--v3-track);
+  }
+}
+</style>

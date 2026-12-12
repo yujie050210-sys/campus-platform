@@ -1,141 +1,42 @@
-# 桌面端（Tauri 2 + Python sidecar）
+# 桌面端（Tauri 2 轻量瘦身架构 · 零 Sidecar）
 
-把现有的「FastAPI 托管 Vue 产物」原样装进一个 Windows 窗口：壳负责起后端、等就绪、开窗口，页面本身没有任何改动。
+M4-A 彻底剥离 Python / PyInstaller sidecar，将桌面端重构为「**Tauri 2 内嵌静态前端 + 编译期显式远端 HTTPS API + Windows Credential Manager Bearer 鉴权 + Rust 受限环回本机模型网关**」。
 
-```
-Tauri 窗口 (WebView2)
-   │  加载 http://127.0.0.1:<随机端口>
-   ▼
-Python sidecar（campus-api.exe，PyInstaller onedir）
-   │  托管 frontend/dist + 提供 /api/v1 与 /ws
-   ▼
-%APPDATA%\com.yujie.campus\data\app.db  +  files\
-```
-
-## 一、两种用法，别混在一起
-
-| | 日常打磨（99% 时间） | 出安装包（里程碑） |
-|---|---|---|
-| 命令 | `npm run dev` | `npm run sidecar:build` + `npm run build` |
-| 前端 | Vite 5173，改完即时刷新 | 打进 sidecar，改完要重新打包 |
-| 后端 | 本地 `.venv` + `--reload` | PyInstaller 产物 |
-| 耗时 | 增量编译 20~60 秒 | 打包 1~2 分钟 + 编译 1~2 分钟 |
-| 产物 | 一个窗口 | `src-tauri/target/release/bundle/nsis/*.exe` |
-
-**结论：装安装包不影响你改前端**，只要日常走左边这一列。真正会拖慢你的，是把「改一行也要重新打包」当成流程。
-
-## 二、环境准备（一次性）
-
-**先探测再装**：机器上只要已经有 Visual Studio（含 C++ 桌面开发工作负载）或 Build Tools，`link.exe` 就够了，不必再下几 GB。本机就是复用了已有的 VS 18 Insiders（MSVC 14.52 + SDK 26100），只装了 Rust。
-
-```powershell
-# 有输出说明已有编译器，可跳过 Build Tools 那条
-Get-ChildItem "C:\Program Files\Microsoft Visual Studio","C:\Program Files (x86)\Microsoft Visual Studio" -Recurse -Filter link.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+```text
+Tauri 2 窗口 (WebView2 · WebviewUrl::App("index.html"))
+   │  Release: Origin http://tauri.localhost（零后端等待，<0.5s 断网瞬开）
+   │  Debug:   build.devUrl http://127.0.0.1:5173（Local capability）
+   ├─▶ HTTPS + Bearer / WSS 首帧 Auth ──▶ 编译期固定远端 FastAPI（/api/v1 & /ws）
+   ├─▶ IndexedDB / Dexie + BM25 ──▶ Local-First 离线工作台
+   └─▶ 17 项最小 IPC ──▶ Rust 原生层
+                          ├─ Windows Credential Manager（com.yujie.campus.desktop，双侧 CAS）
+                          ├─ 受限环回网关（Magpie :3425 / Ollama :11434 / LM Studio :1234）
+                          └─ 系统托盘 / Rust 番茄·课前·DDL 后台定时通知 / Alt+Space 快捷键
 ```
 
-```powershell
-# Rust 工具链
-winget install --id Rustlang.Rustup -e
+## 一、三种构建与运行模式
 
-# MSVC 生成工具（Tauri 在 Windows 上必须有；没装会报 linker 找不到）
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
-  --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+| 模式 | 命令 | API Base 来源与规则 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **生产 Release（在线）** | `VITE_API_BASE_URL=https://你的域名 npm run build` | 编译期唯一权威，仅接受 `https://` 纯 Origin | 单一入口 `prepare-tauri-config.mjs` 同步注入 Vite、Rust `option_env!` 与精确 CSP overlay |
+| **生产 Release（未配置/离线）** | `npm run build`（未设 `VITE_API_BASE_URL`） | 空值（`unconfigured`），零外连 CSP | 进入「本地优先 / 未配置服务器」态，绝不猜测或回退 `127.0.0.1:8000` |
+| **不发布的本地验收构建** | `VITE_API_BASE_URL=http://127.0.0.1:8000 npm run build:acceptance` | 编译期 `CAMPUS_ACCEPTANCE_ALLOW_LOOPBACK_HTTP=1` + 显式 loopback Origin | 仅供本地端到端验收，禁止对外分发 |
+| **日常开发（热更新）** | `npm run dev:all` 或 `VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev` | 固定 `build.devUrl = http://127.0.0.1:5173` + 显式 `VITE_API_BASE_URL` | Debug 与 Release 均为 Local Origin，无 `remote` capability |
 
-# 装完重开终端，确认
-cargo --version
-```
+> **安全边界**：临时 CSP overlay 仅生成于 `desktop/src-tauri/target/m4a-csp-overlay.json` 并在构建后自动清理，不污染任何源码目录。
 
-WebView2 Runtime：Win11 自带，无需额外安装。
+## 二、原生能力与最小权限（10 自定义命令 / 17 项权限）
 
-```bash
-cd desktop
-npm install                                   # 装 @tauri-apps/cli
-../.venv/Scripts/python -m pip install pyinstaller
-```
+- **无边框自绘标题栏**：`decorations(false)` + `shadow(true)` + `disable_drag_drop_handler()`（根治一周安排 HTML5 拖拽在 Windows WebView2 下被拦截的问题）；标题栏禁用 `data-tauri-drag-region`，统一由显式 `@mousedown` 拖拽与 `@dblclick`/按钮最大化。
+- **最小逐项权限**：`capabilities/default.json` 彻底移除 `core:default` 与 `core:event:default`，仅授予 `windows: ["main"]` 17 项权限（2 事件只读 + 5 标题栏窗口 + 10 `AppManifest` 自定义命令）；`on_navigation`/`on_new_window` 拦截一切外部导航。
+- **Windows Credential Manager**：服务名 `com.yujie.campus.desktop`，账号 `session:<normalized_api_origin>`；`sha2` 摘要 + per-origin 串行 + save/clear 双侧 CAS，IPC 不暴露 `force:true`。
+- **Rust 受限本机环回网关**：仅接受 `magpie` / `ollama` / `lmstudio` 预设枚举，IP literal 直连（无 TLS、无系统代理、无 3xx 重定向、不透传校园 Token），内置完整增量 UTF-8/SSE 解析、4000 字符上限与 64 消息槽 / 256 KiB 字节信号量双界背压。
+- **系统托盘、后台提醒与快捷键**：关闭默认最小化到托盘；Rust 独立后台定时调度番茄钟、课前 15 分钟与 DDL 提醒（免疫 WebView2 隐藏态 JS 降频，含 2/s 限流与 30 分钟内存去重）；全局快捷键 `Alt+Space` 呼出 AI 助手，冲突时自动降级不阻断启动。
+- **自动更新**：仅暴露只读接口 `desktop_get_update_status()`（`not_configured`），未引入 updater 插件。
 
-## 三、首次跑通
+## 三、存储迁移、卸载清理与回滚
 
-```bash
-# 1) 图标（已生成，换 logo 时再跑）
-npm run icons
-
-# 2) 前端产物（sidecar 要打进去）
-cd ../frontend && npm run build && cd ../desktop
-
-# 3) 打包后端
-npm run sidecar:build
-
-# 4) 出安装包
-npm run build
-# 产物：src-tauri/target/release/bundle/nsis/校园知识服务平台_0.1.0_x64-setup.exe
-```
-
-开发时不要走上面四步，直接：
-
-```bash
-# 终端 A：后端
-cd backend && ../.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
-# 终端 B：前端
-cd frontend && npm run dev
-# 终端 C：壳
-cd desktop && npm run dev      # 窗口加载 5173
-```
-
-## 三·五、本机已验证（2026-11-07）
-
-| 项目 | 结果 |
-|---|---|
-| Rust | rustup 1.99.1，装在 `%USERPROFILE%\.cargo\bin` |
-| 编译器 | 复用已有 VS 18 Insiders 的 MSVC 14.52 + Windows SDK 26100，未额外安装 |
-| `cargo check` | 通过，2m10s |
-| `cargo build`（debug） | 通过，1m07s，`target/debug/campus-desktop.exe` 12 MB |
-| `tauri build`（release） | 通过，2m38s 首编 / 1m14s 增量 |
-| 安装包 | `target/release/bundle/nsis/校园知识服务平台_0.1.0_x64-setup.exe`，22.48 MiB |
-| 壳本体 | `target/release/campus-desktop.exe` 3.0 MB |
-| 磁盘占用 | `src-tauri/target` 约 4.8 GB（debug + release），可随时 `cargo clean` |
-
-运行时没有做自动化验证（避免在别人桌面上弹窗），按第六节清单手工点一遍即可。
-
-## 四、关键设计决策（改之前先读）
-
-1. **窗口加载本地 HTTP，不加载内置资源。** 这是整套方案成立的前提。改成 `file://` 或 Tauri 内置资源后，`fetch('/api/...')` 相对路径、Cookie 域、`Origin` 校验、`/ws` 握手四处会同时失效。
-2. **sidecar 走 `bundle.resources`，不走 `externalBin`。** `externalBin` 只接受单文件，逼你用 `--onefile`（每次启动解压，多等 2~5 秒）；用 resources 分发目录就能 `--onedir`，启动快，也不用配 `shell:allow-spawn` 权限。
-3. **端口每次动态分配。** `bind(127.0.0.1:0)` 读端口后释放，再传给 sidecar，避免和已占用的 8000 打架。
-4. **数据写 `%APPDATA%`。** 安装目录只读，SQLite 和上传文件写进去会失败。路径在 `lib.rs` 里注入 `DATABASE_URL` / `FILE_STORAGE_ROOT`。
-5. **`identifier` 定死 `com.yujie.campus`。** 它决定 APPDATA 目录与升级身份，发版后再改等于换应用。
-
-## 五、坑清单
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 窗口白屏，后端其实已启动 | 健康检查没等就 loadURL | `lib.rs` 已轮询 `/health/ready`，超时 40 秒 |
-| 关掉窗口后 `campus-api.exe` 还活着 | 没在退出时回收 | `RunEvent::Exit` 里 `kill + wait`，已实现 |
-| `打包失败：找不到 campus-api` | 没跑 `sidecar:build` | 先打包 sidecar，`resources` 指向的目录必须存在 |
-| sidecar 起来但页面 404 | 前端产物没打进去 | `build-sidecar.mjs` 里 `--add-data` 指向 `frontend/dist` |
-| 打包后接口 500，提示找不到模板/模块 | PyInstaller 静态分析漏了动态导入 | 在脚本的 `--hidden-import` 里补 |
-| 安装包双击提示「未知发布者」 | 未做代码签名 | 正常现象，交付前买证书签即可，不影响功能 |
-| 首次启动慢 3~5 秒 | 建表 + 播种 | 正常；要更快就把播种改成后台任务 |
-| PowerShell 报 `npx.ps1 无法加载` | 执行策略禁止运行脚本 | 改用 `npm run build`，或 `node node_modules/@tauri-apps/cli/tauri.js build` |
-| 安装版白屏、没有任何提示 | release 是 windows 子系统，控制台输出被丢弃 | 看 `%APPDATA%\com.yujie.campus\desktop.log`，启动全过程已写在这里 |
-| 编译很慢、磁盘占用大 | `target` 同时留着 debug 与 release | `cargo clean`，或只删 `target/debug` |
-| 窗口白屏，但浏览器打开 5173 正常 | Vite 默认只监听 `[::1]`，窗口连的是 `127.0.0.1` | 已在 `vite.config.ts` 固定 `host: "127.0.0.1"` |
-| 本地 curl 127.0.0.1 返回 502 `upstream connect failed` | shell 里配了 `HTTP_PROXY`，本地请求被送去代理 | 调试时加 `--noproxy '*'`，与项目无关 |
-
-## 六、验证清单
-
-- [ ] `npm run dev` 能开窗口，页面与浏览器一致，登录可用
-- [ ] 改一行 Vue，窗口内 HMR 生效（说明走的是 5173）
-- [ ] `npm run sidecar:build` 后 `src-tauri/binaries/campus-api/campus-api.exe` 存在
-- [ ] 直接双击该 exe，用浏览器访问提示的端口，页面能打开（验证 sidecar 独立可用）
-- [ ] `npm run build` 产出 setup.exe，安装后从开始菜单启动
-- [ ] 安装版登录一次，关闭，重新打开仍在登录态（Cookie + 数据目录都对）
-- [ ] 任务管理器里关掉窗口后没有残留 `campus-api.exe`
-- [ ] `%APPDATA%\com.yujie.campus\data\app.db` 存在且有数据
-- [ ] 出问题时先看 `%APPDATA%\com.yujie.campus\desktop.log`
-
-## 七、暂不做的事
-
-- **代码签名**：等最终交付再买证书，现在不影响功能。
-- **自动更新**：需要更新服务器 + 签名，纯增负担。
-- **macOS / Linux**：先只做 Win11。跨平台时要补 `.icns`、`minimumSystemVersion`，sidecar 也要在对应平台打包。
-- **离线降级开关**：当前 `MODEL_PROVIDER=mock`，AI 助手本来就是本地检索 + 抽取式拼接，断网仍可用。等接入真实模型后，再按 `/health/ready` 返回的 `provider` 做入口级降级，不要做成全局联网开关。
+1. **WebView Origin 变更披露（D12）**：新版固定 Origin 为 `http://tauri.localhost`（不再随 sidecar 动态端口变化），**不自动迁移**旧动态端口的 IndexedDB / `localStorage`。升级后需重新登录并从服务器同步数据。
+2. **旧数据零破坏**：`%APPDATA%\com.yujie.campus` 下旧 sidecar 时代的 SQLite 数据库与上传文件目录完整保留，安装、运行与卸载均不删除、不覆写。
+3. **卸载凭据清理**：NSIS `NSIS_HOOK_PREUNINSTALL`（`src-tauri/nsis/hooks.nsh`）在卸载前调用 `campus-desktop.exe --cleanup-credentials`，依据元数据 `known_origins` 列表逐项删除 `com.yujie.campus.desktop` 下的本应用凭据，避免共享机 Token 残留。
+4. **回滚路径**：旧 `desktop/sidecar/`、`desktop/scripts/build-sidecar.mjs`、`desktop/placeholder/` 保留在磁盘但已彻底移出构建与安装包链路；如需回滚只需卸载新包并重装旧安装包。

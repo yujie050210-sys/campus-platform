@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Callable
 
 from app.core.errors import AppError
 
@@ -33,35 +34,58 @@ class ParsedDocument:
         return sum(len(s.text) for s in self.segments)
 
 
-def parse_document(path: Path, file_type: str) -> ParsedDocument:
+def parse_document(path: Path, file_type: str, *, ocr_fn: Callable[[Path, int], str] | None = None) -> ParsedDocument:
     suffix = f".{file_type.lower().lstrip('.')}"
     if suffix not in SUPPORTED:
         raise AppError("UNSUPPORTED_TYPE", "仅支持文本 PDF、DOCX、Markdown、TXT", 422)
     if suffix == ".pdf":
-        return _parse_pdf(path)
+        return _parse_pdf(path, ocr_fn)
     if suffix == ".docx":
         return _parse_docx(path)
     return _parse_text(path, markdown=suffix in {".md", ".markdown"})
 
 
-def _parse_pdf(path: Path) -> ParsedDocument:
-    from pypdf import PdfReader
+def _parse_pdf(path: Path, ocr_fn=None) -> ParsedDocument:
+    import pdfplumber
+    from app.rag.pdf_tables import page_blocks, strip_running_bands
 
-    reader = PdfReader(str(path))
-    doc = ParsedDocument(page_count=len(reader.pages), title=path.stem)
-    for number, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-        if text:
-            doc.segments.append(
-                Segment(text=text, heading_path=f"第 {number} 页", locator={"type": "page", "page": number}, page=number)
-            )
-    if not doc.segments:
-        doc.needs_ocr = True
+    doc = ParsedDocument(title=path.stem)
+    pages = []
+    with pdfplumber.open(path) as reader:
+        doc.page_count = len(reader.pages)
+        for number, page in enumerate(reader.pages, 1):
+            count = sum(len(c.get("text", "").strip()) for c in page.chars)
+            scanned = count == 0 or count < 20 and bool(page.images)
+            blocks = page_blocks(page) if not scanned else []
+            if scanned:
+                text = (ocr_fn(path, number) or "").strip() if ocr_fn else ""
+                if text:
+                    blocks = [{"text": text, "type": "page", "bbox": (0, 0, page.width, page.height), "ocr": True}]
+                else:
+                    doc.needs_ocr = True
+            pages.append({"width": page.width, "height": page.height, "blocks": blocks})
+            page.close()
+    strip_running_bands(pages)
+    table_index = 0
+    for number, page in enumerate(pages, 1):
+        for index, block in enumerate(page["blocks"]):
+            locator = {"type": block["type"], "page": number, "block_index": index,
+                       "bbox": [round(v, 1) for v in block["bbox"]],
+                       "page_width": round(page["width"], 1), "page_height": round(page["height"], 1)}
+            if block.get("ocr"):
+                locator["ocr"] = True
+            if block["type"] == "table":
+                locator.update(table_index=table_index, rows=block["rows"], cols=block["cols"])
+                table_index += 1
+            doc.segments.append(Segment(block["text"], f"第 {number} 页", locator, number))
     return doc
 
 
 def _parse_docx(path: Path) -> ParsedDocument:
     from docx import Document as DocxDocument
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    from app.rag.pdf_tables import markdown_table
 
     document = DocxDocument(str(path))
     doc = ParsedDocument(title=path.stem)
@@ -83,7 +107,22 @@ def _parse_docx(path: Path) -> ParsedDocument:
         buffer = []
         buffer_start = next_index
 
-    for index, paragraph in enumerate(document.paragraphs):
+    table_index = 0
+    blocks = list(document.element.body.iterchildren())
+    for index, element in enumerate(blocks):
+        if element.tag.endswith("}tbl"):
+            flush(index + 1)
+            rows, merged = _docx_table_rows(Table(element, document))
+            text, count, cols = markdown_table(rows)
+            if text:
+                doc.segments.append(Segment(text, " / ".join(h for _, h in heading_stack) or path.stem,
+                    {"type": "table", "table_index": table_index, "paragraph": index,
+                     "rows": count, "cols": cols, "merged_cells": merged}))
+                table_index += 1
+            continue
+        if not element.tag.endswith("}p"):
+            continue
+        paragraph = Paragraph(element, document)
         text = paragraph.text.strip()
         style = (paragraph.style.name or "").lower()
         level = 0
@@ -104,8 +143,46 @@ def _parse_docx(path: Path) -> ParsedDocument:
         if not buffer:
             buffer_start = index
         buffer.append(text)
-    flush(len(document.paragraphs))
+    flush(len(blocks))
     return doc
+
+
+def _docx_table_rows(table) -> tuple[list[list[str]], bool]:
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    from docx.oxml.ns import qn
+
+    rows, vertical = [], {}
+    merged = False
+    for row in table._tbl.tr_lst:
+        cells = []
+        for tc in row.tc_lst:
+            parts = []
+            for child in tc.iterchildren():
+                if child.tag == qn("w:p"):
+                    parts.append(Paragraph(child, table).text)
+                elif child.tag == qn("w:tbl"):
+                    nested, _ = _docx_table_rows(Table(child, table))
+                    parts.extend(cell for r in nested for cell in r if cell.strip())
+            text = "; ".join(p for p in parts if p.strip())
+            props = tc.tcPr
+            span = props.find(qn("w:gridSpan")) if props is not None else None
+            span = int(span.get(qn("w:val"))) if span is not None else 1
+            merge = props.find(qn("w:vMerge")) if props is not None else None
+            col = len(cells)
+            if merge is not None:
+                merged = True
+                if merge.get(qn("w:val")) != "restart":
+                    text = vertical.get(col, "")
+                for slot in range(span):
+                    vertical[col + slot] = text if slot == 0 else ""
+            else:
+                for slot in range(span):
+                    vertical.pop(col + slot, None)
+            merged = merged or span > 1
+            cells.extend([text] + [""] * (span - 1))
+        rows.append(cells)
+    return rows, merged
 
 
 def _parse_text(path: Path, markdown: bool) -> ParsedDocument:

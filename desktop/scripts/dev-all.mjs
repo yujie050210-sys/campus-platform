@@ -1,28 +1,30 @@
 /**
- * 一键开发：后端(reload) + 前端(HMR) + Tauri 窗口，三者热更新。
+ * M4-A 一键显式开发编排：后端 (uvicorn --reload) + 前端 (Vite 5173) + Tauri 窗口（Local devUrl）。
  *
- * 改 Vue 组件或样式 → 窗口里立刻变（Vite HMR）
- * 改 Python 业务代码   → uvicorn 自动重启，刷新页面即生效
- * 改 lib.rs            → cargo 增量编译，窗口重启（20~60 秒）
- *
- * 只影响开发窗口，不影响已安装的版本。
- *
- * 加 --no-app 只起后端与前端（用浏览器调页面，省掉 Rust 编译）。
+ * 显式开发契约（P0-09 / P1-06）：
+ * - 开发编排器通过 `--api-port <port>` 或 `VITE_API_BASE_URL` 确定单一规范化 API Origin，
+ *   同步注入 Vite、Rust (`CAMPUS_API_BASE_ORIGIN`) 与精确 `devCsp` overlay；
+ * - 不使用 `CAMPUS_DEV_URL` / `WebviewUrl::External`，不扫描未知端口；
+ * - 加 `--no-app` 只起后端与前端。
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import {
+  cleanupCspOverlayFile,
+  DESKTOP_DIR,
+  FIXED_DEV_URL,
+  FRONTEND_DIR,
+  normalizeApiOrigin,
+  REPO_DIR,
+  writeCspOverlayFile,
+} from "./prepare-tauri-config.mjs";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const desktop = resolve(here, "..");
-const repo = resolve(desktop, "..");
-const frontend = join(repo, "frontend");
-const backend = join(repo, "backend");
-const python = join(repo, ".venv", "Scripts", "python.exe");
-const viteBin = join(frontend, "node_modules", "vite", "bin", "vite.js");
-const tauriBin = join(desktop, "node_modules", "@tauri-apps", "cli", "tauri.js");
+const backend = join(REPO_DIR, "backend");
+const python = join(REPO_DIR, ".venv", "Scripts", "python.exe");
+const viteBin = join(FRONTEND_DIR, "node_modules", "vite", "bin", "vite.js");
+const tauriBin = join(DESKTOP_DIR, "node_modules", "@tauri-apps", "cli", "tauri.js");
 
 const SKIP_APP = process.argv.includes("--no-app");
 const COLORS = { api: "\u001b[36m", web: "\u001b[35m", app: "\u001b[33m", sys: "\u001b[90m" };
@@ -31,6 +33,34 @@ let shuttingDown = false;
 
 function log(tag, text) {
   console.log(`${COLORS[tag] ?? ""}[${tag}]\u001b[0m ${text}`);
+}
+
+function parseExplicitApiTarget() {
+  const portArgIdx = process.argv.indexOf("--api-port");
+  if (portArgIdx >= 0 && process.argv[portArgIdx + 1]) {
+    const port = Number(process.argv[portArgIdx + 1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("--api-port 必须为 1–65535 的整数");
+    }
+    return {
+      apiOrigin: normalizeApiOrigin(`http://127.0.0.1:${port}`, { allowLoopbackHttp: true }),
+      localPort: port,
+    };
+  }
+
+  const envRaw = (process.env.VITE_API_BASE_URL ?? "").trim();
+  const targetRaw = envRaw;
+  if (!targetRaw) {
+    throw new Error("请显式提供 --api-port 或 VITE_API_BASE_URL，禁止默认补全或扫描 8000");
+  }
+  const apiOrigin = normalizeApiOrigin(targetRaw, { allowLoopbackHttp: true });
+  const parsed = new URL(apiOrigin);
+  const localPort =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+      ? Number(parsed.port || 80)
+      : null;
+  return { apiOrigin, localPort };
 }
 
 function start(tag, command, args, cwd, env = {}) {
@@ -83,6 +113,7 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   log("sys", "正在停止…");
+  cleanupCspOverlayFile();
   for (const child of children) {
     if (!child.killed) child.kill();
   }
@@ -93,31 +124,52 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 async function main() {
-  if (!existsSync(python)) {
-    log("sys", `找不到 Python：${python}`);
-    process.exit(1);
-  }
-  if (!existsSync(viteBin) || !existsSync(tauriBin)) {
+  const { apiOrigin, localPort } = parseExplicitApiTarget();
+  log("sys", `显式开发 API Origin: ${apiOrigin}（Vite devUrl: ${FIXED_DEV_URL}）`);
+
+  if (!existsSync(viteBin) || (!SKIP_APP && !existsSync(tauriBin))) {
     log("sys", "依赖缺失：请先在 frontend 与 desktop 目录执行 npm install");
     process.exit(1);
   }
 
-  // 1) 后端：已在 8000 跑就复用，不重复起（避免端口冲突）
-  if (await probe(8000, "/health/live")) {
-    log("api", "检测到 8000 已有后端，直接复用（改了 Python 需重启它）");
-  } else {
-    log("api", "启动 uvicorn --reload（改 Python 自动重启）");
-    start("api", python, ["-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"], backend);
-    await waitFor(8000, "/health/live", 30000, "后端");
+  // 1) 若目标为本机开发后端，显式启动或复用该指定端口的 uvicorn（不扫描其他端口）
+  if (localPort !== null) {
+    if (!existsSync(python)) {
+      log("sys", `找不到 Python：${python}`);
+      process.exit(1);
+    }
+    if (await probe(localPort, "/health/live")) {
+      log("api", `检测到指定端口 ${localPort} 已有后端，直接复用`);
+    } else {
+      log("api", `在指定端口 ${localPort} 启动 uvicorn --reload`);
+      start(
+        "api",
+        python,
+        ["-m", "uvicorn", "app.main:app", "--reload", "--port", String(localPort)],
+        backend,
+      );
+      await waitFor(localPort, "/health/live", 30000, "后端");
+    }
   }
 
-  // 2) 前端：已在 5173 跑就复用（你自己开的 dev server 不会被顶掉）
+  const sharedOriginEnv = {
+    VITE_API_BASE_URL: apiOrigin,
+    CAMPUS_API_BASE_ORIGIN: apiOrigin,
+  };
+
+  // 2) 前端固定 5173（与 tauri.conf.json build.devUrl 保持一致）
   let webReady = await probe(5173, "/");
   if (webReady) {
-    log("web", "检测到 5173 已有前端，直接复用");
+    log("web", "检测到 5173 已有前端，直接复用（请确保其 VITE_API_BASE_URL 一致）");
   } else {
-    log("web", "启动 Vite（改 Vue / CSS 立即生效）");
-    start("web", process.execPath, [viteBin, "--port", "5173", "--strictPort"], frontend);
+    log("web", "启动 Vite (127.0.0.1:5173)");
+    start(
+      "web",
+      process.execPath,
+      [viteBin, "--port", "5173", "--strictPort"],
+      FRONTEND_DIR,
+      sharedOriginEnv,
+    );
     webReady = await waitFor(5173, "/", 40000, "Vite");
   }
   if (!webReady) {
@@ -125,15 +177,20 @@ async function main() {
   }
 
   if (SKIP_APP) {
-    log("sys", "已跳过 Tauri 窗口（--no-app）。浏览器打开 http://127.0.0.1:5173 即可预览。");
+    log("sys", `已跳过 Tauri 窗口（--no-app）。浏览器打开 ${FIXED_DEV_URL} 即可预览。`);
     return;
   }
 
-  // 3) 窗口：指向 5173，不启动内置 sidecar
-  log("app", "启动 Tauri 窗口（首次编译 Rust 需几分钟）");
-  start("app", process.execPath, [tauriBin, "dev"], desktop, {
-    CAMPUS_DEV_URL: "http://127.0.0.1:5173",
-  });
+  // 3) Tauri 窗口通过 Local build.devUrl 加载，并注入精确 devCsp overlay
+  const overlayPath = writeCspOverlayFile({ apiOrigin, devMode: true });
+  log("app", "启动 Tauri 窗口（Local devUrl 模式）");
+  start(
+    "app",
+    process.execPath,
+    [tauriBin, "dev", "--config", overlayPath],
+    DESKTOP_DIR,
+    sharedOriginEnv,
+  );
 
   log("sys", "就绪。改前端会自动刷新；Ctrl+C 停止全部。");
 }

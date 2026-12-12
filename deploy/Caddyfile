@@ -1,0 +1,29 @@
+{$SITE_ADDRESS:localhost} {
+    @sse path /api/v1/conversations/*/stream /api/v1/conversations/*/messages/stream
+    handle @sse {
+        reverse_proxy api:8000 {
+            flush_interval -1
+        }
+        header X-Accel-Buffering "no"
+    }
+
+    @ws path /ws
+    handle @ws {
+        reverse_proxy api:8000
+    }
+
+    handle {
+        encode zstd gzip
+        reverse_proxy api:8000
+    }
+
+    @hsts {
+        protocol https
+        not host localhost 127.0.0.1 ::1
+    }
+    header @hsts Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    header X-Content-Type-Options "nosniff"
+    header X-Frame-Options "DENY"
+    header Referrer-Policy "strict-origin-when-cross-origin"
+    header -Server
+}

@@ -1,8 +1,9 @@
 /**
- * 前端演示状态：命令面板速记、周视图拖拽结果都先存在浏览器里。
+ * 本地速记草稿：只剩「旧版草稿」的读取、展示与人工导入。
  *
- * 后端一旦补上对应接口，只需要把本文件里的 `addCapture` / `reschedule`
- * 换成 `api()` 调用，页面代码不用改。
+ * B05-02 起，新速记直接 `POST /tasks`、拖拽改期直接 `PATCH /tasks/{id}`，
+ * 不再经过本文件；这里保留 `parseCapture` 的中文解析逻辑供命令面板复用，
+ * 以及旧草稿的人工确认导入（不自动提交）。
  */
 import { reactive, watch } from "vue";
 
@@ -13,25 +14,25 @@ export type Capture = {
   minutes: number;
   clock: string;
   createdAt: string;
-  synced: boolean;
+  synced?: boolean;
 };
 
 export type DemoState = {
+  /** 仅旧版本地速记草稿；新速记提交成功后不在本地留副本。 */
   captures: Capture[];
-  /** 任务 id → 新日期；只覆盖展示，不写后端 */
-  moves: Record<string, string>;
 };
 
 const STORAGE_KEY = "campus.frontend-demo.v1";
 
-const blank = (): DemoState => ({ captures: [], moves: {} });
+const blank = (): DemoState => ({ captures: [] });
 
 function load(): DemoState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return blank();
     const parsed = JSON.parse(raw) as Partial<DemoState>;
-    return { captures: parsed.captures || [], moves: parsed.moves || {} };
+    // 旧版本存过 moves（本地拖拽覆盖），B05-02 起不再读取，稍后写回时自然消失。
+    return { captures: parsed.captures || [] };
   } catch {
     return blank();
   }
@@ -145,31 +146,12 @@ export function parseCapture(input: string, now = new Date()): ParsedCapture {
   return result;
 }
 
-export function addCapture(parsed: ParsedCapture): Capture {
-  const capture: Capture = {
-    id: `cap-${Date.now().toString(36)}`,
-    title: parsed.title,
-    date: parsed.date,
-    minutes: parsed.minutes,
-    clock: parsed.clock,
-    createdAt: new Date().toISOString(),
-    synced: false,
-  };
-  demoState.captures.unshift(capture);
-  return capture;
-}
-
 export function removeCapture(id: string): void {
   demoState.captures = demoState.captures.filter((item) => item.id !== id);
 }
 
-export function reschedule(taskId: number, date: string): void {
-  demoState.moves[String(taskId)] = date;
-}
-
 export function resetDemo(): void {
   demoState.captures = [];
-  demoState.moves = {};
 }
 
 export function weekdayLabel(date: string): string {

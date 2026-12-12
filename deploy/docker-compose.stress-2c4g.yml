@@ -1,0 +1,22 @@
+# Local synthetic rehearsal only. Apply AFTER docker-compose.yml.
+# Sum of CPU quotas is 2.0; Docker Desktop/VM memory must separately be 4 GiB.
+# Memory limits and the five-service topology come from the base configuration.
+services:
+  caddy:
+    cpus: 0.10
+  postgres:
+    cpus: 0.60
+  redis:
+    cpus: 0.15
+  api:
+    cpus: 0.80
+    environment:
+      MODEL_PROVIDER: mock
+      REQUIRE_REDIS_PUBSUB: "true"
+      WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-2}
+  worker:
+    cpus: 0.35
+    environment:
+      MODEL_PROVIDER: mock
+      REQUIRE_REDIS_PUBSUB: "true"
+      WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-2}

@@ -1,79 +1,110 @@
 <script setup lang="ts">
 /**
  * 本周安排：7 列周视图，任务可拖拽改期。
- * 拖拽结果先存本地草稿（demoState.moves），不写后端；
- * 后端接好后把 `reschedule` 换成 PATCH /tasks/{id} 即可。
+ * 一次 GET /tasks?start=&end= 拉整周；拖拽直接 PATCH /tasks/{id}（带 expected_version）。
+ * 请求失败必须显式报错并可重试，不允许把错误伪装成「这周没任务」。
  */
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ChevronLeft, ChevronRight, Clock, GripVertical, MapPin, RotateCcw, X } from "lucide-vue-next";
+import { getActivePinia } from "pinia";
+import { ElMessage } from "element-plus";
+import { ChevronLeft, ChevronRight, Clock, GripVertical, Inbox, RotateCcw, X } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import StatusTag from "../components/StatusTag.vue";
-import { api, ApiError } from "../api/client";
-import type { Task } from "../api/types";
-import { WEEK_COURSES } from "../mock/demo";
-import { demoState, removeCapture, reschedule, weekdayLabel } from "../mock/store";
+import { api, ApiError, newIdempotencyKey } from "../api/client";
+import { fetchAcademicTimetable } from "../api/academics";
+import type { AcademicTimetableResponse, Task } from "../api/types";
+import { demoState, removeCapture } from "../mock/store";
+import { usePreferences } from "../stores/preferences";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { isBrowserOnline, isNetworkError } from "../offline/network";
+import {
+  cacheTasksFromRest,
+  getScheduleWeekLocal,
+  getSnapshot,
+  saveSnapshot,
+  updateTaskLocal,
+  type TaskViewModel,
+} from "../offline/repository";
+import { triggerPushDebounced } from "../offline/syncEngine";
+import {
+  addBizDays,
+  bizWeekday1to7,
+  bizWeekdayLabel,
+  getDailyCourses,
+  toBizDateISO,
+  type TimelineCourseBlock,
+} from "../utils/timeline";
 
 const router = useRouter();
+const preferences = getActivePinia() ? usePreferences() : null;
 
 const offset = ref(0);
 const loading = ref(true);
 const error = ref("");
 const byDate = ref<Record<string, Task[]>>({});
+const backlog = ref<Task[]>([]);
+const backlogOpen = ref(false);
+const timetable = ref<AcademicTimetableResponse | null>(null);
 const dragging = ref<Task | null>(null);
+const draggingFromBacklog = ref(false);
 const hoverDate = ref("");
+const hoverBacklog = ref(false);
 
-function iso(date: Date): string {
-  const offsetMs = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
-}
-
-const monday = computed(() => {
-  const now = new Date();
-  const shift = (now.getDay() + 6) % 7;
-  const date = new Date(now);
-  date.setDate(now.getDate() - shift + offset.value * 7);
-  date.setHours(0, 0, 0, 0);
-  return date;
+const mondayIso = computed(() => {
+  const today = toBizDateISO();
+  const dow = bizWeekday1to7(today); // 1..7
+  return addBizDays(today, -(dow - 1) + offset.value * 7);
 });
 
 type Day = { date: string; label: string; day: number; isToday: boolean; weekday: number };
 
 const days = computed<Day[]>(() => {
-  const today = iso(new Date());
+  const today = toBizDateISO();
   return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday.value);
-    date.setDate(monday.value.getDate() + index);
-    const key = iso(date);
-    return { date: key, label: weekdayLabel(key), day: date.getDate(), isToday: key === today, weekday: index + 1 };
+    const key = addBizDays(mondayIso.value, index);
+    return {
+      date: key,
+      label: bizWeekdayLabel(key),
+      day: Number(key.slice(8, 10)),
+      isToday: key === today,
+      weekday: index + 1,
+    };
   });
 });
 
-/** 把「本地改期」覆盖到任务上，展示时以覆盖结果为准。 */
-function tasksOf(date: string): Task[] {
-  const moved: Task[] = [];
-  for (const [taskId, target] of Object.entries(demoState.moves)) {
-    if (target !== date) continue;
-    const found = Object.values(byDate.value)
-      .flat()
-      .find((task) => String(task.id) === taskId);
-    if (found) moved.push(found);
-  }
-  const own = (byDate.value[date] || []).filter((task) => !demoState.moves[String(task.id)]);
-  return [...own, ...moved];
+function coursesOf(date: string): TimelineCourseBlock[] {
+  if (!timetable.value) return [];
+  return getDailyCourses({
+    date,
+    timetable: timetable.value,
+    termStartMonday: preferences?.prefs.term_start_monday ?? null,
+    calendar: preferences?.calendar ?? null,
+    customPeriods: preferences?.prefs.custom_period_times_json ?? [],
+  });
 }
 
-function isMoved(task: Task): boolean {
-  const target = demoState.moves[String(task.id)];
-  return Boolean(target && target !== task.scheduled_date);
+/** 周数据按 scheduled_date 分组；拖拽成功/失败只改动这张映射。 */
+function tasksOf(date: string): Task[] {
+  return byDate.value[date] || [];
+}
+
+function detachTask(task: Task) {
+  for (const list of Object.values(byDate.value)) {
+    const index = list.findIndex((item) => item.id === task.id);
+    if (index >= 0) list.splice(index, 1);
+  }
+}
+
+function attachTask(task: Task, date: string) {
+  const list = byDate.value[date] || (byDate.value[date] = []);
+  list.push(task);
 }
 
 const capturesOf = (date: string) => demoState.captures.filter((item) => item.date === date);
 
-const coursesOf = (weekday: number) => WEEK_COURSES.filter((item) => item.weekday === weekday);
-
 function showEmpty(day: Day): boolean {
-  return !tasksOf(day.date).length && !capturesOf(day.date).length && !coursesOf(day.weekday).length;
+  return !tasksOf(day.date).length && !capturesOf(day.date).length;
 }
 
 const weekMinutes = computed(() =>
@@ -82,7 +113,7 @@ const weekMinutes = computed(() =>
 
 const weekTasks = computed(() => days.value.reduce((sum, day) => sum + tasksOf(day.date).length, 0));
 
-const hasDraft = computed(() => Object.keys(demoState.moves).length > 0 || demoState.captures.length > 0);
+const hasDraft = computed(() => demoState.captures.length > 0);
 
 const rangeLabel = computed(() => {
   const start = days.value[0];
@@ -90,50 +121,248 @@ const rangeLabel = computed(() => {
   return `${start.date.slice(5)} — ${end.date.slice(5)}`;
 });
 
-async function load() {
-  loading.value = true;
-  error.value = "";
+let loadSeq = 0;
+
+async function loadTimetableIfConfigured() {
+  const term = preferences?.prefs.current_term?.trim() || "";
+  if (!term) {
+    timetable.value = null;
+    return;
+  }
+  const db = getActiveLocalDb();
+  const cacheKey = `timetable:${term}`;
+  if (!isBrowserOnline()) {
+    if (db) {
+      const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
+      timetable.value = snap?.data ?? null;
+    }
+    return;
+  }
   try {
-    const results = await Promise.all(
-      days.value.map((day) => api<{ items: Task[] }>(`/tasks?date=${day.date}`).catch(() => ({ items: [] }))),
-    );
-    const map: Record<string, Task[]> = {};
-    days.value.forEach((day, index) => {
-      map[day.date] = results[index].items;
-    });
-    byDate.value = map;
-  } catch (err) {
-    error.value = (err as ApiError).message;
-  } finally {
-    loading.value = false;
+    const res = await fetchAcademicTimetable(term);
+    timetable.value = res;
+    if (db) {
+      void saveSnapshot(db, cacheKey, res).catch(() => {});
+    }
+  } catch {
+    if (db) {
+      const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
+      timetable.value = snap?.data ?? null;
+    }
   }
 }
 
-function onDragStart(event: DragEvent, task: Task) {
+async function load() {
+  const seq = ++loadSeq;
+  loading.value = true;
+  error.value = "";
+  const week = days.value;
+  const start = week[0].date;
+  const end = week[6].date;
+  const db = getActiveLocalDb();
+  const groupItems = (items: Task[], nextBacklog: Task[] = []) => {
+    const map: Record<string, Task[]> = {};
+    for (const day of week) map[day.date] = [];
+    for (const task of items) {
+      if (!map[task.scheduled_date]) map[task.scheduled_date] = [];
+      map[task.scheduled_date].push(task);
+    }
+    byDate.value = map;
+    backlog.value = nextBacklog;
+    if (nextBacklog.length > 0 && !backlogOpen.value) {
+      backlogOpen.value = true;
+    }
+  };
+
+  if (!isBrowserOnline()) {
+    if (db) {
+      try {
+        const localWeek = await getScheduleWeekLocal(db, start, end);
+        if (seq !== loadSeq) return;
+        groupItems(localWeek.items, localWeek.backlog);
+      } catch {
+        if (seq === loadSeq) error.value = "加载失败：本地缓存不可用";
+      }
+    } else if (seq === loadSeq) {
+      groupItems([], []);
+    }
+    if (seq === loadSeq) loading.value = false;
+    void loadTimetableIfConfigured();
+    return;
+  }
+
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
+  try {
+    const data = await api<{ items: Task[]; backlog?: Task[] }>(`/tasks?start=${start}&end=${end}`);
+    if (seq !== loadSeq) return;
+    const nextBacklog = Array.isArray(data.backlog) ? data.backlog : [];
+    groupItems(data.items, nextBacklog);
+    if (db && capturedUid != null) {
+      const dedup = new Map<number, Task>();
+      for (const t of [...data.items, ...nextBacklog]) {
+        if (Number.isFinite(t.id) && t.id > 0) dedup.set(t.id, t);
+      }
+      void cacheTasksFromRest(db, Array.from(dedup.values()), capturedUid, capturedEpoch).catch(() => {});
+    }
+  } catch (err) {
+    if (seq !== loadSeq) return;
+    if (isNetworkError(err) && db) {
+      const localWeek = await getScheduleWeekLocal(db, start, end);
+      if (seq === loadSeq) groupItems(localWeek.items, localWeek.backlog);
+    } else {
+      const message = (err as ApiError).message || "请求失败";
+      error.value = `加载失败：${message}`;
+    }
+  } finally {
+    if (seq === loadSeq) loading.value = false;
+  }
+  void loadTimetableIfConfigured();
+}
+
+function onDragStart(event: DragEvent, task: Task, fromBacklog = false) {
   dragging.value = task;
+  draggingFromBacklog.value = fromBacklog;
   event.dataTransfer?.setData("text/plain", String(task.id));
   if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
 }
 
-function onDrop(date: string) {
-  if (dragging.value) {
-    reschedule(dragging.value.id, date);
-    dragging.value = null;
-    hoverDate.value = "";
+function removeFromBacklog(taskId: number) {
+  const idx = backlog.value.findIndex((t) => t.id === taskId);
+  if (idx >= 0) backlog.value.splice(idx, 1);
+}
+
+async function rescheduleTask(
+  task: Task,
+  targetDate: string,
+  extraPatch: { planned_start_time?: string | null } = {},
+) {
+  const from = task.scheduled_date;
+  const fromBacklog = backlog.value.some((b) => b.id === task.id);
+  const version = task.version;
+  detachTask(task);
+  if (fromBacklog) removeFromBacklog(task.id);
+  const optimistic: Task = {
+    ...task,
+    scheduled_date: targetDate,
+    ...(extraPatch.planned_start_time !== undefined
+      ? { planned_start_time: extraPatch.planned_start_time }
+      : {}),
+  };
+  attachTask(optimistic, targetDate);
+
+  const db = getActiveLocalDb();
+  const taskKey = (task as TaskViewModel).client_uuid ?? task.id;
+  const bodyPatch: Record<string, unknown> = {
+    scheduled_date: targetDate,
+    ...(extraPatch.planned_start_time !== undefined
+      ? { planned_start_time: extraPatch.planned_start_time }
+      : {}),
+  };
+
+  if (!isBrowserOnline() && db) {
+    try {
+      const updated = await updateTaskLocal(db, taskKey, bodyPatch as Partial<TaskViewModel>);
+      triggerPushDebounced();
+      detachTask(optimistic);
+      attachTask(updated, updated.scheduled_date || targetDate);
+    } catch {
+      detachTask(optimistic);
+      attachTask(task, from);
+      if (fromBacklog) backlog.value.push(task);
+      ElMessage.error("本地改期失败，已恢复原位");
+    }
+    return;
+  }
+
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
+  try {
+    const updated = await api<Task>(`/tasks/${task.id}`, {
+      method: "PATCH",
+      body: { ...bodyPatch, expected_version: version },
+      headers: { "X-Idempotency-Key": newIdempotencyKey() },
+    });
+    detachTask(optimistic);
+    attachTask(updated, updated.scheduled_date || targetDate);
+    if (db && capturedUid != null) {
+      void cacheTasksFromRest(db, [updated], capturedUid, capturedEpoch).catch(() => {});
+    }
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      const updated = await updateTaskLocal(db, taskKey, bodyPatch as Partial<TaskViewModel>);
+      triggerPushDebounced();
+      detachTask(optimistic);
+      attachTask(updated, updated.scheduled_date || targetDate);
+      return;
+    }
+    const apiError = err as ApiError;
+    if (apiError.code === "VERSION_CONFLICT" || apiError.status === 409) {
+      ElMessage.warning("已被修改，已刷新");
+      await load();
+      return;
+    }
+    detachTask(optimistic);
+    attachTask(task, from);
+    if (fromBacklog) backlog.value.push(task);
+    ElMessage.error(apiError.message || "改期失败，已恢复原位");
+  }
+}
+
+async function onDrop(date: string) {
+  const task = dragging.value;
+  const fromPool = draggingFromBacklog.value;
+  dragging.value = null;
+  draggingFromBacklog.value = false;
+  hoverDate.value = "";
+  if (!task || (!fromPool && task.scheduled_date === date)) return;
+  await rescheduleTask(task, date);
+}
+
+async function onDropToBacklog() {
+  const task = dragging.value;
+  dragging.value = null;
+  draggingFromBacklog.value = false;
+  hoverBacklog.value = false;
+  if (!task || !task.planned_start_time) return;
+  await rescheduleTask(task, task.scheduled_date, { planned_start_time: null });
+  if (!backlog.value.some((b) => b.id === task.id)) {
+    backlog.value.push({ ...task, planned_start_time: null });
+  }
+}
+
+async function nudgeTaskDay(task: Task, deltaDays: number) {
+  const target = addBizDays(task.scheduled_date, deltaDays);
+  await rescheduleTask(task, target);
+}
+
+function onTaskKeydown(event: KeyboardEvent, task: Task) {
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    void nudgeTaskDay(task, -1);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    void nudgeTaskDay(task, 1);
   }
 }
 
 function shift(step: number) {
   offset.value += step;
-  void load();
+}
+
+/** 回到本周：已在本周时完全无操作；跨周只改 offset，由 watch 发起一次 load。 */
+function goCurrentWeek() {
+  if (offset.value === 0) return;
+  offset.value = 0;
 }
 
 function resetDrafts() {
-  demoState.moves = {};
   demoState.captures = [];
 }
 
-watch(offset, load);
+watch(offset, () => {
+  void load();
+});
 onMounted(load);
 </script>
 
@@ -143,13 +372,13 @@ onMounted(load);
       <PageHeader
         eyebrow="Week view"
         title="本周安排"
-        subtitle="按天铺开任务，拖到别的日期即可改期。拖拽结果先存在本地草稿，接口接好后自动同步。"
+        subtitle="按天铺开任务，拖到别的日期即可改期。课程表已独立到「课表」页，这里只留任务与速记。"
       >
         <template #actions>
           <button class="btn btn-quiet btn-sm" type="button" @click="shift(-1)">
             <ChevronLeft :size="14" /> 上一周
           </button>
-          <button class="btn btn-secondary btn-sm" type="button" @click="offset = 0; load()">
+          <button class="btn btn-secondary btn-sm" type="button" @click="goCurrentWeek">
             <Clock :size="13" /> 回到本周
           </button>
           <button class="btn btn-quiet btn-sm" type="button" @click="shift(1)">
@@ -163,15 +392,63 @@ onMounted(load);
         <span class="strip__sep" />
         <span class="caption">{{ weekTasks }} 个任务</span>
         <span class="caption num">预计 {{ Math.floor(weekMinutes / 60) }} 小时 {{ weekMinutes % 60 }} 分钟</span>
-        <span class="caption">{{ WEEK_COURSES.length }} 节课</span>
         <span class="grow" />
+        <button
+          class="btn btn-quiet btn-sm"
+          type="button"
+          data-testid="toggle-backlog-btn"
+          @click="backlogOpen = !backlogOpen"
+        >
+          <Inbox :size="12" /> 待排池 ({{ backlog.length }})
+        </button>
         <span v-if="hasDraft" class="tag tag-warning">有本地草稿</span>
         <button v-if="hasDraft" class="btn btn-quiet btn-sm" type="button" @click="resetDrafts">
           <RotateCcw :size="12" /> 重置草稿
         </button>
       </div>
 
-      <p v-if="error" class="banner">{{ error }}</p>
+      <section
+        v-if="!loading && !error && backlogOpen"
+        class="backlog-panel"
+        :class="{ 'is-drag': hoverBacklog }"
+        data-testid="schedule-backlog-panel"
+        @dragover.prevent="hoverBacklog = true"
+        @dragleave="hoverBacklog = false"
+        @drop.prevent="onDropToBacklog"
+      >
+        <header class="backlog-panel__head">
+          <strong>待排任务池</strong>
+          <span class="caption">逾期未完成与本周未定时任务；可拖入下方任意一天，或点击快捷排期。</span>
+        </header>
+        <div v-if="backlog.length" class="backlog-list">
+          <div
+            v-for="item in backlog"
+            :key="`backlog-${item.id}`"
+            class="backlog-item"
+            draggable="true"
+            data-testid="backlog-item"
+            @dragstart="onDragStart($event, item, true)"
+          >
+            <GripVertical :size="12" class="task__grip" />
+            <span class="backlog-item__title">{{ item.title }}</span>
+            <span class="caption num">{{ item.estimated_minutes }}m</span>
+            <span v-if="item.is_overdue" class="tag tag-danger">逾期</span>
+            <button
+              class="btn btn-quiet btn-xs"
+              type="button"
+              @click="rescheduleTask(item, days[0].date)"
+            >
+              排到周一
+            </button>
+          </div>
+        </div>
+        <p v-else class="caption">待排池为空，将日列中有时刻的任务拖到此处可清空时刻。</p>
+      </section>
+
+      <div v-if="error" class="banner" role="alert">
+        <span>{{ error }}</span>
+        <button class="btn btn-secondary btn-sm" type="button" @click="load()">重试</button>
+      </div>
 
       <div v-if="loading" class="week">
         <div v-for="i in 7" :key="i" class="col">
@@ -181,7 +458,7 @@ onMounted(load);
         </div>
       </div>
 
-      <div v-else class="week">
+      <div v-else-if="!error" class="week">
         <section
           v-for="day in days"
           :key="day.date"
@@ -198,36 +475,57 @@ onMounted(load);
           </header>
 
           <div class="col__body">
-            <article
-              v-for="course in coursesOf(day.weekday)"
-              :key="course.title + course.start"
-              class="course"
-            >
-              <p class="course__time num">{{ course.start }}–{{ course.end }}</p>
-              <p class="course__title">{{ course.title }}</p>
-              <p class="course__place"><MapPin :size="10" /> {{ course.place }}</p>
-            </article>
+            <div v-if="coursesOf(day.date).length" class="col__courses" data-testid="day-course-summary">
+              <span
+                v-for="c in coursesOf(day.date)"
+                :key="c.key"
+                class="course-chip"
+                :title="`${c.course_name} ${c.startTime ? c.startTime + '-' + c.endTime : c.sectionLabel}`"
+              >
+                {{ c.startTime || c.sectionLabel }} {{ c.course_name }}
+              </span>
+            </div>
 
             <article
               v-for="task in tasksOf(day.date)"
               :key="task.id"
               class="task"
-              :class="{ done: task.status === 'done', moved: isMoved(task) }"
+              :class="{ done: task.status === 'done' }"
               draggable="true"
-              @dragstart="onDragStart($event, task)"
+              tabindex="0"
+              @dragstart="onDragStart($event, task, false)"
+              @keydown="onTaskKeydown($event, task)"
             >
               <header class="task__head">
                 <GripVertical :size="12" class="task__grip" />
                 <span class="task__title">{{ task.title }}</span>
               </header>
               <div class="task__meta">
+                <span v-if="task.planned_start_time" class="num">{{ task.planned_start_time.slice(0, 5) }}</span>
                 <span class="num">{{ task.estimated_minutes }} 分钟</span>
                 <span v-if="task.plan_title" class="task__plan">{{ task.plan_title }}</span>
               </div>
               <footer class="task__foot">
                 <StatusTag :status="task.status" />
                 <span v-if="task.is_overdue" class="tag tag-danger">逾期</span>
-                <span v-if="isMoved(task)" class="tag tag-warning">本地草稿</span>
+                <button
+                  class="task__nudge"
+                  type="button"
+                  title="前移一天"
+                  aria-label="前移一天"
+                  @click.stop="nudgeTaskDay(task, -1)"
+                >
+                  ‹
+                </button>
+                <button
+                  class="task__nudge"
+                  type="button"
+                  title="后移一天"
+                  aria-label="后移一天"
+                  @click.stop="nudgeTaskDay(task, 1)"
+                >
+                  ›
+                </button>
                 <button class="task__link" type="button" @click="router.push(`/plans/${task.plan_id || ''}`)">
                   查看
                 </button>
@@ -252,8 +550,8 @@ onMounted(load);
       </div>
 
       <p class="fine-print draft-note">
-        拖拽只改变本机展示。恢复真实写入需要后端提供「一次改期 + 版本校验」的接口，届时把本地草稿换成
-        <code>PATCH /tasks/{id}</code> 即可，页面结构不用动。
+        拖拽会立即通过 <code>PATCH /tasks/{id}</code> 写回后端，并带 <code>expected_version</code> 做版本校验；
+        若任务已被其他页面修改，会提示并刷新当周数据。
       </p>
     </div>
   </div>
@@ -364,35 +662,6 @@ onMounted(load);
   min-width: 0;
 }
 
-.course {
-  border-left: 2px solid var(--v4-accent-line);
-  padding: 6px 7px;
-  background: rgba(47, 114, 200, 0.06);
-  border-radius: 0 7px 7px 0;
-  min-width: 0;
-}
-
-.course__time {
-  font-size: 10px;
-  color: var(--color-muted);
-}
-
-.course__title {
-  font-size: 11px;
-  font-weight: 600;
-  margin-top: 2px;
-  line-height: 1.4;
-}
-
-.course__place {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 10px;
-  color: var(--color-muted);
-  margin-top: 2px;
-}
-
 .task {
   border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 9px;
@@ -431,6 +700,85 @@ onMounted(load);
   color: var(--color-chip);
   flex-shrink: 0;
   margin-top: 2px;
+}
+
+.backlog-panel {
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.backlog-panel.is-drag {
+  border-color: var(--v4-accent-line);
+  background: var(--v4-accent-soft);
+}
+
+.backlog-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.backlog-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.backlog-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.7);
+  cursor: grab;
+  font-size: 12px;
+}
+
+.backlog-item__title {
+  font-weight: 500;
+}
+
+.col__courses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.course-chip {
+  font-size: 10.5px;
+  line-height: 1.3;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(45, 118, 210, 0.1);
+  color: var(--color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task__nudge {
+  border: 1px solid var(--color-hairline);
+  background: transparent;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.task__nudge:hover {
+  color: var(--color-ink);
+  border-color: var(--color-ink);
 }
 
 .task__title {
@@ -521,6 +869,10 @@ onMounted(load);
 }
 
 .banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   background: var(--color-danger-bg);
   color: var(--color-danger);
   border-radius: var(--radius-md);
@@ -573,20 +925,6 @@ onMounted(load);
 }
 
 :root[data-theme="dark"] .col__day {
-  color: var(--v4-ink);
-}
-
-:root[data-theme="dark"] .course {
-  background: rgba(255, 255, 255, 0.05);
-  border-left-color: rgba(79, 148, 242, 0.40);
-}
-
-:root[data-theme="dark"] .course__time,
-:root[data-theme="dark"] .course__place {
-  color: #7c8794;
-}
-
-:root[data-theme="dark"] .course__title {
   color: var(--v4-ink);
 }
 

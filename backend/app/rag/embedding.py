@@ -10,9 +10,13 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import os
+import json
+from urllib.request import Request
 from typing import Protocol
 
 from app.core.config import settings
+from app.core import ssrf
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
 
@@ -60,3 +64,44 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 provider: EmbeddingProvider = HashEmbeddingProvider()
+
+
+def format_pgvector(vector: list[float]) -> str:
+    if not vector or any(not math.isfinite(float(v)) for v in vector):
+        raise ValueError("Invalid embedding vector")
+    return "[" + ",".join(format(float(v), ".9g") for v in vector) + "]"
+
+
+class OpenAICompatibleEmbeddingProvider:
+    def __init__(self, base_url: str, api_key: str, model: str, dimension: int = 256,
+                 *, allow_loopback: bool = False):
+        self.base_url = ssrf.validate_outbound_url(base_url, allow_loopback=allow_loopback)
+        self.api_key, self.model, self.dimension = api_key, model, dimension
+        self.allow_loopback = allow_loopback
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        url = ssrf.validate_outbound_url(self.base_url, allow_loopback=self.allow_loopback)
+        payload: dict[str, object] = {"input": texts, "model": self.model}
+        if os.getenv("EMBEDDING_SEND_DIMENSIONS", "").strip().lower() in {"1", "true", "yes", "on"}:
+            payload["dimensions"] = self.dimension
+        req = Request(url + "/embeddings", data=json.dumps(payload).encode(),
+                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+        with ssrf.safe_opener().open(req, timeout=3.0) as response:
+            rows = json.loads(response.read())["data"]
+        rows = sorted(rows, key=lambda item: item["index"])
+        vectors = [row["embedding"] for row in rows]
+        if len(vectors) != len(texts) or [r["index"] for r in rows] != list(range(len(texts))):
+            raise ValueError("Invalid embedding response")
+        for vector in vectors:
+            if len(vector) != self.dimension:
+                raise ValueError("Embedding dimension mismatch")
+            format_pgvector(vector)
+        return vectors
+
+
+def get_embedding_provider() -> EmbeddingProvider:
+    url = os.getenv("EMBEDDING_BASE_URL", "").strip()
+    if settings.model_provider == "mock" or not url:
+        return provider
+    return OpenAICompatibleEmbeddingProvider(url, os.getenv("EMBEDDING_API_KEY", ""),
+                                            os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"), settings.embedding_dimension)

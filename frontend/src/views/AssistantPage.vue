@@ -1,16 +1,46 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { ArrowUp, Copy, Plus, ThumbsDown, ThumbsUp, Trash2 } from "lucide-vue-next";
+import { ArrowUp, Award, CalendarDays, Copy, CreditCard, FileText, MapPin, Plus, Printer, Receipt, ThumbsDown, ThumbsUp, Trash2, Wrench } from "lucide-vue-next";
 import SourceDrawer from "../components/SourceDrawer.vue";
 import AgentPreview from "../components/AgentPreview.vue";
 import SlidingSegmented from "../components/SlidingSegmented.vue";
-import { api, ApiError, formatDateTime, newRequestId } from "../api/client";
-import type { AgentAction, Conversation, Message } from "../api/types";
+import { api, ApiError, formatDateTime, newIdempotencyKey, newRequestId } from "../api/client";
+import { listenFocusAssistant } from "../api/desktop";
+import {
+  cancelDesktopLocalGatewayStream,
+  isTauriRuntime,
+  LOCAL_GATEWAY_PRESETS,
+  LocalGatewayError,
+  resolveDesktopGatewayTarget,
+  streamLocalGatewayChat,
+} from "../api/localGateway";
+import type {
+  AgentAction,
+  AgentClarify,
+  AgentClarifyCandidate,
+  CommitLocalAnswerResponse,
+  Conversation,
+  LlmLocalPreset,
+  LlmSettings,
+  Message,
+  OfflineSearchHit,
+  PrepareRetrievalResponse,
+} from "../api/types";
+import { searchOfflineBm25 } from "../offline/bm25";
+import { getActiveLocalDb } from "../offline/db";
+import { attachNetworkListeners, isBrowserOnline, isNetworkError, isOnlineRef } from "../offline/network";
+import { createTaskLocal } from "../offline/repository";
+import { triggerPushDebounced } from "../offline/syncEngine";
 import { renderBlocks } from "../utils/render";
+import { extractDeadlineClues, type ExtractedDeadlineClue } from "../utils/timeline";
 
 type Scope = "campus" | "personal" | "study";
+const SPLIT_RECONCILE_BACKOFF_MS = [2000, 4000, 8000] as const;
+const MAX_LOCAL_ANSWER_CHARS = 4000;
+const offline = computed(() => !isOnlineRef.value);
+const isDesktop = computed(() => isTauriRuntime());
 
 const route = useRoute();
 const router = useRouter();
@@ -21,16 +51,190 @@ const messages = ref<Message[]>([]);
 const currentId = ref<number | null>(null);
 const loading = ref(false);
 const sending = ref(false);
+const cancelling = ref(false);
+const pendingRequestId = ref<string | null>(null);
+const pendingConversationId = ref<number | null>(null);
+let sendToken = 0;
+let nextOptimisticId = -1;
 const error = ref("");
 const draft = ref("");
 const composing = ref(false);
 const listError = ref("");
 const sourceCitation = ref<number | null>(null);
+const composerInputRef = ref<HTMLTextAreaElement | null>(null);
 
-const agentRuns = ref<{ reply: string; tools: string[]; rounds: number; action: AgentAction | null }[]>([]);
+// M4-A：桌面本机网关配置、流式草稿、Prepare Replay 对账状态机与纯内存离线临时回答
+const llmSettings = ref<LlmSettings | null>(null);
+const streamingDraft = ref("");
+const activeGatewayRequestId = ref<string | null>(null);
+const reconcilingState = ref<"idle" | "reconciling" | "unknown_pending">("idle");
+const reconcileContext = ref<{
+  convId: number;
+  content: string;
+  clientRequestId: string;
+  optimisticId: number;
+} | null>(null);
+
+interface OfflineMemoryAnswer {
+  id: number;
+  question: string;
+  content: string;
+  hits: OfflineSearchHit[];
+  createdAt: string;
+  streaming: boolean;
+}
+const offlineMemoryAnswers = ref<OfflineMemoryAnswer[]>([]);
+let nextOfflineAnswerId = -1;
+let activeGatewayAbort: AbortController | null = null;
+let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
+let unmounted = false;
+let unlistenFocusAssistant: (() => void) | null = null;
+
+const isDesktopLocalGatewayMode = computed(
+  () => isDesktop.value && llmSettings.value?.mode === "local_gateway",
+);
+
+const resolvedLocalPreset = computed<LlmLocalPreset>(() => {
+  const p = llmSettings.value?.provider_preset;
+  if (p && p in LOCAL_GATEWAY_PRESETS) return p as LlmLocalPreset;
+  return "magpie";
+});
+
+const resolvedLocalModel = computed(() => (llmSettings.value?.model_name || "").trim());
+
+function clearReconcileTimer() {
+  if (reconcileTimer !== null) {
+    clearTimeout(reconcileTimer);
+    reconcileTimer = null;
+  }
+}
+
+function abortActiveGatewayStream() {
+  if (activeGatewayAbort) {
+    try {
+      activeGatewayAbort.abort();
+    } catch {
+      /* ignore */
+    }
+    activeGatewayAbort = null;
+  }
+  const reqId = activeGatewayRequestId.value;
+  activeGatewayRequestId.value = null;
+  if (reqId) {
+    void cancelDesktopLocalGatewayStream(reqId);
+  }
+}
+
+async function loadDesktopLlmSettings() {
+  if (!isDesktop.value || offline.value) return;
+  try {
+    const res = await api<LlmSettings>("/settings/llm");
+    if (!unmounted && res && typeof res === "object") {
+      llmSettings.value = res;
+    }
+  } catch {
+    /* 保持默认值，不阻塞会话加载 */
+  }
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted || unmounted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearReconcileTimer();
+      resolve(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    reconcileTimer = setTimeout(() => {
+      reconcileTimer = null;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(!unmounted && !signal?.aborted);
+    }, ms);
+  });
+}
+
+type AgentRunView = {
+  /** 原始需求：澄清后选候选时用它 + 候选标题重新发起一次 run。 */
+  message: string;
+  reply: string;
+  tools: string[];
+  rounds: number;
+  action: AgentAction | null;
+  clarify: AgentClarify | null;
+};
+
+const agentRuns = ref<AgentRunView[]>([]);
 const feedbackOpen = ref<number | null>(null);
 const feedbackType = ref("incorrect");
 const feedbackComment = ref("");
+const pendingDdlClue = ref<ExtractedDeadlineClue | null>(null);
+const ddlConfirming = ref(false);
+const confirmedDdlKeys = ref<Set<string>>(new Set());
+
+function ddlCluesFor(message: Message): ExtractedDeadlineClue[] {
+  if (message.role !== "assistant" || message.answer_status !== "answered") return [];
+  return extractDeadlineClues(message.content);
+}
+
+function openDdlConfirm(clue: ExtractedDeadlineClue) {
+  pendingDdlClue.value = { ...clue };
+}
+
+async function confirmCreateDdl() {
+  const clue = pendingDdlClue.value;
+  if (!clue || ddlConfirming.value) return;
+  ddlConfirming.value = true;
+  const db = getActiveLocalDb();
+  const dedupKey = `${clue.scheduledDate}:${clue.dueTime}:${clue.title}`;
+  try {
+    if (!isBrowserOnline() && db) {
+      await createTaskLocal(db, {
+        title: clue.title,
+        scheduled_date: clue.scheduledDate,
+        estimated_minutes: 30,
+        kind: "deadline",
+        due_at: clue.dueAtUtcIso,
+      });
+      triggerPushDebounced();
+      confirmedDdlKeys.value.add(dedupKey);
+      pendingDdlClue.value = null;
+      ElMessage.success("已离线添加为 DDL，联网后自动同步");
+      return;
+    }
+    await api("/tasks", {
+      method: "POST",
+      body: {
+        title: clue.title,
+        scheduled_date: clue.scheduledDate,
+        estimated_minutes: 30,
+        kind: "deadline",
+        due_at: clue.dueAtUtcIso,
+      },
+      headers: { "X-Idempotency-Key": newIdempotencyKey() },
+    });
+    confirmedDdlKeys.value.add(dedupKey);
+    pendingDdlClue.value = null;
+    ElMessage.success("已添加为 DDL，可在今日学习右栏查看");
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      await createTaskLocal(db, {
+        title: clue.title,
+        scheduled_date: clue.scheduledDate,
+        estimated_minutes: 30,
+        kind: "deadline",
+        due_at: clue.dueAtUtcIso,
+      });
+      triggerPushDebounced();
+      confirmedDdlKeys.value.add(dedupKey);
+      pendingDdlClue.value = null;
+      ElMessage.success("已离线添加为 DDL");
+    } else {
+      ElMessage.error((err as ApiError).message || "添加 DDL 失败");
+    }
+  } finally {
+    ddlConfirming.value = false;
+  }
+}
 
 const scopeLabels: Record<Scope, string> = {
   campus: "校园问答",
@@ -43,6 +247,54 @@ const scopeOptions: { value: Scope; label: string }[] = [
   { value: "personal", label: "个人资料" },
   { value: "study", label: "学习操作" },
 ];
+
+const REASON_LABELS: Record<string, string> = {
+  STUDY_SUMMARY: "数据来自学习记录",
+  SOURCE_UNAVAILABLE: "引用来源已失效",
+  USER_CANCELLED: "已由你取消",
+};
+
+function reasonLabel(code: string | undefined): string {
+  if (!code) return "";
+  return Object.prototype.hasOwnProperty.call(REASON_LABELS, code) ? REASON_LABELS[code] : "";
+}
+
+function upsertMessage(list: Message[], message: Message) {
+  const index = list.findIndex((item) => item.id === message.id);
+  if (index >= 0) {
+    list[index] = message;
+  } else {
+    list.push(message);
+  }
+}
+
+function applyMessageResponse(
+  convId: number,
+  data: { user: Message | null; assistant: Message },
+  optimisticId?: number,
+) {
+  if (currentId.value !== convId) return;
+  if (data.user !== null) {
+    if (optimisticId !== undefined) {
+      const existingServerIndex = messages.value.findIndex((m) => m.id === data.user!.id);
+      if (existingServerIndex >= 0) {
+        messages.value[existingServerIndex] = data.user;
+        messages.value = messages.value.filter((m) => m.id !== optimisticId);
+      } else {
+        const optIndex = messages.value.findIndex((m) => m.id === optimisticId);
+        if (optIndex >= 0) {
+          messages.value[optIndex] = data.user;
+        } else {
+          upsertMessage(messages.value, data.user);
+        }
+      }
+    } else {
+      upsertMessage(messages.value, data.user);
+    }
+  }
+  upsertMessage(messages.value, data.assistant);
+  newMessageIds.value = [data.assistant.id];
+}
 
 /** 只有「本次会话新增的那几条」进入场动画；历史消息一动不动 */
 const newMessageIds = ref<number[]>([]);
@@ -59,7 +311,25 @@ const suggestions = [
   "图书馆可以续借多久？",
 ];
 
-const canSend = computed(() => draft.value.trim().length > 0 && !sending.value);
+/** 校园办事入口：低频事务不再单独占一页，点一下直接在校园问答里提问。 */
+const servicePrompts = [
+  { label: "在读证明", question: "怎么开具在读证明？需要哪些材料？", icon: FileText },
+  { label: "成绩单", question: "成绩单怎么打印？英文成绩单怎么办理？", icon: Printer },
+  { label: "请假销假", question: "请假三天怎么走审批？", icon: CalendarDays },
+  { label: "补办学生证", question: "学生证丢了怎么补办？", icon: CreditCard },
+  { label: "宿舍报修", question: "宿舍网络和水电报修找谁？", icon: Wrench },
+  { label: "费用报销", question: "活动经费和医药费怎么报销？", icon: Receipt },
+  { label: "户口迁移", question: "新生户口怎么迁入？毕业怎么迁出？", icon: MapPin },
+  { label: "奖学金申请", question: "国家奖学金申请条件和材料是什么？", icon: Award },
+];
+
+const canSend = computed(() => {
+  if (draft.value.trim().length === 0 || sending.value) return false;
+  if (reconcilingState.value === "reconciling") return false;
+  if (!offline.value) return true;
+  // D6：桌面端离线支持校园/个人资料本地 BM25 + 仅内存本机回答；study Agent 离线禁写
+  return isDesktop.value && scope.value !== "study";
+});
 const currentConversation = computed(() => conversations.value.find((item) => item.id === currentId.value) || null);
 
 async function loadConversations() {
@@ -138,21 +408,389 @@ async function ensureConversation(target: Scope): Promise<number> {
   return conv.id;
 }
 
+function abandonReconcileContext() {
+  clearReconcileTimer();
+  const abandonedOptId = reconcileContext.value?.optimisticId;
+  reconcilingState.value = "idle";
+  reconcileContext.value = null;
+  streamingDraft.value = "";
+  error.value = "";
+  if (abandonedOptId !== undefined) {
+    messages.value = messages.value.filter((m) => m.id !== abandonedOptId);
+  }
+}
+
+/**
+ * M4-A P1-03 / P2-08：Commit 不确定结果（网络超时或 409 TICKET_REPLAYED）Prepare Replay 对账状态机。
+ * 保持同一 `client_request_id` 与同一 `content`：
+ * - 分支 A：`replayed === true && assistant` → 确认落库，展示权威 assistant；
+ * - 分支 B：`replayed === false && retrieval_ticket == null && assistant != null` → 终态拒答/澄清，直接展示并结束（P2-08）；
+ * - 分支 C：`replayed === false && retrieval_ticket != null` → 严格判定 `unknown/pending`，立即丢弃新票据，
+ *   按 2s → 4s → 8s 有界退避重试对账，窗口内严禁生成或提交；结束仍未确认则提示「未确认同步，可点击重试」。
+ */
+async function reconcileSplitCommit(
+  ctx: { convId: number; content: string; clientRequestId: string; optimisticId: number },
+  snapshot: number,
+  immediateCheck = false,
+): Promise<"resolved" | "unknown_pending" | "aborted"> {
+  reconcilingState.value = "reconciling";
+  reconcileContext.value = ctx;
+  streamingDraft.value = "";
+
+  const runCheck = async (): Promise<"resolved" | "pending" | "aborted"> => {
+    if (unmounted || snapshot !== sendToken) return "aborted";
+    try {
+      const prep = await api<PrepareRetrievalResponse>(
+        `/conversations/${ctx.convId}/prepare-retrieval`,
+        {
+          method: "POST",
+          body: { content: ctx.content, client_request_id: ctx.clientRequestId },
+        },
+      );
+      if (unmounted || snapshot !== sendToken) return "aborted";
+
+      // 分支 A：已重放落库
+      if (prep.replayed === true && prep.assistant) {
+        applyMessageResponse(ctx.convId, { user: null, assistant: prep.assistant }, ctx.optimisticId);
+        reconcilingState.value = "idle";
+        reconcileContext.value = null;
+        void loadConversations();
+        return "resolved";
+      }
+
+      // 分支 B（P2-08）：终态拒答/澄清（replayed=false && retrieval_ticket==null && assistant!=null）
+      if (prep.replayed === false && prep.retrieval_ticket == null && prep.assistant != null) {
+        applyMessageResponse(ctx.convId, { user: null, assistant: prep.assistant }, ctx.optimisticId);
+        reconcilingState.value = "idle";
+        reconcileContext.value = null;
+        void loadConversations();
+        return "resolved";
+      }
+
+      // 分支 C：仅当 retrieval_ticket != null 才判定 unknown/pending；立即丢弃新票据，严禁生成与提交
+      return "pending";
+    } catch {
+      return "pending";
+    }
+  };
+
+  if (immediateCheck) {
+    const first = await runCheck();
+    if (first === "resolved" || first === "aborted") return first;
+  }
+
+  for (const delayMs of SPLIT_RECONCILE_BACKOFF_MS) {
+    const ok = await sleepWithAbort(delayMs);
+    if (!ok || snapshot !== sendToken) return "aborted";
+    const status = await runCheck();
+    if (status === "resolved" || status === "aborted") return status;
+  }
+
+  if (unmounted || snapshot !== sendToken) return "aborted";
+  reconcilingState.value = "unknown_pending";
+  reconcileContext.value = ctx;
+  return "unknown_pending";
+}
+
+/**
+ * M4-A §5.4：在线 campus + local_gateway 分体协议执行链路（prepare-retrieval → Rust 流式 → commit-local-answer）。
+ * 检索票据 `retrieval_ticket` 严格仅存于当前调用栈内存，严禁落盘或输出日志。
+ */
+async function executeSplitLocalGateway(
+  convId: number,
+  text: string,
+  clientRequestId: string,
+  optimisticId: number,
+  snapshot: number,
+) {
+  streamingDraft.value = "";
+  const prep = await api<PrepareRetrievalResponse>(`/conversations/${convId}/prepare-retrieval`, {
+    method: "POST",
+    body: { content: text, client_request_id: clientRequestId },
+  });
+  if (unmounted || snapshot !== sendToken) return;
+
+  // 重放或终态拒答/澄清：直接展示后端权威 assistant，不调用本机模型
+  if ((prep.replayed === true && prep.assistant) || (prep.retrieval_ticket == null && prep.assistant != null)) {
+    applyMessageResponse(convId, { user: null, assistant: prep.assistant }, optimisticId);
+    reconcilingState.value = "idle";
+    reconcileContext.value = null;
+    await nextTick();
+    scrollToBottom();
+    void loadConversations();
+    return;
+  }
+
+  const retrievalTicket = prep.retrieval_ticket;
+  if (!retrievalTicket || !prep.system_prompt || !prep.user_prompt) {
+    throw new ApiError("SPLIT_PREPARE_INVALID", "检索准备响应缺少必要上下文，请稍后重试", 0);
+  }
+
+  const target = resolveDesktopGatewayTarget(
+    llmSettings.value?.base_url || LOCAL_GATEWAY_PRESETS[resolvedLocalPreset.value].baseUrl,
+    resolvedLocalPreset.value,
+  );
+  const model = resolvedLocalModel.value || "default";
+  const gwReqId = newRequestId("lgw").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
+  activeGatewayRequestId.value = gwReqId;
+  const controller = new AbortController();
+  activeGatewayAbort = controller;
+
+  let generatedText = "";
+  try {
+    const streamResult = await streamLocalGatewayChat({
+      requestId: gwReqId,
+      preset: target.preset,
+      loopbackHost: target.loopbackHost,
+      model,
+      messages: [
+        { role: "system", content: prep.system_prompt },
+        { role: "user", content: prep.user_prompt },
+      ],
+      signal: controller.signal,
+      onChunk: (_delta, acc) => {
+        if (snapshot === sendToken && !unmounted) {
+          streamingDraft.value = acc;
+          scrollToBottom();
+        }
+      },
+    });
+    generatedText = streamResult.text;
+  } finally {
+    if (activeGatewayAbort === controller) activeGatewayAbort = null;
+    if (activeGatewayRequestId.value === gwReqId) activeGatewayRequestId.value = null;
+  }
+
+  if (unmounted || snapshot !== sendToken) return;
+  if (!generatedText.trim() || Array.from(generatedText).length > MAX_LOCAL_ANSWER_CHARS) {
+    streamingDraft.value = "";
+    throw new LocalGatewayError(
+      "LOCAL_GATEWAY_RESPONSE_TOO_LARGE",
+      "本机模型回答为空或超过 4000 字上限，已拒绝提交",
+    );
+  }
+
+  try {
+    const committed = await api<CommitLocalAnswerResponse>(
+      `/conversations/${convId}/commit-local-answer`,
+      {
+        method: "POST",
+        body: {
+          retrieval_ticket: retrievalTicket,
+          answer_text: generatedText,
+        },
+      },
+    );
+    if (unmounted || snapshot !== sendToken) return;
+    streamingDraft.value = "";
+    reconcilingState.value = "idle";
+    reconcileContext.value = null;
+    applyMessageResponse(convId, committed, optimisticId);
+    await nextTick();
+    scrollToBottom();
+    void loadConversations();
+  } catch (commitErr) {
+    if (unmounted || snapshot !== sendToken) return;
+    const isConflict409 =
+      commitErr instanceof ApiError &&
+      (commitErr.status === 409 || commitErr.code === "TICKET_REPLAYED");
+    if (isConflict409 || isNetworkError(commitErr)) {
+      await reconcileSplitCommit(
+        { convId, content: text, clientRequestId, optimisticId },
+        snapshot,
+        isConflict409,
+      );
+      return;
+    }
+    throw commitErr;
+  }
+}
+
+async function retryUnknownPending() {
+  const ctx = reconcileContext.value;
+  if (!ctx || sending.value) return;
+  const snapshot = ++sendToken;
+  sending.value = true;
+  error.value = "";
+  pendingRequestId.value = ctx.clientRequestId;
+  pendingConversationId.value = ctx.convId;
+  reconcilingState.value = "idle";
+  try {
+    // 严格保持同一 client_request_id（§5.4 / V8）
+    await executeSplitLocalGateway(
+      ctx.convId,
+      ctx.content,
+      ctx.clientRequestId,
+      ctx.optimisticId,
+      snapshot,
+    );
+  } catch (err) {
+    if (snapshot === sendToken) {
+      streamingDraft.value = "";
+      error.value = err instanceof Error ? err.message : "重试失败";
+    }
+  } finally {
+    if (snapshot === sendToken) {
+      sending.value = false;
+      pendingRequestId.value = null;
+      pendingConversationId.value = null;
+    }
+  }
+}
+
+/**
+ * M4-A D6 / V9：离线本机 BM25 + 仅内存本机模型回答。
+ * 严禁写入 Dexie、严禁入 sync Outbox、严禁伪造或复用 retrieval_ticket。
+ */
+async function sendOfflineLocalAnswer(text: string, snapshot: number) {
+  sending.value = true;
+  error.value = "";
+  draft.value = "";
+  const answerId = nextOfflineAnswerId--;
+  const db = getActiveLocalDb();
+  let hits: OfflineSearchHit[] = [];
+  if (db) {
+    try {
+      hits = await searchOfflineBm25(db, text, {
+        scope: scope.value === "personal" ? "personal" : "campus",
+        limit: 5,
+      });
+    } catch {
+      hits = [];
+    }
+  }
+  if (unmounted || snapshot !== sendToken) return;
+
+  const entry: OfflineMemoryAnswer = {
+    id: answerId,
+    question: text,
+    content: "",
+    hits,
+    createdAt: new Date().toISOString(),
+    streaming: true,
+  };
+  offlineMemoryAnswers.value.push(entry);
+  await nextTick();
+  scrollToBottom(true);
+
+  const contextText =
+    hits.length > 0
+      ? hits.map((h, i) => `[本地片段${i + 1}] ${h.doc_title}（${h.locator_text}）：${h.snippet}`).join("\n")
+      : "（当前设备未命中本地缓存片段，以下仅为离线本机临时参考）";
+
+  const preset = resolvedLocalPreset.value;
+  const model = resolvedLocalModel.value || "default";
+  const gwReqId = newRequestId("off").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
+  activeGatewayRequestId.value = gwReqId;
+  const controller = new AbortController();
+  activeGatewayAbort = controller;
+
+  try {
+    const res = await streamLocalGatewayChat({
+      requestId: gwReqId,
+      preset,
+      model,
+      messages: [
+        {
+          role: "system",
+          content: "你正在离线模式下仅依据用户设备本地缓存片段作答，请简明准确，不要编造校规条款。",
+        },
+        {
+          role: "user",
+          content: `问题：${text}\n\n本地检索片段：\n${contextText}`,
+        },
+      ],
+      signal: controller.signal,
+      onChunk: (_delta, acc) => {
+        if (snapshot === sendToken && !unmounted) {
+          entry.content = acc;
+          scrollToBottom();
+        }
+      },
+    });
+    if (snapshot === sendToken && !unmounted) {
+      entry.content = res.text;
+    }
+  } catch (err) {
+    if (snapshot === sendToken && !unmounted) {
+      if (hits.length > 0) {
+        entry.content = `本机模型暂不可用，以下为本地 BM25 检索到的原文片段：\n${hits
+          .map((h, i) => `${i + 1}. 《${h.doc_title}》${h.locator_text}：${h.snippet}`)
+          .join("\n")}`;
+      } else {
+        entry.content =
+          err instanceof Error
+            ? `离线本机模型未就绪（${err.message}），且本地未命中相关缓存资料。`
+            : "离线本机模型未就绪，且本地未命中相关缓存资料。";
+      }
+    }
+  } finally {
+    entry.streaming = false;
+    if (activeGatewayAbort === controller) activeGatewayAbort = null;
+    if (activeGatewayRequestId.value === gwReqId) activeGatewayRequestId.value = null;
+    if (snapshot === sendToken && !unmounted) {
+      sending.value = false;
+    }
+  }
+}
+
 async function send() {
   const text = draft.value.trim();
   if (!text || sending.value) return;
 
+  if (offline.value) {
+    if (isDesktop.value && scope.value !== "study") {
+      const snapshot = ++sendToken;
+      await sendOfflineLocalAnswer(text, snapshot);
+      return;
+    }
+    error.value =
+      scope.value === "study"
+        ? "当前已离线，AI 学习操作需联网使用"
+        : "当前已离线，请联网后再发送提问";
+    return;
+  }
+
+  // D7：personal 下明确提示不支持云端本机网关分体协议
+  if (isDesktopLocalGatewayMode.value && scope.value === "personal") {
+    error.value =
+      "当前为本机网关模式，个人资料暂不支持云端分体检索协议；请在 AI 设置中切换 BYOK/演示模型，或使用学习资料离线检索。";
+    return;
+  }
+
+  // P2-4：若上一轮 commit 仍处于对账或 unknown/pending，严禁无条件换新 client_request_id：
+  // - 同文重发：路由至 retryUnknownPending()，严格沿用原 client_request_id；
+  // - 新问题：显式阻断并提示“上一轮尚未确认同步”，须由用户点击「放弃草稿」显式确认后才分配新 ID。
+  if (reconcilingState.value === "reconciling") {
+    error.value = "上一轮正在与云端对账确认同步，请等待对账完成";
+    return;
+  }
+  if (reconcilingState.value === "unknown_pending" && reconcileContext.value) {
+    const ctx = reconcileContext.value;
+    if (text === ctx.content && (currentId.value === null || currentId.value === ctx.convId)) {
+      draft.value = "";
+      await retryUnknownPending();
+      return;
+    }
+    error.value =
+      "上一轮尚未确认同步，请先点击「点击重试」完成同步或点击「放弃草稿」确认放弃后再提交新问题。";
+    return;
+  }
+
+  const snapshot = ++sendToken;
   if (scope.value === "study") {
     await runAgent(text);
     return;
   }
 
   const targetScope = scope.value;
-  sending.value = true;
-  error.value = "";
   const requestId = newRequestId("msg");
+  sending.value = true;
+  pendingRequestId.value = requestId;
+  pendingConversationId.value = null;
+  error.value = "";
   const optimistic: Message = {
-    id: -Date.now(),
+    id: nextOptimisticId--,
     role: "user",
     content: text,
     answer_status: null,
@@ -169,41 +807,106 @@ async function send() {
 
   try {
     const convId = await ensureConversation(targetScope);
-    const data = await api<{ assistant: Message }>(`/conversations/${convId}/messages`, {
+    if (snapshot === sendToken) {
+      pendingConversationId.value = convId;
+    }
+    if (isDesktopLocalGatewayMode.value && targetScope === "campus") {
+      await executeSplitLocalGateway(convId, text, requestId, optimistic.id, snapshot);
+      return;
+    }
+    const data = await api<{ user: Message | null; assistant: Message }>(`/conversations/${convId}/messages`, {
       method: "POST",
       body: { content: text, client_request_id: requestId },
     });
-    if (currentId.value === convId) {
-      messages.value = messages.value.filter((m) => m.id !== optimistic.id);
-      messages.value.push(data.assistant);
-      newMessageIds.value = [data.assistant.id];
+    if (snapshot === sendToken) {
+      applyMessageResponse(convId, data, optimistic.id);
       await nextTick();
       scrollToBottom();
+      void loadConversations();
     }
+  } catch (err) {
+    if (snapshot === sendToken) {
+      streamingDraft.value = "";
+      messages.value = messages.value.filter((m) => m.id !== optimistic.id);
+      draft.value = text;
+      error.value = isNetworkError(err) ? "网络已断开，未发送草稿已保留" : (err as ApiError).message;
+    }
+  } finally {
+    if (snapshot === sendToken) {
+      sending.value = false;
+      pendingRequestId.value = null;
+      pendingConversationId.value = null;
+    }
+  }
+}
+
+async function cancelPending() {
+  if (cancelling.value) return;
+  if (activeGatewayAbort || activeGatewayRequestId.value) {
+    cancelling.value = true;
+    try {
+      abortActiveGatewayStream();
+      streamingDraft.value = "";
+      sendToken += 1;
+      sending.value = false;
+      pendingRequestId.value = null;
+      pendingConversationId.value = null;
+    } finally {
+      cancelling.value = false;
+    }
+    return;
+  }
+  if (!pendingRequestId.value || pendingConversationId.value === null) return;
+  const cancelToken = sendToken;
+  const cancelConvId = pendingConversationId.value;
+  const cancelRequestId = pendingRequestId.value;
+  cancelling.value = true;
+  try {
+    const data = await api<{ user: Message | null; assistant: Message }>(
+      `/conversations/${cancelConvId}/messages/cancel`,
+      {
+        method: "POST",
+        body: { request_id: cancelRequestId },
+      },
+    );
+    applyMessageResponse(cancelConvId, data);
+    if (sendToken === cancelToken) {
+      sending.value = false;
+      pendingRequestId.value = null;
+      pendingConversationId.value = null;
+      sendToken = sendToken + 1;
+    }
+    await nextTick();
+    scrollToBottom();
     void loadConversations();
   } catch (err) {
-    messages.value = messages.value.filter((m) => m.id !== optimistic.id);
-    draft.value = text;
-    error.value = (err as ApiError).message;
+    error.value = (err as ApiError).message || "取消失败";
   } finally {
-    sending.value = false;
+    cancelling.value = false;
   }
 }
 
 async function runAgent(text: string) {
+  if (offline.value) {
+    error.value = "当前已离线，AI 学习操作需联网使用";
+    return;
+  }
   sending.value = true;
   error.value = "";
   draft.value = "";
   try {
     const data = await api<{
-      run: { id: number; reply: string; tools: string[]; rounds: number };
+      run: { id: number | null; reply: string; tools: string[]; rounds: number };
       action: AgentAction | null;
+      clarify?: AgentClarify | null;
     }>("/agent/runs", { method: "POST", body: { message: text } });
     agentRuns.value.push({
+      message: text,
       reply: data.run.reply,
       tools: data.run.tools,
       rounds: data.run.rounds,
       action: data.action,
+      clarify: data.clarify ?? null,
     });
     await nextTick();
     scrollToBottom(true);
@@ -220,6 +923,20 @@ function onKeydown(event: KeyboardEvent) {
   if (composing.value) return;
   event.preventDefault();
   send();
+}
+
+/** 办事入口直接发送；若当前不在校园问答，先切回并清空当前会话上下文。 */
+function askService(question: string) {
+  if (sending.value || offline.value) return;
+  if (scope.value !== "campus") {
+    scope.value = "campus";
+    currentId.value = null;
+    messages.value = [];
+    agentRuns.value = [];
+    void router.replace("/assistant");
+  }
+  draft.value = question;
+  void send();
 }
 
 async function openSource(citationId: number) {
@@ -282,10 +999,17 @@ async function remove(item: Conversation) {
   if (currentId.value === item.id) newConversation();
 }
 
-function onAgentResolved(action: AgentAction) {
-  const last = agentRuns.value[agentRuns.value.length - 1];
-  if (last) last.action = action;
+function onAgentResolved(run: AgentRunView, action: AgentAction) {
+  run.action = action;
+  run.clarify = null;
   void loadConversations();
+}
+
+/** 候选只在用户点选后才生效：不预先选中，也不用默认项。 */
+function onClarifyChoose(run: AgentRunView, candidate: AgentClarifyCandidate) {
+  if (sending.value) return;
+  run.clarify = null; // 收起旧候选，避免同一张卡片被重复点选
+  void runAgent(`${run.message} ${candidate.title}`);
 }
 
 watch(
@@ -311,8 +1035,39 @@ watch(
   },
 );
 
+watch(
+  () => isOnlineRef.value,
+  (onlineNow, prevOnline) => {
+    if (onlineNow && prevOnline === false) {
+      error.value = "";
+      try {
+        ElMessage.info("网络已恢复，可点击发送继续提问");
+      } catch {
+        /* ignore */
+      }
+    }
+  },
+);
+
+onBeforeUnmount(() => {
+  unmounted = true;
+  clearReconcileTimer();
+  abortActiveGatewayStream();
+  unlistenFocusAssistant?.();
+  unlistenFocusAssistant = null;
+});
+
 onMounted(async () => {
-  await loadConversations();
+  attachNetworkListeners();
+  if (isDesktop.value) {
+    unlistenFocusAssistant = await listenFocusAssistant(() => {
+      void nextTick(() => composerInputRef.value?.focus());
+    });
+  }
+  if (offline.value) {
+    return;
+  }
+  await Promise.all([loadConversations(), loadDesktopLlmSettings()]);
   if (route.params.id) {
     const id = Number(route.params.id);
     currentId.value = id;
@@ -374,6 +1129,26 @@ onMounted(async () => {
           </span>
         </header>
 
+        <div v-if="offline" class="assistant-offline-banner" role="alert" data-testid="assistant-offline-banner">
+          <span v-if="isDesktop">
+            离线模式：已启用本地 BM25 与仅内存本机模型临时回答（不入同步队列、无云端检索票据）；学习操作需联网。
+          </span>
+          <span v-else>
+            当前已离线，AI 问答需联网使用；未发送草稿已保留，也可前往学习资料离线检索原文。
+          </span>
+          <RouterLink to="/library" class="assistant-offline-link">离线搜原文</RouterLink>
+        </div>
+
+        <div
+          v-if="!offline && isDesktopLocalGatewayMode && scope === 'personal'"
+          class="assistant-offline-banner"
+          role="status"
+          data-testid="local-gateway-personal-notice"
+        >
+          <span>本机网关模式仅支持「校园问答」云端分体检索协议；个人资料请切换 BYOK/演示模型，或前往学习资料本地检索。</span>
+          <RouterLink to="/settings/ai" class="assistant-offline-link">切换模型模式</RouterLink>
+        </div>
+
         <div ref="scrollBox" class="conversation" @scroll="scrollToBottom()">
           <div v-if="scope === 'study'" class="agent-area">
             <div class="agent-intro">
@@ -397,7 +1172,13 @@ onMounted(async () => {
                   工具：{{ run.tools.join(" · ") }} · 调用轮次 {{ run.rounds }}/5
                 </p>
               </div>
-              <AgentPreview v-if="run.action" :action="run.action" @resolved="onAgentResolved" />
+              <AgentPreview
+                v-if="run.action || run.clarify"
+                :action="run.action"
+                :clarify="run.clarify"
+                @resolved="onAgentResolved(run, $event)"
+                @choose="onClarifyChoose(run, $event)"
+              />
             </div>
 
             <p v-if="!agentRuns.length" class="fine-print agent-note">
@@ -418,8 +1199,25 @@ onMounted(async () => {
                     : "个人资料仅你可检索。若资料里没有依据，我不会根据常识补全。"
                 }}
               </p>
+              <div v-if="scope === 'campus'" class="service-block">
+                <p class="caption">校园办事 · 点一下直接问（依据《校园办事指南》）</p>
+                <div class="service-grid">
+                  <button
+                    v-for="item in servicePrompts"
+                    :key="item.label"
+                    class="service-chip"
+                    type="button"
+                    :disabled="offline"
+                    :aria-label="`询问${item.label}怎么办理`"
+                    @click="askService(item.question)"
+                  >
+                    <component :is="item.icon" :size="13" />
+                    <span>{{ item.label }}</span>
+                  </button>
+                </div>
+              </div>
               <div v-if="scope === 'campus'" class="suggestions">
-                <p class="caption">示例问题（基于已发布的演示资料）</p>
+                <p class="caption">政策问题（基于已发布的演示资料）</p>
                 <button v-for="q in suggestions" :key="q" class="suggestion" type="button" @click="draft = q">
                   {{ q }}
                 </button>
@@ -446,7 +1244,7 @@ onMounted(async () => {
                   <span class="role-label">助手</span>
                   <span v-if="message.answer_status" class="tag" :class="{
                     'tag-success': message.answer_status === 'answered',
-                    'tag-warning': message.answer_status === 'clarify',
+                    'tag-warning': message.answer_status === 'clarify' || message.answer_status === 'cancelled',
                     'tag-danger': message.answer_status === 'error',
                   }">
                     {{
@@ -456,13 +1254,19 @@ onMounted(async () => {
                           ? "需要补充条件"
                           : message.answer_status === "refused"
                             ? "未找到依据"
-                            : "回答未完成"
+                            : message.answer_status === "cancelled"
+                              ? "已取消"
+                              : "回答未完成"
                     }}
                   </span>
-                  <span v-if="message.reason_code === 'STUDY_SUMMARY'" class="tag">数据来自学习记录</span>
+                  <span v-if="reasonLabel(message.reason_code)" class="tag" data-testid="reason-tag">{{ reasonLabel(message.reason_code) }}</span>
                 </div>
 
-                <div class="answer-body" :class="{ muted: message.answer_status === 'refused' }">
+                <div
+                  v-if="!(message.answer_status === 'cancelled' && message.content === '')"
+                  class="answer-body"
+                  :class="{ muted: message.answer_status === 'refused' }"
+                >
                   <template v-for="(block, bi) in renderBlocks(message.content)" :key="bi">
                     <p v-if="block.kind === 'paragraph'" class="ans-p">
                       <template v-for="(part, pi) in block.parts" :key="pi">
@@ -508,6 +1312,32 @@ onMounted(async () => {
                     @click="openSource(citation.citation_id)"
                   >
                     [{{ citation.citation_no }}] {{ citation.title }}
+                    <span
+                      v-if="citation.source_ref?.usable === false"
+                      class="citation-chip__invalid"
+                      data-testid="citation-invalid-badge"
+                    >
+                      失效
+                    </span>
+                  </button>
+                </div>
+
+                <div v-if="ddlCluesFor(message).length" class="ddl-clue-bar" data-testid="assistant-ddl-clues">
+                  <span class="caption">识别到日期线索（需你确认后才会写入 DDL）：</span>
+                  <button
+                    v-for="clue in ddlCluesFor(message)"
+                    :key="`${clue.scheduledDate}:${clue.dueTime}:${clue.title}`"
+                    class="btn btn-quiet btn-xs"
+                    type="button"
+                    :disabled="confirmedDdlKeys.has(`${clue.scheduledDate}:${clue.dueTime}:${clue.title}`)"
+                    data-testid="assistant-ddl-clue-btn"
+                    @click="openDdlConfirm(clue)"
+                  >
+                    {{
+                      confirmedDdlKeys.has(`${clue.scheduledDate}:${clue.dueTime}:${clue.title}`)
+                        ? `已加入：${clue.scheduledDate} ${clue.title}`
+                        : `+ 设为 DDL：${clue.scheduledDate} ${clue.dueTime} · ${clue.title}`
+                    }}
                   </button>
                 </div>
 
@@ -553,11 +1383,99 @@ onMounted(async () => {
               </template>
             </article>
 
+            <article
+              v-for="item in offlineMemoryAnswers"
+              :key="item.id"
+              class="message assistant offline-memory-card"
+              data-testid="offline-memory-answer"
+            >
+              <p class="user-text">{{ item.question }}</p>
+              <div class="answer-head">
+                <span class="role-label">本机临时回答</span>
+                <span class="tag tag-warning" data-testid="offline-answer-badge">
+                  离线本机回答 · 未同步 · 无云端检索票据
+                </span>
+              </div>
+              <div class="answer-body">
+                <p class="ans-p">{{ item.content || (item.streaming ? "本机模型生成中…" : "") }}</p>
+              </div>
+              <div v-if="item.hits.length" class="citation-row">
+                <span class="caption">本地 BM25 命中</span>
+                <span v-for="(h, idx) in item.hits" :key="`${h.doc_id}-${h.paragraph_id}`" class="citation-chip">
+                  [本地{{ idx + 1 }}] {{ h.doc_title }} · {{ h.locator_text }}
+                </span>
+              </div>
+            </article>
+
+            <article
+              v-if="streamingDraft"
+              class="message assistant"
+              data-testid="local-gateway-streaming-draft"
+            >
+              <div class="answer-head">
+                <span class="role-label">助手</span>
+                <span class="tag tag-warning">生成中 · 待云端核验</span>
+              </div>
+              <div class="answer-body">
+                <p class="ans-p">{{ streamingDraft }}</p>
+              </div>
+            </article>
+
+            <div
+              v-if="reconcilingState === 'reconciling'"
+              class="pending"
+              role="status"
+              data-testid="split-reconciling-banner"
+            >
+              <span class="dot" /> 正在与云端对账确认同步结果（窗口内不会重复生成或提交）…
+            </div>
+
+            <div
+              v-if="reconcilingState === 'unknown_pending'"
+              class="assistant-offline-banner"
+              role="alert"
+              data-testid="split-unknown-pending-banner"
+            >
+              <span>未确认同步，可点击重试（将保持同一请求编号，避免重复入库）。</span>
+              <div class="row">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  data-testid="split-retry-btn"
+                  @click="retryUnknownPending"
+                >
+                  点击重试
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-quiet btn-xs"
+                  data-testid="split-abandon-btn"
+                  @click="abandonReconcileContext"
+                >
+                  放弃草稿
+                </button>
+              </div>
+            </div>
+
             <div v-if="sending" class="pending">
               <span class="pending__track" role="progressbar" aria-label="正在生成回答" aria-valuetext="正在生成回答">
                 <i class="pending__fill m-indeterminate" />
               </span>
               <span class="dot" /> 正在处理问题…
+              <button
+                v-if="
+                  sending &&
+                  (activeGatewayRequestId !== null ||
+                    ((scope as Scope) !== 'study' && pendingRequestId && pendingConversationId !== null))
+                "
+                type="button"
+                class="btn btn-sm pending__cancel"
+                data-testid="cancel-send-btn"
+                :disabled="cancelling"
+                @click="cancelPending"
+              >
+                {{ cancelling ? "取消中…" : "取消" }}
+              </button>
             </div>
           </div>
         </div>
@@ -566,6 +1484,7 @@ onMounted(async () => {
 
         <form class="composer" @submit.prevent="send">
           <textarea
+            ref="composerInputRef"
             v-model="draft"
             class="composer-input"
             :placeholder="
@@ -592,6 +1511,44 @@ onMounted(async () => {
       <Transition name="m-drawer">
         <SourceDrawer v-if="sourceCitation" :citation-id="sourceCitation" @close="closeSource" />
       </Transition>
+
+      <el-dialog
+        :model-value="Boolean(pendingDdlClue)"
+        title="确认添加为 DDL"
+        width="420px"
+        align-center
+        @close="pendingDdlClue = null"
+      >
+        <div v-if="pendingDdlClue" class="stack-sm" data-testid="assistant-ddl-confirm-dialog">
+          <p class="caption">请核对从回答中提取的日期线索，确认后才会写入任务表。</p>
+          <label class="field">
+            <span>DDL 标题</span>
+            <input v-model="pendingDdlClue.title" class="input" />
+          </label>
+          <div class="row">
+            <label class="field grow">
+              <span>截止日期</span>
+              <input v-model="pendingDdlClue.scheduledDate" class="input" type="date" />
+            </label>
+            <label class="field grow">
+              <span>截止时刻</span>
+              <input v-model="pendingDdlClue.dueTime" class="input" type="time" />
+            </label>
+          </div>
+        </div>
+        <template #footer>
+          <button class="btn btn-quiet btn-sm" type="button" @click="pendingDdlClue = null">取消</button>
+          <button
+            class="btn btn-primary btn-sm"
+            type="button"
+            :disabled="ddlConfirming"
+            data-testid="assistant-ddl-confirm-submit"
+            @click="confirmCreateDdl"
+          >
+            {{ ddlConfirming ? "写入中…" : "确认写入 DDL" }}
+          </button>
+        </template>
+      </el-dialog>
     </div>
   </div>
 </template>
@@ -779,6 +1736,43 @@ onMounted(async () => {
   align-items: flex-start;
 }
 
+.service-block {
+  margin-top: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 620px;
+}
+
+.service-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 10px;
+  background: var(--color-canvas);
+  font-size: 12px;
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.service-chip svg {
+  flex: 0 0 auto;
+  color: var(--color-primary);
+}
+
+.service-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
 .suggestion {
   border: 1px solid var(--color-hairline);
   background: var(--color-canvas);
@@ -900,6 +1894,21 @@ onMounted(async () => {
 .citation-chip:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
+}
+
+.citation-chip__invalid {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pending__cancel {
+  margin-left: auto;
 }
 
 .answer-actions {
@@ -1121,6 +2130,10 @@ onMounted(async () => {
   .welcome h1,
   .agent-intro h1 {
     font-size: 26px;
+  }
+
+  .service-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ThumbsDown, ThumbsUp } from "lucide-vue-next";
+import { PlusCircle, ThumbsDown, ThumbsUp } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import StatusTag from "../../components/StatusTag.vue";
 import EmptyState from "../../components/EmptyState.vue";
 import { api, ApiError, formatDateTime } from "../../api/client";
-import type { FeedbackRow } from "../../api/types";
+import type { EvalCandidate, FeedbackRow } from "../../api/types";
 
 const items = ref<FeedbackRow[]>([]);
 const total = ref(0);
@@ -19,6 +19,38 @@ const page = ref(1);
 const pageSize = 20;
 const resolving = ref<number | null>(null);
 const resolution = ref("");
+const addingEvalId = ref<number | null>(null);
+const addedCandidates = ref<Record<number, number>>({});
+
+function candidateIdFor(item: FeedbackRow): number | null {
+  const local = addedCandidates.value[item.id];
+  if (typeof local === "number") return local;
+  return typeof item.eval_candidate_id === "number" ? item.eval_candidate_id : null;
+}
+
+async function addToEvalCandidate(item: FeedbackRow) {
+  if (item.rating !== "down") return;
+  if (candidateIdFor(item) != null || addingEvalId.value === item.id) return;
+  addingEvalId.value = item.id;
+  error.value = "";
+  flash.value = "";
+  try {
+    // 仅传 feedback_id 与 message_id，由服务端执行 redaction_v1 脱敏与去重入库
+    const created = await api<EvalCandidate>("/admin/eval-candidates", {
+      method: "POST",
+      body: {
+        feedback_id: item.id,
+        message_id: item.message_id,
+      },
+    });
+    addedCandidates.value = { ...addedCandidates.value, [item.id]: created.id };
+    flash.value = `已脱敏加入评测候选 #${created.id}。`;
+  } catch (err) {
+    error.value = (err as ApiError).message || "加入评测候选失败";
+  } finally {
+    addingEvalId.value = null;
+  }
+}
 
 const filters = [
   { value: "", label: "全部" },
@@ -90,6 +122,9 @@ onMounted(load);
         subtitle="学生在回答下方的「有帮助 / 需改进」反馈。标记已解决时必须说明处理结果，便于回看当时的判断。"
       >
         <template #actions>
+          <RouterLink class="btn btn-quiet btn-sm" to="/admin/knowledge-gaps?tab=eval" data-testid="goto-eval-tab">
+            评测候选库
+          </RouterLink>
           <button class="btn btn-quiet btn-sm" type="button" @click="load">刷新</button>
         </template>
       </PageHeader>
@@ -176,6 +211,51 @@ onMounted(load);
               受理
             </button>
             <button class="btn btn-primary btn-sm" type="button" @click="startResolve(item)">标记已解决</button>
+            <template v-if="item.rating === 'down'">
+              <button
+                v-if="candidateIdFor(item) != null"
+                class="btn btn-quiet btn-sm eval-added"
+                type="button"
+                disabled
+                :data-testid="`feedback-eval-added-${item.id}`"
+              >
+                已入候选 #{{ candidateIdFor(item) }}
+              </button>
+              <button
+                v-else
+                class="btn btn-secondary btn-sm"
+                type="button"
+                :disabled="addingEvalId === item.id"
+                :data-testid="`feedback-add-eval-${item.id}`"
+                @click="addToEvalCandidate(item)"
+              >
+                <PlusCircle :size="13" />
+                {{ addingEvalId === item.id ? "入库中…" : "加入评测候选" }}
+              </button>
+            </template>
+          </div>
+
+          <div v-else-if="item.rating === 'down'" class="item__actions">
+            <button
+              v-if="candidateIdFor(item) != null"
+              class="btn btn-quiet btn-sm eval-added"
+              type="button"
+              disabled
+              :data-testid="`feedback-eval-added-${item.id}`"
+            >
+              已入候选 #{{ candidateIdFor(item) }}
+            </button>
+            <button
+              v-else
+              class="btn btn-secondary btn-sm"
+              type="button"
+              :disabled="addingEvalId === item.id"
+              :data-testid="`feedback-add-eval-${item.id}`"
+              @click="addToEvalCandidate(item)"
+            >
+              <PlusCircle :size="13" />
+              {{ addingEvalId === item.id ? "入库中…" : "加入评测候选" }}
+            </button>
           </div>
         </article>
       </div>
@@ -301,6 +381,12 @@ onMounted(load);
   margin-top: 14px;
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eval-added {
+  color: var(--color-success);
+  background: var(--color-success-bg);
 }
 
 .banner {

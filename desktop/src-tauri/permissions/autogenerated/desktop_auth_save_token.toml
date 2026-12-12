@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-auth-save-token"
+description = "Enables the desktop_auth_save_token command without any pre-configured scope."
+commands.allow = ["desktop_auth_save_token"]
+
+[[permission]]
+identifier = "deny-desktop-auth-save-token"
+description = "Denies the desktop_auth_save_token command without any pre-configured scope."
+commands.deny = ["desktop_auth_save_token"]

@@ -1,22 +1,20 @@
-"""检索：向量候选 + 词频证据门控 + 数据库归属二次校验。
-
-Chroma 可在同一 Evidence 结构背后替换；当前实现从 MySQL 读取片段向量，
-在 Python 内计算相似度。证据门控是本项目在 Mock 语料上标定的保守规则：
-命中不足时返回空结果，由会话层输出“拒答”，而不是用弱相关片段拼答案。
-"""
+"""PostgreSQL/SQLite hybrid retrieval, deterministic RRF and bounded parent context."""
 from __future__ import annotations
 
 import json
 import math
 import re
+import time
 from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import select, text, bindparam
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.models import Document, DocumentChunk, DocumentVersion
-from app.rag.embedding import cosine, provider
+from app.db.models import Document, DocumentChunk, DocumentVersion, DocumentSection, DocumentCrossRef
+from app.rag.embedding import cosine, provider, get_embedding_provider, format_pgvector
+from app.rag.tokenizer import tokenize_for_fts, expand_synonyms, equivalent_text
+from app.rag.rerank import get_reranker, OpenAICompatibleReranker, RERANK_SCORE_THRESHOLD
 
 STOP_CHARS = set("的了是在和与有着过吗呢吧啊什么怎么多少请问我你他她它们这那个可以需要及或为就都也很还从对把被让给到")
 # 门控阈值在演示语料上标定，属于工程起点，不是通用安全值
@@ -25,6 +23,12 @@ COVERAGE_MIN = 0.25
 COVERAGE_WITH_SIM = 0.26
 SIM_WITH_COVERAGE = 0.22
 LONG_PHRASE = 3
+
+
+class RetrievalEvidence(list):
+    def __init__(self, items, metrics):
+        super().__init__(items)
+        self.metrics = metrics
 
 
 def content_grams(text: str) -> set[str]:
@@ -71,71 +75,118 @@ def retrieve(
     top_k: int | None = None,
     candidate_k: int | None = None,
     min_similarity: float = 0.0,
+    metrics: dict | None = None,
 ) -> list[dict]:
+    metrics = metrics if metrics is not None else {}
+    metrics.update(retrieval_executed=bool(version_ids), raw_candidate_count=0,
+                   retrieval_count=0, top1_rerank=None, gate_reason="NO_CANDIDATES")
+    try:
+        return _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics)
+    except Exception as exc:
+        exc._rag_metrics = metrics
+        raise
+
+
+def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics):
     if not version_ids:
-        return []
+        return RetrievalEvidence([], metrics)
+    began = time.perf_counter()
     top_k = top_k or settings.rag_top_k
     candidate_k = candidate_k or settings.rag_candidate_k
-
-    chunks = db.scalars(
-        select(DocumentChunk)
-        .where(DocumentChunk.version_id.in_(version_ids))
-        .order_by(DocumentChunk.version_id, DocumentChunk.chunk_index)
-    ).all()
+    expanded = expand_synonyms(query)
+    qvector = get_embedding_provider().embed([query])[0]
+    tokens = set(tokenize_for_fts(expanded).split())
+    base = select(DocumentChunk).where(DocumentChunk.version_id.in_(version_ids))
+    chunks, dense, sparse = {}, [], []
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SET LOCAL hnsw.ef_search = 64"))
+        if db.scalar(text("SELECT 1 FROM pg_settings WHERE name='hnsw.iterative_scan'")):
+            db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        def pg(sql, **params):
+            return db.execute(text(sql).bindparams(bindparam("versions", expanding=True)),
+                              {"versions": version_ids, "n": candidate_k, **params}).all()
+        dense = [(r[0], 1-float(r[1])) for r in pg(
+            "SELECT id, embedding_vec <=> CAST(:qvec AS vector) AS distance FROM document_chunk "
+            "WHERE version_id IN :versions AND embedding_vec IS NOT NULL "
+            "ORDER BY embedding_vec <=> CAST(:qvec AS vector),version_id,chunk_index,id LIMIT :n",
+            qvec=format_pgvector(qvector))]
+        if not dense:
+            rows = db.scalars(base).all()
+            chunks.update({c.id: c for c in rows})
+            dense = sorted([(c.id, cosine(qvector, json.loads(c.embedding_json))) for c in rows],
+                           key=lambda x: (-x[1], chunks[x[0]].version_id, chunks[x[0]].chunk_index, x[0]))[:candidate_k]
+        if tokens:
+            sparse = [(r[0], float(r[1])) for r in pg(
+                "SELECT id, ts_rank_cd(search_tsv,to_tsquery('simple',:q)) AS score FROM document_chunk "
+                "WHERE version_id IN :versions AND search_tsv @@ to_tsquery('simple',:q) "
+                "ORDER BY score DESC,version_id,chunk_index,id LIMIT :n", q=" | ".join(sorted(tokens)))]
+        ids = {cid for cid, _ in dense+sparse}
+        chunks.update({c.id: c for c in db.scalars(base.where(DocumentChunk.id.in_(ids)))})
+    else:
+        rows = db.scalars(base.order_by(DocumentChunk.version_id, DocumentChunk.chunk_index, DocumentChunk.id)).all()
+        chunks = {c.id: c for c in rows}
+        dense = sorted([(c.id, cosine(qvector, json.loads(c.embedding_json))) for c in rows],
+                       key=lambda x: (-x[1], chunks[x[0]].version_id, chunks[x[0]].chunk_index, x[0]))[:candidate_k]
+        terms = {c.id: Counter(tokenize_for_fts(c.content).split()) for c in rows}
+        df = Counter(t for counts in terms.values() for t in counts)
+        avg = sum(sum(c.values()) for c in terms.values()) / max(1, len(rows)) or 1
+        for c in rows:
+            counts = terms[c.id]
+            score = sum(math.log(1+(len(rows)-df[t]+.5)/(df[t]+.5)) * counts[t]*2.2 /
+                        (counts[t]+1.2*(.25+.75*sum(counts.values())/avg)) for t in tokens if counts[t])
+            if score > 0:
+                sparse.append((c.id, score))
+        sparse.sort(key=lambda x: (-x[1], chunks[x[0]].version_id, chunks[x[0]].chunk_index, x[0]))
+        sparse = sparse[:candidate_k]
     if not chunks:
-        return []
-
-    gram_map = {c.id: content_grams(c.content) for c in chunks}
-    frequency: Counter = Counter()
-    for grams in gram_map.values():
-        frequency.update(grams)
-    total = max(1, len(chunks))
-
-    def idf(gram: str) -> float:
-        return math.log((total + 1) / (frequency.get(gram, 0) + 1)) + 1
-
-    query_grams = content_grams(query)
-    total_weight = sum(idf(g) for g in query_grams) or 1.0
-
-    query_vector = provider.embed([query])[0]
-    scored: list[tuple[float, float, DocumentChunk]] = []
-    for chunk in chunks:
-        vector = json.loads(chunk.embedding_json or "[]")
-        similarity = cosine(query_vector, vector)
-        matched = query_grams & gram_map[chunk.id]
-        coverage = sum(idf(g) for g in matched) / total_weight if query_grams else 0.0
-        scored.append((coverage, similarity, chunk))
-
-    def passes(coverage: float, similarity: float, chunk: DocumentChunk) -> bool:
-        if coverage >= COVERAGE_STRONG:
-            return True
-        if coverage >= COVERAGE_MIN and similarity >= 0.2 and _longest_common(query, chunk.content) >= LONG_PHRASE:
-            return True
-        if coverage >= COVERAGE_WITH_SIM and similarity >= SIM_WITH_COVERAGE:
-            return True
-        return False
-
-    scored.sort(key=lambda item: (0.65 * item[0] + 0.35 * item[1]), reverse=True)
-    shortlist = scored[:candidate_k]
-
-    version_cache: dict[int, DocumentVersion] = {}
-    evidence: list[dict] = []
-    for rank, (coverage, similarity, chunk) in enumerate(shortlist):
-        if similarity <= min_similarity:
+        metrics["retrieval_ms"] = round((time.perf_counter()-began)*1000, 2)
+        return RetrievalEvidence([], metrics)
+    xrefs = []
+    seeds = {cid for cid, _ in dense[:10]+sparse[:10]}
+    edges = db.scalars(select(DocumentCrossRef).where(DocumentCrossRef.from_chunk_id.in_(seeds),
+        DocumentCrossRef.resolved_doc_id.is_not(None)).order_by(DocumentCrossRef.id)).all()
+    for edge in edges:
+        versions = db.scalars(select(DocumentVersion).join(Document).where(
+            DocumentVersion.document_id == edge.resolved_doc_id, DocumentVersion.id.in_(version_ids),
+            DocumentVersion.status == "published", Document.scope == "campus").order_by(DocumentVersion.version_no.desc())).all()
+        if not versions or not edge.target_article:
             continue
-        if len(evidence) >= top_k:
+        targets = db.scalars(select(DocumentChunk).where(DocumentChunk.version_id == versions[0].id)
+                             .order_by(DocumentChunk.chunk_index, DocumentChunk.id)).all()
+        matches = [c for c in targets if edge.target_article in (c.heading_path or "")]
+        if not matches:
+            matches = [c for c in targets if c.content.startswith(edge.target_article) or
+                       any(edge.target_article+s in c.content for s in (" ", "　"))]
+        if matches and matches[0].id not in xrefs:
+            c = matches[0]; chunks[c.id] = c; xrefs.append(c.id)
+        if len(xrefs) >= 10:
             break
-        if not passes(coverage, similarity, chunk):
-            continue
-        version = version_cache.get(chunk.version_id)
-        if version is None:
-            version = db.get(DocumentVersion, chunk.version_id)
-            if version is None:
-                continue
-            version_cache[chunk.version_id] = version
+    scores = Counter()
+    for route in ([cid for cid, _ in dense], [cid for cid, _ in sparse], xrefs):
+        for rank, cid in enumerate(route, 1):
+            scores[cid] += 1/(60+rank)
+    dense_scores, sparse_scores = dict(dense), dict(sparse)
+    ordered = sorted(scores, key=lambda cid: (-round(scores[cid],12), -round(dense_scores.get(cid,0),6),
+        -round(sparse_scores.get(cid,0),6), chunks[cid].version_id, chunks[cid].chunk_index, cid))[:min(25,candidate_k)]
+    metrics["raw_candidate_count"] = len(ordered)
+    evidence = []
+    for rank, cid in enumerate(ordered):
+        chunk = chunks[cid]
+        version = db.get(DocumentVersion, chunk.version_id)
         title, publisher, is_demo, scope = _version_meta(db, version)
-        evidence.append(
-            {
+        similarity = dense_scores.get(cid, cosine(qvector,json.loads(chunk.embedding_json)))
+        qgrams, cgrams = content_grams(query), content_grams(chunk.content)
+        coverage = len(qgrams & cgrams) / max(1,len(qgrams))
+        eq_query = equivalent_text(query)
+        eq_chunk = equivalent_text(chunk.content)
+        eq_tokens = set(re.findall(r"synonym\d+", eq_query))
+        if eq_tokens:
+            # Group equivalence applies only to an actually shared group, never arbitrary expansions.
+            other = {t for t in tokenize_for_fts(re.sub(r"synonym\d+", " ", eq_query)).split()
+                     if not any(ch in STOP_CHARS for ch in t)}
+            matched = len(eq_tokens & set(re.findall(r"synonym\d+",eq_chunk)))
+            coverage = max(coverage, (2*matched+len(other & content_grams(eq_chunk)))/(2*len(eq_tokens)+len(other) or 1))
+        evidence.append({
                 "source_id": f"S{len(evidence) + 1}",
                 "chunk_id": chunk.id,
                 "version_id": version.id,
@@ -152,6 +203,56 @@ def retrieve(
                 "rank": rank,
                 "scope": scope,
                 "is_demo": is_demo,
-            }
-        )
-    return evidence
+                "rrf_score": scores[cid], "sparse_score": sparse_scores.get(cid,0),
+                "section_id": chunk.section_id, "via_xref": cid in xrefs,
+            })
+    metrics["retrieval_ms"] = round((time.perf_counter()-began)*1000,2)
+    reranker = get_reranker()
+    tick = time.perf_counter()
+    reranked = reranker.rerank(query, evidence, len(evidence))
+    metrics.update(rerank_ms=round((time.perf_counter()-tick)*1000,2),
+                   rerank_fallback=bool(reranker.used_fallback))
+    real = isinstance(reranker, OpenAICompatibleReranker) and not reranker.used_fallback
+    metrics["top1_rerank"] = reranked[0].get("rerank_score") if real and reranked else None
+    if real and (not reranked or reranked[0].get("rerank_score",0) < RERANK_SCORE_THRESHOLD):
+        metrics["gate_reason"] = "RERANK_THRESHOLD"
+        return RetrievalEvidence([], metrics)
+    def passes(item):
+        cov, sim = item["coverage"], item["similarity"]
+        return real or cov >= COVERAGE_STRONG or (cov >= COVERAGE_MIN and sim >= .2 and
+            _longest_common(query,item["text"]) >= LONG_PHRASE) or (cov >= COVERAGE_WITH_SIM and sim >= SIM_WITH_COVERAGE)
+    accepted = [i for i in reranked if (min_similarity <= 0 or i["similarity"] > min_similarity) and passes(i)]
+    # A verified citation edge may supply its target only if a direct hit passes the gate.
+    if accepted:
+        accepted = [i for i in reranked if i in accepted or i["via_xref"]]
+    result, parents, budget = [], set(), 3500
+    for item in accepted:
+        section_id = item["section_id"]
+        if section_id is not None and section_id in parents:
+            primary = next(i for i in result if i["section_id"] == section_id)
+            child = chunks[item["chunk_id"]]
+            primary["matched_spans"].append({"chunk_id": child.id, "start": child.span_start, "end": child.span_end})
+            continue
+        if len(result) >= top_k or budget <= 0:
+            break
+        parent = db.get(DocumentSection, section_id) if section_id else None
+        body = parent.content if parent and parent.version_id == item["version_id"] else item["text"]
+        header = f"《{item['title']}》（{item['publisher']}）· {item['heading_path']}\n"
+        available = budget-len(header)-8  # reserve source numbering and separators
+        if available < len(item["text"]):
+            continue
+        if len(body) > available:
+            center = max(0,body.find(item["text"]))
+            start = max(0,min(center-(available-len(item["text"]))//2,len(body)-available))
+            body = body[start:start+available]
+        item["llm_context"] = header+body
+        budget -= len(item["llm_context"])+8
+        child = chunks[item["chunk_id"]]
+        item["matched_spans"] = [{"chunk_id": child.id, "start": child.span_start, "end": child.span_end}]
+        if section_id:
+            parents.add(section_id)
+            item["locator"] = {**item["locator"], "section_id": section_id}
+        item["source_id"] = f"S{len(result)+1}"
+        result.append(item)
+    metrics.update(retrieval_count=len(result), gate_reason="ACCEPTED" if result else "RELEVANCE_GATE")
+    return RetrievalEvidence(result, metrics)

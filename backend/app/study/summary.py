@@ -12,16 +12,28 @@ from app.db.models import DailyCheckin, FocusInterval, FocusSession, StudyPlan, 
 from app.study.checkins import get_streak
 
 
-def _range(start: date, end: date) -> list[date]:
+MAX_STATS_RANGE_DAYS = 366
+
+
+def _range(start: date, end: date) -> tuple[list[date], bool, date, date]:
+    """返回 (实际日期列表, 是否截断, 请求起点, 请求终点)。
+
+    D8：超过 366 天仍截断为最近 366 天（既有 start/end/days 语义不变），但把
+    range_truncated 与 requested_start/requested_end 带回 totals，调用方不再被静默
+    缩短。请求区间本身颠倒时沿用原有交换语义。
+    """
+    requested_start, requested_end = start, end
     if end < start:
         start, end = end, start
-    if (end - start).days > 366:
-        start = end - timedelta(days=366)
-    return [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    truncated = (end - start).days > MAX_STATS_RANGE_DAYS
+    if truncated:
+        start = end - timedelta(days=MAX_STATS_RANGE_DAYS)
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    return days, truncated, requested_start, requested_end
 
 
 def study_summary(actor: Actor, db: Session, start: date, end: date) -> dict:
-    days = _range(start, end)
+    days, range_truncated, requested_start, requested_end = _range(start, end)
     start_at = clock.local_midnight(days[0])
     end_at = clock.local_midnight(days[-1] + timedelta(days=1))
 
@@ -51,8 +63,9 @@ def study_summary(actor: Actor, db: Session, start: date, end: date) -> dict:
             if allowance:
                 focus_by_day[day] = focus_by_day.get(day, 0) + allowance
                 used += allowance
-        # 只有在统计区间内真的做满目标时长的会话才算「完整番茄」，
-        # 否则把区间外的旧会话也算进来会让今日数字虚高。
+        # 口径冻结（D6）：只有 completed 且该会话在统计区间内累计达到
+        # target_minutes * 60 才计 1 个完整番茄。cancelled 即使做满也不计；
+        # 区间外时长不参与 used，避免长区间请求把区间外旧会话算进来。
         if session.status == "completed" and used >= cap:
             full_pomodoros += 1
 
@@ -90,24 +103,29 @@ def study_summary(actor: Actor, db: Session, start: date, end: date) -> dict:
         )
 
     todo_tasks = db.scalar(
-        select(func.count(StudyTask.id)).where(StudyTask.owner_id == actor.user_id, StudyTask.status == "todo")
+        select(func.count(StudyTask.id)).where(StudyTask.owner_id == actor.user_id, StudyTask.deleted_at.is_(None), StudyTask.status == "todo")
     ) or 0
     active_plans = db.scalar(
-        select(func.count(StudyPlan.id)).where(StudyPlan.owner_id == actor.user_id, StudyPlan.status == "active")
+        select(func.count(StudyPlan.id)).where(StudyPlan.owner_id == actor.user_id, StudyPlan.deleted_at.is_(None), StudyPlan.status == "active")
     ) or 0
 
+    totals = {
+        "focus_seconds": sum(i["focus_seconds"] for i in items),
+        "tasks_done": sum(i["tasks_done"] for i in items),
+        "full_pomodoros": full_pomodoros,
+        "checkin_days": len(checkin_days),
+        "todo_tasks": todo_tasks,
+        "active_plans": active_plans,
+    }
+    if range_truncated:
+        totals["range_truncated"] = True
+        totals["requested_start"] = requested_start.isoformat()
+        totals["requested_end"] = requested_end.isoformat()
     return {
         "start": days[0].isoformat(),
         "end": days[-1].isoformat(),
         "days": items,
-        "totals": {
-            "focus_seconds": sum(i["focus_seconds"] for i in items),
-            "tasks_done": sum(i["tasks_done"] for i in items),
-            "full_pomodoros": full_pomodoros,
-            "checkin_days": len(checkin_days),
-            "todo_tasks": todo_tasks,
-            "active_plans": active_plans,
-        },
+        "totals": totals,
         "streak": get_streak(actor, db),
     }
 
@@ -137,7 +155,7 @@ def recent_sessions(actor: Actor, db: Session, limit: int = 8) -> list[dict]:
                 "started_at": iso(session.started_at),
                 "ended_at": iso(session.ended_at),
                 "local_start": to_local(session.started_at).strftime("%m-%d %H:%M"),
-                "task_title": task.title if task else None,
+                "task_title": task.title if task and task.deleted_at is None else None,
             }
         )
     return result

@@ -5,11 +5,26 @@ import { ElMessage } from "element-plus";
 import { Plus } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import EmptyState from "../components/EmptyState.vue";
+import ConfirmButton from "../components/ConfirmButton.vue";
+import PlanDayBuilder, { type PlanDayTaskDraft } from "../components/PlanDayBuilder.vue";
 import { api, ApiError, newIdempotencyKey, todayISO } from "../api/client";
+import { addBizDays, toBizDateISO } from "../utils/timeline";
 import type { Plan, Task } from "../api/types";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { isBrowserOnline, isNetworkError } from "../offline/network";
+import {
+  cachePlansFromRest,
+  cacheTasksFromRest,
+  createPlanLocal,
+  deletePlanLocal,
+  getPlansLocal,
+  type PlanViewModel,
+} from "../offline/repository";
+import { triggerPushDebounced } from "../offline/syncEngine";
 
 const router = useRouter();
 const plans = ref<Plan[]>([]);
+const deletingId = ref<number | null>(null);
 
 /** 线路编号：数学 M / 英语 E / 数据与计算机 C / 其他 L */
 function planCode(plan: Plan, index: number): string {
@@ -35,16 +50,66 @@ const form = ref({
   end_date: "",
   daily_minutes: 60,
   tasksText: "",
+  dayTasks: [] as PlanDayTaskDraft[],
 });
 
 function defaultEnd() {
-  const date = new Date();
-  date.setDate(date.getDate() + 7);
-  return date.toISOString().slice(0, 10);
+  return addBizDays(form.value.start_date || toBizDateISO(), 7);
+}
+
+function planRouteTarget(plan: Plan): string {
+  const ext = plan as PlanViewModel;
+  if (ext.server_id != null) return `/plans/${ext.server_id}`;
+  if (plan.id < 0 && ext.client_uuid) return `/plans/local:${ext.client_uuid}`;
+  return `/plans/${plan.id}`;
+}
+
+async function loadLocalIntoState(db: NonNullable<ReturnType<typeof getActiveLocalDb>>) {
+  plans.value = await getPlansLocal(db);
+  const rawPlans = await db.study_plans.toArray();
+  const planByUuid = new Map(rawPlans.map((p) => [p.client_uuid, p]));
+  const rawTasks = await db.study_tasks.toArray();
+  unplanned.value = rawTasks
+    .filter((t) => {
+      if (t.deleted_at || t.status === "archived") return false;
+      const hasPlan =
+        (t.plan_client_uuid && planByUuid.get(t.plan_client_uuid) && !planByUuid.get(t.plan_client_uuid)!.deleted_at) ||
+        t.plan_server_id != null;
+      return !hasPlan;
+    })
+    .map((t) => ({
+      id: t.server_id ?? t.local_id,
+      plan_id: null,
+      plan_title: null,
+      title: t.title,
+      scheduled_date: t.scheduled_date,
+      planned_start_time: t.planned_start_time,
+      estimated_minutes: t.estimated_minutes,
+      priority: t.priority,
+      status: t.status,
+      version: t.version ?? 0,
+      completed_at: t.completed_at,
+      is_overdue: false,
+    }));
 }
 
 async function load() {
   loading.value = true;
+  error.value = "";
+  const db = getActiveLocalDb();
+  if (!isBrowserOnline()) {
+    if (db) {
+      try {
+        await loadLocalIntoState(db);
+      } catch {
+        error.value = "读取本地学习计划失败";
+      }
+    }
+    loading.value = false;
+    return;
+  }
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
   try {
     const [planData, taskData] = await Promise.all([
       api<{ items: Plan[] }>("/plans"),
@@ -52,10 +117,63 @@ async function load() {
     ]);
     plans.value = planData.items;
     unplanned.value = taskData.items.filter((t) => t.plan_id === null);
+    if (db && capturedUid != null) {
+      void cachePlansFromRest(db, planData.items, capturedUid, capturedEpoch).catch(() => {});
+      void cacheTasksFromRest(db, taskData.items, capturedUid, capturedEpoch).catch(() => {});
+    }
   } catch (err) {
-    error.value = (err as ApiError).message;
+    if (isNetworkError(err) && db) {
+      await loadLocalIntoState(db);
+    } else {
+      error.value = (err as ApiError).message;
+    }
   } finally {
     loading.value = false;
+  }
+}
+
+async function deletePlan(plan: Plan) {
+  if (deletingId.value === plan.id) return;
+  deletingId.value = plan.id;
+  const db = getActiveLocalDb();
+  const planKey = (plan as PlanViewModel).client_uuid ?? plan.id;
+  if (!isBrowserOnline() && db) {
+    try {
+      await deletePlanLocal(db, planKey);
+      triggerPushDebounced();
+      plans.value = plans.value.filter((item) => item.id !== plan.id);
+      ElMessage.success("计划已删除，任务已保留（离线）");
+    } catch {
+      ElMessage.error("本地删除计划失败");
+    } finally {
+      deletingId.value = null;
+    }
+    return;
+  }
+  try {
+    await api(`/plans/${plan.id}`, {
+      method: "DELETE",
+      body: { expected_version: plan.version },
+    });
+    plans.value = plans.value.filter((item) => item.id !== plan.id);
+    ElMessage.success("计划已删除，任务已保留");
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      await deletePlanLocal(db, planKey);
+      triggerPushDebounced();
+      plans.value = plans.value.filter((item) => item.id !== plan.id);
+      ElMessage.success("计划已删除，任务已保留（离线）");
+      return;
+    }
+    const apiError = err as ApiError;
+    if (apiError.code === "VERSION_CONFLICT" || apiError.status === 409) {
+      ElMessage.warning("已被修改，已刷新");
+      await load();
+    } else {
+      ElMessage.error(apiError.message);
+    }
+  } finally {
+    deletingId.value = null;
   }
 }
 
@@ -64,48 +182,97 @@ async function createPlan() {
     ElMessage.warning("请填写计划名称");
     return;
   }
-  const start = new Date(form.value.start_date);
-  const end = new Date(form.value.end_date || defaultEnd());
-  if (end < start) {
+  const endDateStr = form.value.end_date || defaultEnd();
+  if (endDateStr < form.value.start_date) {
     ElMessage.warning("结束日期不能早于开始日期");
     return;
   }
-  const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+
+  const structuredTasks = form.value.dayTasks
+    .filter((t) => t.title.trim().length > 0)
+    .map((t) => ({
+      title: t.title.trim(),
+      scheduled_date: t.scheduled_date || form.value.start_date,
+      estimated_minutes: Math.min(480, Math.max(5, Number(t.estimated_minutes) || 30)),
+      ...(t.planned_start_time ? { planned_start_time: t.planned_start_time } : {}),
+    }));
+
   const lines = form.value.tasksText
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
 
-  const tasks = lines.map((title, index) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + Math.floor((index * days) / Math.max(1, lines.length)));
-    return {
-      title,
-      scheduled_date: date.toISOString().slice(0, 10),
-      estimated_minutes: Math.min(form.value.daily_minutes, 60),
-    };
-  });
+  const startMs = Date.parse(`${form.value.start_date}T00:00:00Z`);
+  const endMs = Date.parse(`${endDateStr}T00:00:00Z`);
+  const days = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+  const textTasks = lines.map((title, index) => ({
+    title,
+    scheduled_date: addBizDays(
+      form.value.start_date,
+      Math.floor((index * days) / Math.max(1, lines.length)),
+    ),
+    estimated_minutes: Math.min(form.value.daily_minutes, 60),
+  }));
+
+  const tasks = structuredTasks.length > 0 ? structuredTasks : textTasks;
 
   creating.value = true;
+  const db = getActiveLocalDb();
+  const payload = {
+    title: form.value.title,
+    goal: form.value.goal,
+    start_date: form.value.start_date,
+    end_date: endDateStr,
+    daily_minutes: form.value.daily_minutes,
+    tasks,
+  };
+  const resetForm = () => {
+    dialogOpen.value = false;
+    form.value = {
+      title: "",
+      goal: "",
+      start_date: todayISO(),
+      end_date: "",
+      daily_minutes: 60,
+      tasksText: "",
+      dayTasks: [],
+    };
+  };
+
+  if (!isBrowserOnline() && db) {
+    try {
+      const result = await createPlanLocal(db, payload);
+      triggerPushDebounced();
+      ElMessage.success("计划已创建（离线）");
+      resetForm();
+      router.push(planRouteTarget(result.plan));
+    } catch {
+      ElMessage.error("本地创建计划失败");
+    } finally {
+      creating.value = false;
+    }
+    return;
+  }
+
   try {
     const result = await api<{ plan: Plan }>("/plans", {
       method: "POST",
-      body: {
-        title: form.value.title,
-        goal: form.value.goal,
-        start_date: form.value.start_date,
-        end_date: form.value.end_date || defaultEnd(),
-        daily_minutes: form.value.daily_minutes,
-        tasks,
-      },
+      body: payload,
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
     ElMessage.success("计划已创建");
-    dialogOpen.value = false;
-    form.value = { title: "", goal: "", start_date: todayISO(), end_date: "", daily_minutes: 60, tasksText: "" };
-    router.push(`/plans/${result.plan.id}`);
+    resetForm();
+    router.push(planRouteTarget(result.plan));
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      const result = await createPlanLocal(db, payload);
+      triggerPushDebounced();
+      ElMessage.success("计划已创建（离线）");
+      resetForm();
+      router.push(planRouteTarget(result.plan));
+    } else {
+      ElMessage.error((err as ApiError).message);
+    }
   } finally {
     creating.value = false;
   }
@@ -149,7 +316,7 @@ onMounted(load);
             v-for="(plan, index) in plans"
             :key="plan.id"
             class="plan-card ticket"
-            @click="router.push(`/plans/${plan.id}`)"
+            @click="router.push(planRouteTarget(plan))"
           >
             <header class="row-between">
               <div class="plan-head">
@@ -179,6 +346,15 @@ onMounted(load);
               <span :style="{ width: `${plan.task_total ? (plan.task_done / plan.task_total) * 100 : 0}%` }" />
             </div>
             <span class="text-link go">查看任务 →</span>
+            <div class="plan-actions" @click.stop>
+              <ConfirmButton
+                class="btn btn-quiet btn-sm"
+                label="删除计划"
+                confirm-label="确认删除？任务保留"
+                :disabled="deletingId === plan.id"
+                @confirm="deletePlan(plan)"
+              />
+            </div>
           </article>
         </div>
 
@@ -221,15 +397,12 @@ onMounted(load);
             <input v-model.number="form.daily_minutes" class="input" type="number" min="10" max="600" step="10" />
           </label>
         </div>
-        <label class="field">
-          <span>任务清单（每行一条，按开始日期依次分布）</span>
-          <textarea
-            v-model="form.tasksText"
-            class="textarea"
-            rows="5"
-            placeholder="复习二叉树遍历&#10;完成图论习题 1–10&#10;整理排序算法对比表"
-          />
-        </label>
+        <PlanDayBuilder
+          v-model="form.dayTasks"
+          :start-date="form.start_date"
+          :end-date="form.end_date || defaultEnd()"
+          :daily-minutes="form.daily_minutes"
+        />
         <p class="fine-print">预计时长只是估计。计划与任务会在同一事务中保存。</p>
       </div>
       <template #footer>
@@ -345,6 +518,12 @@ onMounted(load);
 }
 
 .go {
+  margin-top: 2px;
+}
+
+.plan-actions {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 2px;
 }
 

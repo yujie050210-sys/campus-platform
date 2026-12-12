@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-gateway-chat-start"
+description = "Enables the local_gateway_chat_start command without any pre-configured scope."
+commands.allow = ["local_gateway_chat_start"]
+
+[[permission]]
+identifier = "deny-local-gateway-chat-start"
+description = "Denies the local_gateway_chat_start command without any pre-configured scope."
+commands.deny = ["local_gateway_chat_start"]

@@ -8,6 +8,21 @@ import EmptyState from "../components/EmptyState.vue";
 import ConfirmButton from "../components/ConfirmButton.vue";
 import { api, ApiError, newIdempotencyKey } from "../api/client";
 import type { Plan, Task } from "../api/types";
+import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { isBrowserOnline, isNetworkError } from "../offline/network";
+import {
+  archiveTaskLocal,
+  cachePlansFromRest,
+  cacheTasksFromRest,
+  createTaskLocal,
+  deletePlanLocal,
+  getPlanDetailLocal,
+  toggleTaskLocal,
+  updatePlanLocal,
+  updateTaskLocal,
+  type TaskViewModel,
+} from "../offline/repository";
+import { triggerPushDebounced } from "../offline/syncEngine";
 
 const route = useRoute();
 const router = useRouter();
@@ -22,7 +37,7 @@ const planCode = computed(() => {
       : /数据|计算机|程序|算法/.test(title)
         ? "C"
         : "L";
-  return `${head}${String(plan.value?.id || 1).padStart(2, "0")}`;
+  return `${head}${String(Math.abs(plan.value?.id || 1)).padStart(2, "0")}`;
 });
 const groups = ref<{ date: string; tasks: Task[] }[]>([]);
 const loading = ref(true);
@@ -32,12 +47,15 @@ const newDate = ref("");
 const adding = ref(false);
 const editing = ref<number | null>(null);
 const editDate = ref("");
+const editClock = ref("");
 const busyId = ref<number | null>(null);
+const deletingPlan = ref(false);
 /** 勾选完成后的一次性播报 */
 const announce = ref("");
 /** 进度条：首帧 0 → 数据到达后 400ms 长到目标值 */
 const barReady = ref(false);
 
+const planParam = computed(() => String(route.params.id || ""));
 const planId = computed(() => Number(route.params.id));
 const progress = computed(() =>
   plan.value && plan.value.task_total ? Math.round((plan.value.task_done / plan.value.task_total) * 100) : 0,
@@ -47,13 +65,60 @@ async function load(showSkeleton = false) {
   // loading 只服务首屏：勾选 / 归档 / 改期后走静默刷新，不要整页闪骨架
   if (showSkeleton) loading.value = true;
   error.value = "";
+  const db = getActiveLocalDb();
+  const isLocalParam = planParam.value.startsWith("local:") || Number(planParam.value) < 0;
+
+  if ((!isBrowserOnline() || isLocalParam) && db) {
+    try {
+      const data = await getPlanDetailLocal(db, planParam.value);
+      if (!data) {
+        error.value = "未找到对应学习计划";
+      } else {
+        plan.value = data.plan;
+        groups.value = data.groups;
+        newDate.value = data.plan.start_date;
+      }
+    } catch {
+      error.value = "读取本地学习计划失败";
+    } finally {
+      loading.value = false;
+    }
+    await nextTick();
+    const bar = document.querySelector<HTMLElement>(".progress-bar");
+    if (bar) void bar.offsetWidth;
+    barReady.value = true;
+    return;
+  }
+
+  const capturedUid = getActiveOfflineUserId();
+  const capturedEpoch = getRuntimeAuthEpoch();
   try {
     const data = await api<{ plan: Plan; groups: { date: string; tasks: Task[] }[] }>(`/plans/${planId.value}`);
     plan.value = data.plan;
     groups.value = data.groups;
     newDate.value = data.plan.start_date;
+    if (db && capturedUid != null) {
+      void cachePlansFromRest(db, [data.plan], capturedUid, capturedEpoch).catch(() => {});
+      void cacheTasksFromRest(
+        db,
+        data.groups.flatMap((g) => g.tasks),
+        capturedUid,
+        capturedEpoch,
+      ).catch(() => {});
+    }
   } catch (err) {
-    error.value = (err as ApiError).message;
+    if (isNetworkError(err) && db) {
+      const data = await getPlanDetailLocal(db, planParam.value);
+      if (data) {
+        plan.value = data.plan;
+        groups.value = data.groups;
+        newDate.value = data.plan.start_date;
+      } else {
+        error.value = (err as ApiError).message;
+      }
+    } else {
+      error.value = (err as ApiError).message;
+    }
   } finally {
     loading.value = false;
   }
@@ -64,33 +129,58 @@ async function load(showSkeleton = false) {
   barReady.value = true;
 }
 
+async function finalizeToggleFocus(task: Task, willDone: boolean) {
+  task.status = willDone ? "done" : "todo";
+  await load(false);
+  busyId.value = null;
+  await nextTick();
+  const el = document.querySelector<HTMLElement>(`[data-task-id="${task.id}"]`);
+  if (el) {
+    el.focus({ preventScroll: true });
+  } else {
+    const label = document.querySelector<HTMLElement>("[data-day-label]");
+    if (label) {
+      label.tabIndex = -1;
+      label.focus({ preventScroll: true });
+    }
+  }
+  announce.value = willDone ? `已把「${task.title}」标记完成` : `已撤销「${task.title}」的完成状态`;
+}
+
 async function toggle(task: Task) {
   // 不用 disabled 属性：disabled 会让浏览器立刻 blur，勾选后焦点就掉了
   if (busyId.value === task.id) return;
   busyId.value = task.id;
   const willDone = task.status !== "done";
-  try {
-    await api(`/tasks/${task.id}/${task.status === "done" ? "reopen" : "complete"}`, { method: "POST" });
-    // 乐观翻转：本页的行不会因为完成而换位置，所以勾号能在同一节点上画出来
-    task.status = willDone ? "done" : "todo";
-    await load(false);
-    // 先解除 disabled：disabled 的元素 focus 不上，否则焦点送不回去
-    busyId.value = null;
-    await nextTick();
-    // 焦点保持：刷新后原按钮已被移除，焦点要回到同一任务的勾选框
-    const el = document.querySelector<HTMLElement>(`[data-task-id="${task.id}"]`);
-    if (el) {
-      el.focus({ preventScroll: true });
-    } else {
-      const label = document.querySelector<HTMLElement>("[data-day-label]");
-      if (label) {
-        label.tabIndex = -1;
-        label.focus({ preventScroll: true });
-      }
+  const db = getActiveLocalDb();
+  const taskKey = (task as TaskViewModel).client_uuid ?? task.id;
+  if ((!isBrowserOnline() || task.id < 0) && db) {
+    try {
+      await toggleTaskLocal(db, taskKey);
+      triggerPushDebounced();
+      await finalizeToggleFocus(task, willDone);
+    } catch {
+      ElMessage.error("本地更新任务状态失败");
+    } finally {
+      busyId.value = null;
     }
-    announce.value = willDone ? `已把「${task.title}」标记完成` : `已撤销「${task.title}」的完成状态`;
+    return;
+  }
+  try {
+    await api(`/tasks/${task.id}/${task.status === "done" ? "reopen" : "complete"}`, {
+      method: "POST",
+      body: { expected_version: task.version },
+    });
+    await finalizeToggleFocus(task, willDone);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await toggleTaskLocal(db, taskKey);
+      triggerPushDebounced();
+      await finalizeToggleFocus(task, willDone);
+      return;
+    }
+    const apiError = err as ApiError;
+    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "已被修改，已刷新" : apiError.message);
     await load(false);
   } finally {
     busyId.value = null;
@@ -98,33 +188,83 @@ async function toggle(task: Task) {
 }
 
 async function archive(task: Task) {
+  const db = getActiveLocalDb();
+  const taskKey = (task as TaskViewModel).client_uuid ?? task.id;
+  if ((!isBrowserOnline() || task.id < 0) && db) {
+    await archiveTaskLocal(db, taskKey);
+    triggerPushDebounced();
+    ElMessage.success("任务已归档（离线）");
+    await load(false);
+    return;
+  }
   try {
-    await api(`/tasks/${task.id}/archive`, { method: "POST" });
+    await api(`/tasks/${task.id}/archive`, {
+      method: "POST",
+      body: { expected_version: task.version },
+    });
     ElMessage.success("任务已归档");
     await load(false);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await archiveTaskLocal(db, taskKey);
+      triggerPushDebounced();
+      ElMessage.success("任务已归档（离线）");
+      await load(false);
+      return;
+    }
+    const apiError = err as ApiError;
+    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "已被修改，已刷新" : apiError.message);
+    await load(false);
   }
 }
 
 function startEdit(task: Task) {
   editing.value = task.id;
   editDate.value = task.scheduled_date;
+  editClock.value = task.planned_start_time ? task.planned_start_time.slice(0, 5) : "";
 }
 
 async function saveDate(task: Task) {
+  const db = getActiveLocalDb();
+  const taskKey = (task as TaskViewModel).client_uuid ?? task.id;
+  if ((!isBrowserOnline() || task.id < 0) && db) {
+    await updateTaskLocal(db, taskKey, {
+      scheduled_date: editDate.value,
+      planned_start_time: editClock.value || null,
+    });
+    triggerPushDebounced();
+    editing.value = null;
+    ElMessage.success("已改期（离线），统计会按新日期反映");
+    await load(false);
+    return;
+  }
   try {
     await api(`/tasks/${task.id}`, {
       method: "PATCH",
-      body: { scheduled_date: editDate.value, expected_version: task.version },
+      body: {
+        scheduled_date: editDate.value,
+        planned_start_time: editClock.value || null,
+        expected_version: task.version,
+      },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
     editing.value = null;
     ElMessage.success("已改期，统计会按新日期反映");
     await load(false);
   } catch (err) {
+    if (isNetworkError(err) && db) {
+      await updateTaskLocal(db, taskKey, {
+        scheduled_date: editDate.value,
+        planned_start_time: editClock.value || null,
+      });
+      triggerPushDebounced();
+      editing.value = null;
+      ElMessage.success("已改期（离线），统计会按新日期反映");
+      await load(false);
+      return;
+    }
     const apiError = err as ApiError;
-    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "任务已被修改，请刷新后重试" : apiError.message);
+    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "已被修改，已刷新" : apiError.message);
     await load(false);
   }
 }
@@ -132,6 +272,27 @@ async function saveDate(task: Task) {
 async function addTask() {
   if (!newTitle.value.trim()) return;
   adding.value = true;
+  const db = getActiveLocalDb();
+  const planExt = plan.value as (Plan & { client_uuid?: string }) | null;
+  if ((!isBrowserOnline() || planParam.value.startsWith("local:") || (plan.value && plan.value.id < 0)) && db) {
+    try {
+      await createTaskLocal(db, {
+        title: newTitle.value,
+        plan_client_uuid: planExt?.client_uuid,
+        plan_id: plan.value?.id ?? planParam.value,
+        scheduled_date: newDate.value || plan.value?.start_date,
+        estimated_minutes: 30,
+      });
+      triggerPushDebounced();
+      newTitle.value = "";
+      await load(false);
+    } catch {
+      ElMessage.error("本地添加任务失败");
+    } finally {
+      adding.value = false;
+    }
+    return;
+  }
   try {
     await api("/tasks", {
       method: "POST",
@@ -146,7 +307,20 @@ async function addTask() {
     newTitle.value = "";
     await load(false);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await createTaskLocal(db, {
+        title: newTitle.value,
+        plan_client_uuid: planExt?.client_uuid,
+        plan_id: plan.value?.id ?? planParam.value,
+        scheduled_date: newDate.value || plan.value?.start_date,
+        estimated_minutes: 30,
+      });
+      triggerPushDebounced();
+      newTitle.value = "";
+      await load(false);
+    } else {
+      ElMessage.error((err as ApiError).message);
+    }
   } finally {
     adding.value = false;
   }
@@ -154,6 +328,15 @@ async function addTask() {
 
 async function archivePlan() {
   if (!plan.value) return;
+  const db = getActiveLocalDb();
+  const planExt = plan.value as Plan & { client_uuid?: string };
+  if ((!isBrowserOnline() || plan.value.id < 0) && db) {
+    await updatePlanLocal(db, planExt.client_uuid ?? planParam.value, { status: "archived" });
+    triggerPushDebounced();
+    ElMessage.success("计划已归档（离线）");
+    await load(false);
+    return;
+  }
   try {
     await api(`/plans/${planId.value}`, {
       method: "PATCH",
@@ -162,7 +345,61 @@ async function archivePlan() {
     ElMessage.success("计划已归档");
     await load(false);
   } catch (err) {
-    ElMessage.error((err as ApiError).message);
+    if (isNetworkError(err) && db) {
+      await updatePlanLocal(db, planExt.client_uuid ?? planParam.value, { status: "archived" });
+      triggerPushDebounced();
+      ElMessage.success("计划已归档（离线）");
+      await load(false);
+      return;
+    }
+    const apiError = err as ApiError;
+    ElMessage.error(apiError.code === "VERSION_CONFLICT" ? "已被修改，已刷新" : apiError.message);
+    await load(false);
+  }
+}
+
+async function deletePlan() {
+  if (!plan.value || deletingPlan.value) return;
+  deletingPlan.value = true;
+  const db = getActiveLocalDb();
+  const planExt = plan.value as Plan & { client_uuid?: string };
+  if ((!isBrowserOnline() || plan.value.id < 0) && db) {
+    try {
+      await deletePlanLocal(db, planExt.client_uuid ?? planParam.value);
+      triggerPushDebounced();
+      ElMessage.success("计划已删除，任务已保留（离线）");
+      await router.push("/plans");
+    } catch {
+      ElMessage.error("本地删除计划失败");
+    } finally {
+      deletingPlan.value = false;
+    }
+    return;
+  }
+  try {
+    await api(`/plans/${planId.value}`, {
+      method: "DELETE",
+      body: { expected_version: plan.value.version },
+    });
+    ElMessage.success("计划已删除，任务已保留");
+    await router.push("/plans");
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      await deletePlanLocal(db, planExt.client_uuid ?? planParam.value);
+      triggerPushDebounced();
+      ElMessage.success("计划已删除，任务已保留（离线）");
+      await router.push("/plans");
+      return;
+    }
+    const apiError = err as ApiError;
+    if (apiError.code === "VERSION_CONFLICT" || apiError.status === 409) {
+      ElMessage.warning("已被修改，已刷新");
+      await load(false);
+    } else {
+      ElMessage.error(apiError.message);
+    }
+  } finally {
+    deletingPlan.value = false;
   }
 }
 
@@ -203,6 +440,13 @@ onMounted(() => load(true));
               label="归档计划"
               @confirm="archivePlan"
             />
+            <ConfirmButton
+              class="btn btn-quiet btn-sm"
+              label="删除计划"
+              confirm-label="确认删除？任务保留"
+              :disabled="deletingPlan"
+              @confirm="deletePlan"
+            />
           </div>
         </header>
 
@@ -241,6 +485,7 @@ onMounted(() => load(true));
                   <p class="task-title" :class="{ done: task.status === 'done' }">{{ task.title }}</p>
                   <div class="task-meta">
                     <StatusTag :status="task.status" />
+                    <span v-if="task.planned_start_time" class="caption num">{{ task.planned_start_time.slice(0, 5) }}</span>
                     <span class="caption num">预计 {{ task.estimated_minutes }} 分钟</span>
                     <span v-if="task.is_overdue" class="tag tag-danger">已逾期</span>
                     <span v-if="task.priority === 'high'" class="tag tag-warning">优先</span>
@@ -248,6 +493,7 @@ onMounted(() => load(true));
                 </div>
                 <div v-if="editing === task.id" class="reschedule">
                   <input v-model="editDate" class="input" type="date" />
+                  <input v-model="editClock" class="input time" type="time" aria-label="计划开始时刻" />
                   <button class="btn btn-sm btn-primary" type="button" @click="saveDate(task)">保存</button>
                   <button class="btn btn-sm" type="button" @click="editing = null">取消</button>
                 </div>
@@ -498,6 +744,17 @@ h1 {
 
 .reschedule .input {
   width: 150px;
+}
+
+.reschedule .input.time {
+  width: 110px;
+}
+
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .error-banner {

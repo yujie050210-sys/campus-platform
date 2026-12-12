@@ -28,7 +28,13 @@ def post_run(
     db: Session = Depends(get_db),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ):
-    return runtime.run_agent(actor, db, payload.message, payload.conversation_id, idempotency_key)
+    try:
+        result = runtime.run_agent(actor, db, payload.message, payload.conversation_id, idempotency_key)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result
 
 
 @router.post("/actions/{action_id}/confirm")
@@ -39,12 +45,24 @@ def post_confirm(
     db: Session = Depends(get_db),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ):
-    return runtime.confirm_action(actor, db, action_id, payload.preview_hash, idempotency_key)
+    try:
+        result = runtime.confirm_action(actor, db, action_id, payload.preview_hash, idempotency_key)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result
 
 
 @router.post("/actions/{action_id}/cancel")
 def post_cancel(action_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    return runtime.cancel_action(actor, db, action_id)
+    try:
+        result = runtime.cancel_action(actor, db, action_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result
 
 
 @router.get("/actions")

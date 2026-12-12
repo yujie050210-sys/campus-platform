@@ -10,17 +10,14 @@ import {
   Bell,
   BookOpen,
   CalendarCheck2,
-  CalendarRange,
   ClipboardList,
   Command,
   GraduationCap,
-  Languages,
   LineChart,
   ListChecks,
   LogOut,
   MessagesSquare,
   Moon,
-  NotebookPen,
   Search,
   Settings,
   Sparkles,
@@ -30,14 +27,37 @@ import { api } from "../api/client";
 import type { Plan, Summary } from "../api/types";
 import { useAuth } from "../stores/auth";
 import { useFocus } from "../stores/focus";
+import { useNotifications } from "../stores/notifications";
+import { usePreferences } from "../stores/preferences";
 import { useTheme } from "../stores/theme";
+import { useSync } from "../stores/sync";
+import { getActiveLocalDb } from "../offline/db";
+import {
+  getAuthSessionGen,
+  isBrowserOnline,
+  isNetworkError,
+  isOnlineRef,
+} from "../offline/network";
+import { getPlansLocal, getSummaryLocal } from "../offline/repository";
 import FocusBar from "./FocusBar.vue";
 import CommandPalette from "./CommandPalette.vue";
-import { studentNavGroups } from "./nav";
+import NotificationBell from "./NotificationBell.vue";
+import NotificationDrawer from "./NotificationDrawer.vue";
+import SyncConflictDrawer from "./SyncConflictDrawer.vue";
+import WorkspaceSubnav from "./WorkspaceSubnav.vue";
+import { isNavItemActive, studentNavGroups, type NavItem as StudentNavItem } from "./nav";
 
 const auth = useAuth();
 const focus = useFocus();
+const notifications = useNotifications();
+const preferences = usePreferences();
 const theme = useTheme();
+const sync = useSync();
+sync.init();
+const OFFLINE_ONLY_PATHS = new Set([
+  "/community",
+  "/track",
+]);
 const route = useRoute();
 const router = useRouter();
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
@@ -46,8 +66,6 @@ const now = ref(new Date());
 const weekMinutes = ref(0);
 const planLines = ref<Plan[]>([]);
 const scroller = ref<HTMLElement | null>(null);
-
-const WEEK_TARGET_MIN = 150;
 
 interface NavItem {
   label: string;
@@ -64,12 +82,7 @@ const adminNav: NavItem[] = [
   { label: "问答记录", to: "/admin/messages", icon: MessagesSquare },
   { label: "用户反馈", to: "/admin/feedback", icon: Bell },
   { label: "聊天治理", to: "/admin/chat-reports", icon: LineChart },
-];
-
-const quickActions = [
-  { label: "笔记", to: "/library", icon: NotebookPen },
-  { label: "词典", to: "/assistant", icon: Languages },
-  { label: "课表", to: "/schedule", icon: CalendarRange },
+  { label: "学业规则", to: "/admin/academic-rules", icon: GraduationCap },
 ];
 
 const nav = computed<NavItem[]>(() => {
@@ -90,12 +103,14 @@ const sectionName = computed(() => {
     if (name === "admin-feedback") return "用户反馈";
     if (name.startsWith("admin-chat")) return "聊天治理";
     if (name === "admin-knowledge-gaps") return "知识缺口";
-    if (name === "password") return "设置";
+    if (name === "settings" || name === "settings-tab" || name === "password") return "设置";
+    if (name === "admin-academic-rules") return "学业规则";
     return "管理概览";
   }
   const map: Record<string, string> = {
     today: "今日学习",
     schedule: "一周安排",
+    timetable: "课表",
     design: "设计系统",
     plans: "学习计划",
     "plan-detail": "计划详情",
@@ -103,8 +118,14 @@ const sectionName = computed(() => {
     library: "知识库",
     assistant: "AI 助手",
     "assistant-detail": "AI 助手",
+    graduation: "毕业自查",
+    track: "成长赛道",
+    "track-compare": "选校对比",
     community: "学习社区",
     insights: "学习记录",
+    "settings-root": "设置中心",
+    settings: "设置中心",
+    "settings-tab": "设置中心",
     password: "设置",
     privacy: "隐私设置",
     motion: "动效演示",
@@ -125,15 +146,11 @@ const clockLabel = computed(() => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 });
 
-const weekLabel = computed(() => {
-  const date = now.value;
-  const year = date.getMonth() >= 7 ? date.getFullYear() : date.getFullYear() - 1;
-  const start = new Date(year, 8, 1);
-  const weeks = Math.floor((date.getTime() - start.getTime()) / 604800000) + 1;
-  return `第 ${Math.max(1, weeks)} 周`;
-});
-
-const mileagePct = computed(() => Math.min(100, Math.round((weekMinutes.value / WEEK_TARGET_MIN) * 100)));
+const weekLabel = computed(() => preferences.weekInfo.label);
+const weekTargetMin = computed(() => preferences.weeklyTargetMinutes);
+const mileagePct = computed(() =>
+  Math.min(100, Math.round((weekMinutes.value / Math.max(1, weekTargetMin.value)) * 100)),
+);
 const mileageBar = computed(() => Math.max(0.02, mileagePct.value / 100));
 
 const userInitial = computed(() => (auth.user?.display_name || "同").slice(0, 1));
@@ -164,35 +181,86 @@ function isActive(to: string): boolean {
   return route.path === to || (to !== "/today" && route.path.startsWith(to));
 }
 
+function isStudentItemActive(item: StudentNavItem): boolean {
+  return isNavItemActive(item, route.path);
+}
+
+function planRouteTarget(plan: Plan): string {
+  const ext = plan as Plan & { server_id?: number | null; client_uuid?: string };
+  if (ext.server_id != null) return `/plans/${ext.server_id}`;
+  if (plan.id < 0 && ext.client_uuid) return `/plans/local:${ext.client_uuid}`;
+  return `/plans/${plan.id}`;
+}
+
 function go(path: string) {
   router.push(path);
 }
 
 async function loadSideData() {
   if (!auth.isStudent) return;
+  const db = getActiveLocalDb();
+  const nowDate = new Date();
+  const shift = (nowDate.getDay() + 6) % 7;
+  const monday = new Date(nowDate);
+  monday.setDate(nowDate.getDate() - shift);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const iso = (date: Date) => {
+    const offset = date.getTimezoneOffset() * 60000;
+    return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+  };
+  const startIso = iso(monday);
+  const endIso = iso(sunday);
+
+  if (!isBrowserOnline()) {
+    if (!db) {
+      planLines.value = [];
+      weekMinutes.value = 0;
+      return;
+    }
+    try {
+      const localPlans = await getPlansLocal(db);
+      planLines.value = localPlans
+        .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
+        .slice(0, 3);
+      const localSummary = await getSummaryLocal(db, startIso, endIso);
+      weekMinutes.value = Math.round(
+        localSummary.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60,
+      );
+    } catch {
+      planLines.value = [];
+      weekMinutes.value = 0;
+    }
+    return;
+  }
+
   try {
     const result = await api<{ items: Plan[] }>("/plans");
     planLines.value = result.items
       .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
       .slice(0, 3);
-  } catch {
-    planLines.value = [];
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      const localPlans = await getPlansLocal(db);
+      planLines.value = localPlans
+        .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
+        .slice(0, 3);
+    } else {
+      planLines.value = [];
+    }
   }
   try {
-    const now = new Date();
-    const shift = (now.getDay() + 6) % 7;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - shift);
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    const iso = (date: Date) => {
-      const offset = date.getTimezoneOffset() * 60000;
-      return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-    };
-    const weekly = await api<Summary>(`/study/summary?start=${iso(monday)}&end=${iso(sunday)}`);
+    const weekly = await api<Summary>(`/study/summary?start=${startIso}&end=${endIso}`);
     weekMinutes.value = Math.round(weekly.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60);
-  } catch {
-    weekMinutes.value = 0;
+  } catch (err) {
+    if (isNetworkError(err) && db) {
+      const localSummary = await getSummaryLocal(db, startIso, endIso);
+      weekMinutes.value = Math.round(
+        localSummary.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60,
+      );
+    } else {
+      weekMinutes.value = 0;
+    }
   }
 }
 
@@ -228,7 +296,26 @@ watch(
   },
 );
 
-onBeforeUnmount(() => window.clearInterval(clockTimer));
+watch(
+  () => [auth.ready, auth.user?.id, auth.user?.role, auth.sessionGen, getAuthSessionGen()] as const,
+  ([_ready, uid, role]) => {
+    if (uid != null && role) {
+      notifications.startPolling({
+        userId: uid,
+        role,
+        authGen: getAuthSessionGen(),
+      });
+    } else {
+      notifications.stopPolling();
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  window.clearInterval(clockTimer);
+  notifications.stopPolling();
+});
 
 onMounted(async () => {
   firstLoad.value = false;
@@ -272,30 +359,30 @@ onMounted(async () => {
           <template v-for="g in studentNavGroups" :key="g.label">
             <p class="nav-label">{{ g.label }} <span class="nav-label__en">{{ g.en }}</span></p>
             <nav class="nav-group">
-              <RouterLink v-for="item in g.items" :key="item.to" :to="item.to" class="nav-item" :class="{ 'is-active': isActive(item.to) }">
+              <RouterLink
+                v-for="item in g.items"
+                :key="item.to"
+                :to="item.to"
+                class="nav-item"
+                :class="{
+                  'is-active': isStudentItemActive(item),
+                  'is-offline': !isOnlineRef && OFFLINE_ONLY_PATHS.has(item.to),
+                }"
+              >
                 <span class="nav-item__icon"><component :is="item.icon" :size="16" /></span>
                 <span class="nav-item__label">{{ item.label }}</span>
                 <span class="nav-item__spacer" />
-                <span v-if="isActive(item.to)" class="nav-item__dot" />
+                <span
+                  v-if="!isOnlineRef && OFFLINE_ONLY_PATHS.has(item.to)"
+                  class="nav-offline-badge"
+                >离线</span>
+                <span v-else-if="isStudentItemActive(item)" class="nav-item__dot" />
               </RouterLink>
             </nav>
           </template>
         </template>
 
         <template v-if="!auth.isAdmin">
-          <div class="quick-grid">
-            <button
-              v-for="action in quickActions"
-              :key="action.label"
-              class="quick-btn"
-              type="button"
-              @click="go(action.to)"
-            >
-              <span class="quick-btn__box"><component :is="action.icon" :size="14" /></span>
-              {{ action.label }}
-            </button>
-          </div>
-
           <div class="nav-gap" />
 
           <p class="nav-label">
@@ -306,7 +393,7 @@ onMounted(async () => {
               v-for="(plan, index) in planLines"
               :key="plan.id"
               class="line-row"
-              :to="`/plans/${plan.id}`"
+              :to="planRouteTarget(plan)"
             >
               <span class="line-code">{{ lineCode(plan.title, index) }}</span>
               <span class="line-info">
@@ -320,19 +407,28 @@ onMounted(async () => {
 
           <div class="nav-spacer" />
 
-          <div class="mileage">
-            <div class="mileage__head"><span>本周专注</span><span class="mileage__pct">{{ weekMinutes }} min</span></div>
+          <RouterLink class="mileage" to="/settings/study" style="text-decoration: none; color: inherit;">
+            <div class="mileage__head"><span>本周专注目标</span><span class="mileage__pct">{{ weekMinutes }} / {{ weekTargetMin }} 分钟</span></div>
             <div class="mileage__head"><span>待办事项</span><span class="mileage__pct">{{ planLines.length }}</span></div>
-            <div class="mileage__head"><span>学期进度</span><span class="mileage__pct">{{ mileagePct }}%</span></div>
+            <div class="mileage__head"><span>完成比例</span><span class="mileage__pct">{{ mileagePct }}%</span></div>
             <div class="mileage__track"><span class="mileage__bar" :style="{ transform: `scaleX(${mileageBar})` }" /></div>
-          </div>
+          </RouterLink>
         </template>
 
         <div v-if="auth.isAdmin" class="nav-spacer" />
 
-        <RouterLink class="nav-item nav-quiet" to="/account/password">
+        <RouterLink
+          class="nav-item nav-quiet"
+          :class="{
+            'is-active': route.path.startsWith('/settings'),
+            'is-offline': !isOnlineRef && auth.isAdmin,
+          }"
+          to="/settings"
+        >
           <span class="nav-item__icon"><Settings :size="16" /></span>
-          <span class="nav-item__label">设置与帮助</span>
+          <span class="nav-item__label">设置</span>
+          <span class="nav-item__spacer" />
+          <span v-if="!isOnlineRef && auth.isAdmin" class="nav-offline-badge">离线</span>
         </RouterLink>
 
         <div class="account">
@@ -361,11 +457,32 @@ onMounted(async () => {
               <div class="topbar__meta">
                 <span>{{ dateLabel }}</span>
                 <span class="dot-sep" />
-                <strong>{{ weekLabel }}</strong>
+                <RouterLink
+                  v-if="auth.isStudent"
+                  to="/settings/term"
+                  class="topbar__week-link"
+                  style="color: inherit; text-decoration: none;"
+                >
+                  <strong>{{ weekLabel }}</strong>
+                </RouterLink>
+                <strong v-else>{{ weekLabel }}</strong>
                 <span v-if="auth.demoMode" class="demo-chip">演示模型</span>
               </div>
             </div>
             <div class="topbar__tools">
+              <button
+                v-if="auth.isStudent"
+                type="button"
+                class="pill sync-pill"
+                aria-label="打开同步状态"
+                @click="sync.openDrawer()"
+              >
+                <span class="sync-dot" :class="`sync-dot--${sync.status}`" />
+                <span class="pill__label">{{ sync.statusLabel }}</span>
+                <span v-if="sync.unreadConflictCount > 0" class="conflict-badge">
+                  {{ sync.unreadConflictCount }}
+                </span>
+              </button>
               <span class="pill">
                 <span class="live-dot" />
                 <span class="pill__label">LIVE</span>
@@ -385,9 +502,7 @@ onMounted(async () => {
                 <Sun v-if="theme.resolved.value === 'dark'" :size="14" />
                 <Moon v-else :size="14" />
               </button>
-              <button class="icon-pill" type="button" aria-label="消息通知" @click="go('/community')">
-                <Bell :size="14" />
-              </button>
+              <NotificationBell />
               <button class="icon-pill icon-pill--accent" type="button" aria-label="AI 助手" @click="go('/assistant')">
                 <Sparkles :size="15" />
               </button>
@@ -403,6 +518,7 @@ onMounted(async () => {
           </header>
 
           <div ref="scroller" class="main__scroll">
+            <WorkspaceSubnav />
             <RouterView v-slot="{ Component }">
               <Transition :name="route.meta.immersive ? 'm-page-flat' : 'm-page'" mode="out-in" @enter="onPageEnter">
                 <component :is="Component" />
@@ -414,6 +530,8 @@ onMounted(async () => {
     </div>
 
     <CommandPalette ref="palette" />
+    <NotificationDrawer />
+    <SyncConflictDrawer v-if="auth.isStudent" />
     <Transition name="m-veil">
       <FocusBar v-if="auth.isStudent && focus.isActive && route.name !== 'focus'" />
     </Transition>
@@ -468,8 +586,8 @@ onMounted(async () => {
 }
 
 .shell--immersive .app-window {
-  height: 100vh;
-  min-height: 100vh;
+  height: calc(100vh - var(--desktop-titlebar-h, 0px));
+  min-height: calc(100vh - var(--desktop-titlebar-h, 0px));
   padding: 0;
   gap: 0;
   border-radius: 0;
@@ -502,6 +620,48 @@ onMounted(async () => {
   .rail {
     order: 2;
   }
+}
+.nav-item.is-offline {
+  opacity: 0.62;
+}
+.nav-offline-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--v4-ink-muted);
+}
+.sync-pill {
+  cursor: pointer;
+}
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+}
+.sync-dot--offline,
+.sync-dot--paused_auth {
+  background: #f59e0b;
+}
+.sync-dot--syncing {
+  background: #3b82f6;
+}
+.sync-dot--error {
+  background: #ef4444;
+}
+.conflict-badge {
+  margin-left: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 </style>
 

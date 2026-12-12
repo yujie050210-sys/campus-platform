@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-auth-load-token"
+description = "Enables the desktop_auth_load_token command without any pre-configured scope."
+commands.allow = ["desktop_auth_load_token"]
+
+[[permission]]
+identifier = "deny-desktop-auth-load-token"
+description = "Denies the desktop_auth_load_token command without any pre-configured scope."
+commands.deny = ["desktop_auth_load_token"]

@@ -1,15 +1,66 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
+import { routerKey } from "vue-router";
 import { X } from "lucide-vue-next";
 import { api, ApiError } from "../api/client";
-import type { SourceDetail } from "../api/types";
+import type { SourceDetail, SourceRef } from "../api/types";
+
+const BLOCK_REASON_LABELS: Record<NonNullable<SourceRef["block_reason"]>, string> = {
+  source_withdrawn: "来源已下架",
+  source_expired: "来源已过期",
+  source_not_effective: "来源尚未生效",
+  source_deleted: "来源已删除",
+  source_unlinked: "来源未关联",
+};
+
+function blockReasonLabel(reason: SourceRef["block_reason"]): string {
+  if (!reason) return "来源不可用";
+  return Object.prototype.hasOwnProperty.call(BLOCK_REASON_LABELS, reason)
+    ? BLOCK_REASON_LABELS[reason]
+    : "来源不可用";
+}
 
 const props = defineProps<{ citationId: number | null }>();
 const emit = defineEmits<{ (e: "close"): void }>();
+const router = inject(routerKey, null);
 
 const source = ref<SourceDetail | null>(null);
 const loading = ref(false);
 const error = ref("");
+
+const readerTarget = computed(() => {
+  const s = source.value;
+  if (!s || !s.accessible || s.document_id == null || !Number.isFinite(s.document_id)) {
+    return null;
+  }
+  const query: Record<string, string> = { view: "pdf" };
+  if (s.version_id != null && Number.isFinite(s.version_id) && s.version_id > 0) {
+    query.version = String(s.version_id);
+  }
+  const loc = (s.locator || {}) as Record<string, unknown>;
+  if (typeof loc.page === "number" && Number.isInteger(loc.page) && loc.page >= 1) {
+    query.page = String(loc.page);
+  }
+  if (
+    Array.isArray(loc.bbox) &&
+    loc.bbox.length === 4 &&
+    loc.bbox.every((v) => typeof v === "number" && Number.isFinite(v))
+  ) {
+    query.bbox = (loc.bbox as number[]).join(",");
+  }
+  return {
+    path: `/library/${s.document_id}`,
+    query,
+  };
+});
+
+async function openInReader() {
+  if (!readerTarget.value) return;
+  if (router) {
+    await router.push(readerTarget.value);
+  }
+  emit("close");
+}
 
 async function load(id: number) {
   loading.value = true;
@@ -56,12 +107,29 @@ watch(
       <p v-else-if="error" class="error-text">{{ error }}</p>
 
       <template v-else-if="source">
-        <div v-if="!source.accessible" class="alert alert--muted">
+        <div
+          v-if="source.source_ref?.usable === false"
+          class="alert"
+          :class="
+            source.source_ref.block_reason === 'source_deleted' ||
+            source.source_ref.block_reason === 'source_unlinked'
+              ? 'alert--muted'
+              : 'alert--warning'
+          "
+          data-testid="source-alert"
+        >
+          <strong>{{ blockReasonLabel(source.source_ref.block_reason) }}</strong>
+          <p v-if="source.source_ref.block_reason === 'source_withdrawn' && source.withdrawn_reason">
+            {{ source.withdrawn_reason }}
+          </p>
+        </div>
+
+        <div v-else-if="!source.accessible" class="alert alert--muted" data-testid="source-alert">
           <strong>来源已删除或不可访问</strong>
           <p>该资料已被移除，回答中的原文不再展示。你仍可以继续阅读其余会话内容。</p>
         </div>
 
-        <div v-else-if="source.state === 'withdrawn'" class="alert alert--warning">
+        <div v-else-if="source.state === 'withdrawn'" class="alert alert--warning" data-testid="source-alert">
           <strong>来源已下架，本回答使用的是历史版本</strong>
           <p>{{ source.withdrawn_reason || "管理员已撤回该版本，新提问不会再使用。" }}</p>
         </div>
@@ -94,6 +162,15 @@ watch(
         <section v-if="source.accessible" class="quote-block">
           <p class="quote-label">对应原文</p>
           <blockquote class="quote">{{ source.quote }}</blockquote>
+          <button
+            v-if="readerTarget"
+            type="button"
+            class="btn btn-sm source-open-reader"
+            data-testid="source-open-reader-btn"
+            @click="openInReader"
+          >
+            在阅读器定位原件
+          </button>
         </section>
 
         <p class="fine-print footnote">
@@ -195,6 +272,10 @@ watch(
   line-height: 1.75;
   color: var(--color-ink);
   white-space: pre-wrap;
+}
+
+.source-open-reader {
+  margin-top: 12px;
 }
 
 .alert {

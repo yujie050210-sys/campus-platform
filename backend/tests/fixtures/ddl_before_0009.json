@@ -1,0 +1,494 @@
+[
+[
+"index",
+"ix_academic_import_audit_user_created",
+"academic_import_audit",
+"CREATE INDEX ix_academic_import_audit_user_created ON academic_import_audit (user_id, created_at)"
+],
+[
+"index",
+"ix_academic_import_batch_user_status",
+"academic_import_batch",
+"CREATE INDEX ix_academic_import_batch_user_status ON academic_import_batch (user_id, status)"
+],
+[
+"index",
+"ix_agent_action_user_id",
+"agent_action",
+"CREATE INDEX ix_agent_action_user_id ON agent_action (user_id)"
+],
+[
+"index",
+"ix_agent_run_user_id",
+"agent_run",
+"CREATE INDEX ix_agent_run_user_id ON agent_run (user_id)"
+],
+[
+"index",
+"ix_audit_log_actor_id",
+"audit_log",
+"CREATE INDEX ix_audit_log_actor_id ON audit_log (actor_id)"
+],
+[
+"index",
+"ix_chat_message_room_id",
+"chat_message",
+"CREATE INDEX ix_chat_message_room_id ON chat_message (room_id)"
+],
+[
+"index",
+"ix_chat_message_sender_id",
+"chat_message",
+"CREATE INDEX ix_chat_message_sender_id ON chat_message (sender_id)"
+],
+[
+"index",
+"ix_chat_report_message_id",
+"chat_report",
+"CREATE INDEX ix_chat_report_message_id ON chat_report (message_id)"
+],
+[
+"index",
+"ix_chat_restriction_user_id",
+"chat_restriction",
+"CREATE INDEX ix_chat_restriction_user_id ON chat_restriction (user_id)"
+],
+[
+"index",
+"ix_conversation_scope",
+"conversation",
+"CREATE INDEX ix_conversation_scope ON conversation (scope)"
+],
+[
+"index",
+"ix_conversation_user_id",
+"conversation",
+"CREATE INDEX ix_conversation_user_id ON conversation (user_id)"
+],
+[
+"index",
+"ix_daily_checkin_local_date",
+"daily_checkin",
+"CREATE INDEX ix_daily_checkin_local_date ON daily_checkin (local_date)"
+],
+[
+"index",
+"ix_daily_checkin_user_id",
+"daily_checkin",
+"CREATE INDEX ix_daily_checkin_user_id ON daily_checkin (user_id)"
+],
+[
+"index",
+"ix_document_chunk_version_id",
+"document_chunk",
+"CREATE INDEX ix_document_chunk_version_id ON document_chunk (version_id)"
+],
+[
+"index",
+"ix_document_owner_id",
+"document",
+"CREATE INDEX ix_document_owner_id ON document (owner_id)"
+],
+[
+"index",
+"ix_document_scope",
+"document",
+"CREATE INDEX ix_document_scope ON document (scope)"
+],
+[
+"index",
+"ix_document_version_document_id",
+"document_version",
+"CREATE INDEX ix_document_version_document_id ON document_version (document_id)"
+],
+[
+"index",
+"ix_document_version_status",
+"document_version",
+"CREATE INDEX ix_document_version_status ON document_version (status)"
+],
+[
+"index",
+"ix_feedback_message_id",
+"feedback",
+"CREATE INDEX ix_feedback_message_id ON feedback (message_id)"
+],
+[
+"index",
+"ix_feedback_user_id",
+"feedback",
+"CREATE INDEX ix_feedback_user_id ON feedback (user_id)"
+],
+[
+"index",
+"ix_focus_interval_owner_id",
+"focus_interval",
+"CREATE INDEX ix_focus_interval_owner_id ON focus_interval (owner_id)"
+],
+[
+"index",
+"ix_focus_interval_session_id",
+"focus_interval",
+"CREATE INDEX ix_focus_interval_session_id ON focus_interval (session_id)"
+],
+[
+"index",
+"ix_focus_owner_status",
+"focus_session",
+"CREATE INDEX ix_focus_owner_status ON focus_session (owner_id, status)"
+],
+[
+"index",
+"ix_focus_session_owner_id",
+"focus_session",
+"CREATE INDEX ix_focus_session_owner_id ON focus_session (owner_id)"
+],
+[
+"index",
+"ix_ingestion_task_version_id",
+"ingestion_task",
+"CREATE INDEX ix_ingestion_task_version_id ON ingestion_task (version_id)"
+],
+[
+"index",
+"ix_message_citation_message_id",
+"message_citation",
+"CREATE INDEX ix_message_citation_message_id ON message_citation (message_id)"
+],
+[
+"index",
+"ix_message_conversation_id",
+"message",
+"CREATE INDEX ix_message_conversation_id ON message (conversation_id)"
+],
+[
+"index",
+"ix_message_created_at",
+"message",
+"CREATE INDEX ix_message_created_at ON message (created_at)"
+],
+[
+"index",
+"ix_mutation_record_user_id",
+"mutation_record",
+"CREATE INDEX ix_mutation_record_user_id ON mutation_record (user_id)"
+],
+[
+"index",
+"ix_retrieval_record_message_id",
+"retrieval_record",
+"CREATE INDEX ix_retrieval_record_message_id ON retrieval_record (message_id)"
+],
+[
+"index",
+"ix_room_event_room_id",
+"room_event",
+"CREATE INDEX ix_room_event_room_id ON room_event (room_id)"
+],
+[
+"index",
+"ix_room_event_seq",
+"room_event",
+"CREATE INDEX ix_room_event_seq ON room_event (seq)"
+],
+[
+"index",
+"ix_study_plan_owner_id",
+"study_plan",
+"CREATE INDEX ix_study_plan_owner_id ON study_plan (owner_id)"
+],
+[
+"index",
+"ix_study_task_owner_id",
+"study_task",
+"CREATE INDEX ix_study_task_owner_id ON study_task (owner_id)"
+],
+[
+"index",
+"ix_study_task_plan_id",
+"study_task",
+"CREATE INDEX ix_study_task_plan_id ON study_task (plan_id)"
+],
+[
+"index",
+"ix_study_task_scheduled_date",
+"study_task",
+"CREATE INDEX ix_study_task_scheduled_date ON study_task (scheduled_date)"
+],
+[
+"index",
+"ix_task_event_local_date",
+"task_event",
+"CREATE INDEX ix_task_event_local_date ON task_event (local_date)"
+],
+[
+"index",
+"ix_task_event_owner_id",
+"task_event",
+"CREATE INDEX ix_task_event_owner_id ON task_event (owner_id)"
+],
+[
+"index",
+"ix_task_event_task_id",
+"task_event",
+"CREATE INDEX ix_task_event_task_id ON task_event (task_id)"
+],
+[
+"index",
+"ix_task_owner_date",
+"study_task",
+"CREATE INDEX ix_task_owner_date ON study_task (owner_id, scheduled_date)"
+],
+[
+"index",
+"ix_track_target_user_id",
+"track_target",
+"CREATE INDEX ix_track_target_user_id ON track_target (user_id)"
+],
+[
+"index",
+"ix_user_session_user_id",
+"user_session",
+"CREATE INDEX ix_user_session_user_id ON user_session (user_id)"
+],
+[
+"index",
+"uq_academic_graduation_rule_published",
+"academic_graduation_rule",
+"CREATE UNIQUE INDEX uq_academic_graduation_rule_published ON academic_graduation_rule (department, grade, kind) WHERE status = 'published'"
+],
+[
+"index",
+"uq_academic_import_batch_committed_scope",
+"academic_import_batch",
+"CREATE UNIQUE INDEX uq_academic_import_batch_committed_scope ON academic_import_batch (user_id, kind, term, scope) WHERE status = 'committed'"
+],
+[
+"table",
+"academic_bell_schedule",
+"academic_bell_schedule",
+"CREATE TABLE academic_bell_schedule (\n\tid INTEGER NOT NULL, \n\tcampus VARCHAR(64) NOT NULL, \n\tsection_no INTEGER NOT NULL, \n\tstart_time VARCHAR(5) NOT NULL, \n\tend_time VARCHAR(5) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_academic_bell_schedule_campus_section UNIQUE (campus, section_no), \n\tCONSTRAINT ck_academic_bell_schedule_section_no CHECK (section_no BETWEEN 1 AND 16)\n)"
+],
+[
+"table",
+"academic_calendar_event",
+"academic_calendar_event",
+"CREATE TABLE academic_calendar_event (\n\tid INTEGER NOT NULL, \n\tterm VARCHAR(32) NOT NULL, \n\tevent_date DATE NOT NULL, \n\tkind VARCHAR(16) NOT NULL, \n\tlabel VARCHAR(100), \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_academic_calendar_event_term_date UNIQUE (term, event_date), \n\tCONSTRAINT ck_academic_calendar_event_kind CHECK (kind IN ('holiday', 'suspension'))\n)"
+],
+[
+"table",
+"academic_graduation_rule",
+"academic_graduation_rule",
+"CREATE TABLE academic_graduation_rule (\n\tid INTEGER NOT NULL, \n\tdepartment VARCHAR(64) NOT NULL, \n\tgrade VARCHAR(16) NOT NULL, \n\tkind VARCHAR(16) NOT NULL, \n\tversion_no INTEGER NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tsource_version_id INTEGER NOT NULL, \n\trule_json TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_academic_graduation_rule_version UNIQUE (department, grade, kind, version_no), \n\tCONSTRAINT ck_academic_graduation_rule_kind CHECK (kind IN ('graduation','degree')), \n\tCONSTRAINT ck_academic_graduation_rule_version CHECK (version_no >= 1), \n\tCONSTRAINT ck_academic_graduation_rule_status CHECK (status IN ('published','superseded','withdrawn')), \n\tFOREIGN KEY(source_version_id) REFERENCES document_version (id) ON DELETE RESTRICT\n)"
+],
+[
+"table",
+"academic_import_audit",
+"academic_import_audit",
+"CREATE TABLE academic_import_audit (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tbatch_id INTEGER, \n\taction VARCHAR(16) NOT NULL, \n\treason_code VARCHAR(48), \n\trecord_count INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tFOREIGN KEY(batch_id) REFERENCES academic_import_batch (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"academic_import_batch",
+"academic_import_batch",
+"CREATE TABLE academic_import_batch (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tkind VARCHAR(16) NOT NULL, \n\tsource_profile VARCHAR(32) NOT NULL, \n\tsource_format VARCHAR(8) NOT NULL, \n\tterm VARCHAR(32) NOT NULL, \n\tscope VARCHAR(8) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tpreview_hash VARCHAR(64) NOT NULL, \n\tadapter_version VARCHAR(16) NOT NULL, \n\tbase_revision INTEGER NOT NULL, \n\tresult_revision INTEGER, \n\tidentity_status VARCHAR(32) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\texpires_at DATETIME NOT NULL, source_file_sha256 VARCHAR(64), source_file_name VARCHAR(255), \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"academic_import_record",
+"academic_import_record",
+"CREATE TABLE academic_import_record (\n\tid INTEGER NOT NULL, \n\tbatch_id INTEGER NOT NULL, \n\tpayload_json TEXT NOT NULL, \n\trow_ref TEXT NOT NULL, \n\trecord_key TEXT NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_academic_import_record_key UNIQUE (batch_id, record_key), \n\tFOREIGN KEY(batch_id) REFERENCES academic_import_batch (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"academic_term_calendar",
+"academic_term_calendar",
+"CREATE TABLE academic_term_calendar (\n\tid INTEGER NOT NULL, \n\tterm VARCHAR(32) NOT NULL, \n\tstart_date DATE NOT NULL, \n\ttotal_weeks INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_academic_term_calendar_term UNIQUE (term), \n\tCONSTRAINT ck_academic_term_calendar_total_weeks CHECK (total_weeks BETWEEN 1 AND 30)\n)"
+],
+[
+"table",
+"agent_action",
+"agent_action",
+"CREATE TABLE agent_action (\n\tid INTEGER NOT NULL, \n\trun_id INTEGER, \n\tuser_id INTEGER NOT NULL, \n\taction_type VARCHAR(32) NOT NULL, \n\tpayload_json TEXT NOT NULL, \n\tsummary VARCHAR(300) NOT NULL, \n\tpreview_hash VARCHAR(64) NOT NULL, \n\texpected_version INTEGER, \n\tstatus VARCHAR(16) NOT NULL, \n\texpires_at DATETIME NOT NULL, \n\tresult_json TEXT NOT NULL, \n\tmutation_key VARCHAR(64) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tconfirmed_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_agent_action_run_id FOREIGN KEY(run_id) REFERENCES agent_run (id) ON DELETE SET NULL, \n\tCONSTRAINT fk_agent_action_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT uq_agent_mutation UNIQUE (mutation_key)\n)"
+],
+[
+"table",
+"agent_run",
+"agent_run",
+"CREATE TABLE agent_run (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tconversation_id INTEGER, \n\tmessage TEXT NOT NULL, \n\tintent VARCHAR(24) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\treply TEXT NOT NULL, \n\ttools_json TEXT NOT NULL, \n\trounds INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tfinished_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_agent_run_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_agent_run_conversation_id FOREIGN KEY(conversation_id) REFERENCES conversation (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"alembic_version",
+"alembic_version",
+"CREATE TABLE alembic_version (\n\tversion_num VARCHAR(32) NOT NULL, \n\tCONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)\n)"
+],
+[
+"table",
+"audit_log",
+"audit_log",
+"CREATE TABLE audit_log (\n\tid INTEGER NOT NULL, \n\tactor_id INTEGER, \n\taction VARCHAR(64) NOT NULL, \n\ttarget_type VARCHAR(32) NOT NULL, \n\ttarget_id INTEGER, \n\tdetail_json TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id)\n)"
+],
+[
+"table",
+"chat_message",
+"chat_message",
+"CREATE TABLE chat_message (\n\tid INTEGER NOT NULL, \n\troom_id INTEGER NOT NULL, \n\tsender_id INTEGER NOT NULL, \n\tclient_message_id VARCHAR(64) NOT NULL, \n\tcontent VARCHAR(2000) NOT NULL, \n\treply_to_id INTEGER, \n\troom_seq INTEGER NOT NULL, \n\thidden BOOLEAN NOT NULL, \n\thidden_reason VARCHAR(200) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_chat_message_room_id FOREIGN KEY(room_id) REFERENCES chat_room (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_chat_message_sender_id FOREIGN KEY(sender_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_chat_message_reply_to_id FOREIGN KEY(reply_to_id) REFERENCES chat_message (id) ON DELETE SET NULL, \n\tCONSTRAINT uq_chat_client_msg UNIQUE (sender_id, room_id, client_message_id)\n)"
+],
+[
+"table",
+"chat_report",
+"chat_report",
+"CREATE TABLE chat_report (\n\tid INTEGER NOT NULL, \n\tmessage_id INTEGER NOT NULL, \n\treporter_id INTEGER NOT NULL, \n\treason VARCHAR(300) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\thandler_id INTEGER, \n\tresolution VARCHAR(300) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_chat_report_message_id FOREIGN KEY(message_id) REFERENCES chat_message (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_chat_report_reporter_id FOREIGN KEY(reporter_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_chat_report_handler_id FOREIGN KEY(handler_id) REFERENCES user (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"chat_restriction",
+"chat_restriction",
+"CREATE TABLE chat_restriction (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\treason VARCHAR(300) NOT NULL, \n\tuntil DATETIME, \n\tcreated_by INTEGER, \n\trevoked_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_chat_restriction_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_chat_restriction_created_by FOREIGN KEY(created_by) REFERENCES user (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"chat_room",
+"chat_room",
+"CREATE TABLE chat_room (\n\tid INTEGER NOT NULL, \n\tname VARCHAR(80) NOT NULL, \n\tdescription VARCHAR(200) NOT NULL, \n\tis_open BOOLEAN NOT NULL, \n\tlast_seq INTEGER NOT NULL, \n\tPRIMARY KEY (id)\n)"
+],
+[
+"table",
+"conversation",
+"conversation",
+"CREATE TABLE conversation (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tscope VARCHAR(16) NOT NULL, \n\ttitle VARCHAR(160) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tlast_message_at DATETIME NOT NULL, \n\tdeleted_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_conversation_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"course_meeting",
+"course_meeting",
+"CREATE TABLE course_meeting (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tterm VARCHAR(32) NOT NULL, \n\tcourse_name VARCHAR(200) NOT NULL, \n\tteacher VARCHAR(100), \n\tlocation VARCHAR(200), \n\tweekday INTEGER NOT NULL, \n\tsection_start INTEGER NOT NULL, \n\tsection_end INTEGER NOT NULL, \n\tweeks_csv TEXT NOT NULL, \n\tsource_batch_id INTEGER, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, campus VARCHAR(64), \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_course_meeting_identity UNIQUE (user_id, term, course_name, weekday, section_start, weeks_csv), \n\tCONSTRAINT ck_course_meeting_weekday CHECK (weekday BETWEEN 1 AND 7), \n\tCONSTRAINT ck_course_meeting_section_start CHECK (section_start BETWEEN 1 AND 16), \n\tCONSTRAINT ck_course_meeting_section_end CHECK (section_end BETWEEN 1 AND 16), \n\tCONSTRAINT ck_course_meeting_section_order CHECK (section_start <= section_end), \n\tFOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tFOREIGN KEY(source_batch_id) REFERENCES academic_import_batch (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"daily_checkin",
+"daily_checkin",
+"CREATE TABLE daily_checkin (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tlocal_date DATE NOT NULL, \n\tnote TEXT NOT NULL, \n\tshare_note BOOLEAN NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_daily_checkin_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT uq_checkin_user_day UNIQUE (user_id, local_date)\n)"
+],
+[
+"table",
+"document",
+"document",
+"CREATE TABLE document (\n\tid INTEGER NOT NULL, \n\ttitle VARCHAR(200) NOT NULL, \n\tcategory VARCHAR(64) NOT NULL, \n\tscope VARCHAR(16) NOT NULL, \n\towner_id INTEGER, \n\tis_demo BOOLEAN NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_document_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"document_chunk",
+"document_chunk",
+"CREATE TABLE document_chunk (\n\tid INTEGER NOT NULL, \n\tversion_id INTEGER NOT NULL, \n\tchunk_index INTEGER NOT NULL, \n\tcontent TEXT NOT NULL, \n\theading_path VARCHAR(400) NOT NULL, \n\tlocator_json TEXT NOT NULL, \n\tcontent_hash VARCHAR(64) NOT NULL, \n\tembedding_json TEXT NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_document_chunk_version_id FOREIGN KEY(version_id) REFERENCES document_version (id) ON DELETE CASCADE, \n\tCONSTRAINT uq_chunk_index UNIQUE (version_id, chunk_index)\n)"
+],
+[
+"table",
+"document_version",
+"document_version",
+"CREATE TABLE document_version (\n\tid INTEGER NOT NULL, \n\tdocument_id INTEGER NOT NULL, \n\tversion_no INTEGER NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tfile_name VARCHAR(255) NOT NULL, \n\tfile_path VARCHAR(500) NOT NULL, \n\tfile_hash VARCHAR(64) NOT NULL, \n\tfile_type VARCHAR(16) NOT NULL, \n\tpublisher VARCHAR(120) NOT NULL, \n\tsource_url VARCHAR(500) NOT NULL, \n\tpublished_at DATE, \n\teffective_at DATE, \n\texpires_at DATE, \n\tdepartments_json TEXT NOT NULL, \n\tgrades_json TEXT NOT NULL, \n\tchunk_count INTEGER NOT NULL, \n\tembedding_dimension INTEGER NOT NULL, \n\tbuild_state VARCHAR(16) NOT NULL, \n\tneeds_ocr BOOLEAN NOT NULL, \n\terror_message VARCHAR(500) NOT NULL, \n\twithdraw_reason VARCHAR(300) NOT NULL, \n\tuploaded_by INTEGER, \n\tis_demo BOOLEAN NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_document_version_document_id FOREIGN KEY(document_id) REFERENCES document (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_document_version_uploaded_by FOREIGN KEY(uploaded_by) REFERENCES user (id) ON DELETE SET NULL, \n\tCONSTRAINT uq_version_no UNIQUE (document_id, version_no)\n)"
+],
+[
+"table",
+"feedback",
+"feedback",
+"CREATE TABLE feedback (\n\tid INTEGER NOT NULL, \n\tmessage_id INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\trating VARCHAR(8) NOT NULL, \n\tissue_type VARCHAR(24) NOT NULL, \n\tcomment TEXT NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\thandler_id INTEGER, \n\tresolution TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_feedback_message_id FOREIGN KEY(message_id) REFERENCES message (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_feedback_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_feedback_handler_id FOREIGN KEY(handler_id) REFERENCES user (id) ON DELETE SET NULL, \n\tCONSTRAINT uq_feedback_message_user UNIQUE (message_id, user_id)\n)"
+],
+[
+"table",
+"focus_interval",
+"focus_interval",
+"CREATE TABLE focus_interval (\n\tid INTEGER NOT NULL, \n\tsession_id INTEGER NOT NULL, \n\towner_id INTEGER NOT NULL, \n\tstart_at DATETIME NOT NULL, \n\tend_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_focus_interval_session_id FOREIGN KEY(session_id) REFERENCES focus_session (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_focus_interval_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"focus_session",
+"focus_session",
+"CREATE TABLE focus_session (\n\tid INTEGER NOT NULL, \n\towner_id INTEGER NOT NULL, \n\ttask_id INTEGER, \n\tstatus VARCHAR(16) NOT NULL, \n\ttarget_minutes INTEGER NOT NULL, \n\tstarted_at DATETIME NOT NULL, \n\tended_at DATETIME, \n\tlast_resumed_at DATETIME, \n\taccumulated_seconds INTEGER NOT NULL, \n\tversion INTEGER NOT NULL, \n\tclient_key VARCHAR(64), \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_focus_session_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_focus_session_task_id FOREIGN KEY(task_id) REFERENCES study_task (id) ON DELETE SET NULL, \n\tCONSTRAINT uq_focus_session_client_key UNIQUE (client_key)\n)"
+],
+[
+"table",
+"grade_attempt",
+"grade_attempt",
+"CREATE TABLE grade_attempt (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\tterm VARCHAR(32) NOT NULL, \n\tcourse_name VARCHAR(200) NOT NULL, \n\tcourse_kind VARCHAR(32), \n\tcredit NUMERIC(4, 2), \n\tscore_raw TEXT NOT NULL, \n\tscore_numeric NUMERIC(6, 2), \n\tgpa NUMERIC(4, 2), \n\tattempt_key VARCHAR(64) NOT NULL, \n\tsource_batch_id INTEGER, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_grade_attempt_identity UNIQUE (user_id, term, course_name, attempt_key), \n\tCONSTRAINT ck_grade_attempt_credit CHECK (credit IS NULL OR (credit >= 0 AND credit <= 30)), \n\tFOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tFOREIGN KEY(source_batch_id) REFERENCES academic_import_batch (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"ingestion_task",
+"ingestion_task",
+"CREATE TABLE ingestion_task (\n\tid INTEGER NOT NULL, \n\tversion_id INTEGER NOT NULL, \n\tstage VARCHAR(24) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tattempt INTEGER NOT NULL, \n\tprogress FLOAT, \n\terror_message VARCHAR(500) NOT NULL, \n\tlease_token VARCHAR(64), \n\tlease_expires_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_ingestion_task_version_id FOREIGN KEY(version_id) REFERENCES document_version (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"message",
+"message",
+"CREATE TABLE message (\n\tid INTEGER NOT NULL, \n\tconversation_id INTEGER NOT NULL, \n\trequest_id VARCHAR(64) NOT NULL, \n\trole VARCHAR(16) NOT NULL, \n\tcontent TEXT NOT NULL, \n\tanswer_status VARCHAR(16), \n\treason_code VARCHAR(48) NOT NULL, \n\tquery_snapshot_json TEXT NOT NULL, \n\tconfig_snapshot_json TEXT NOT NULL, \n\tlatency_json TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_message_conversation_id FOREIGN KEY(conversation_id) REFERENCES conversation (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"message_citation",
+"message_citation",
+"CREATE TABLE message_citation (\n\tid INTEGER NOT NULL, \n\tmessage_id INTEGER NOT NULL, \n\tcitation_no INTEGER NOT NULL, \n\tchunk_id INTEGER NOT NULL, \n\tversion_id INTEGER NOT NULL, \n\tquote_snapshot TEXT NOT NULL, \n\tlocator_snapshot TEXT NOT NULL, \n\ttitle_snapshot VARCHAR(200) NOT NULL, \n\tpublisher_snapshot VARCHAR(120) NOT NULL, \n\tversion_no_snapshot INTEGER NOT NULL, \n\tscope_snapshot VARCHAR(16) NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_message_citation_message_id FOREIGN KEY(message_id) REFERENCES message (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_message_citation_chunk_id FOREIGN KEY(chunk_id) REFERENCES document_chunk (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_message_citation_version_id FOREIGN KEY(version_id) REFERENCES document_version (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"mutation_record",
+"mutation_record",
+"CREATE TABLE \"mutation_record\" (\n\t\"key\" VARCHAR(80) NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\taction VARCHAR(48) NOT NULL, \n\trequest_hash VARCHAR(64) NOT NULL, \n\tresult_json TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tstatus VARCHAR(16) DEFAULT 'active' NOT NULL, \n\texpires_at DATETIME, \n\tresource_refs_json TEXT DEFAULT '[]' NOT NULL, \n\tCONSTRAINT pk_mutation_record PRIMARY KEY (user_id, action, \"key\")\n)"
+],
+[
+"table",
+"retrieval_record",
+"retrieval_record",
+"CREATE TABLE retrieval_record (\n\tid INTEGER NOT NULL, \n\tmessage_id INTEGER NOT NULL, \n\tchunk_id INTEGER NOT NULL, \n\tbuild_id INTEGER, \n\trank INTEGER NOT NULL, \n\traw_distance FLOAT NOT NULL, \n\tselected BOOLEAN NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_retrieval_record_message_id FOREIGN KEY(message_id) REFERENCES message (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_retrieval_record_chunk_id FOREIGN KEY(chunk_id) REFERENCES document_chunk (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"room_event",
+"room_event",
+"CREATE TABLE room_event (\n\tid INTEGER NOT NULL, \n\troom_id INTEGER NOT NULL, \n\tseq INTEGER NOT NULL, \n\tevent_type VARCHAR(32) NOT NULL, \n\tmessage_id INTEGER, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_room_event_room_id FOREIGN KEY(room_id) REFERENCES chat_room (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_room_event_message_id FOREIGN KEY(message_id) REFERENCES chat_message (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"study_plan",
+"study_plan",
+"CREATE TABLE study_plan (\n\tid INTEGER NOT NULL, \n\towner_id INTEGER NOT NULL, \n\ttitle VARCHAR(120) NOT NULL, \n\tgoal TEXT NOT NULL, \n\tstart_date DATE NOT NULL, \n\tend_date DATE NOT NULL, \n\tdaily_minutes INTEGER NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tversion INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_study_plan_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"study_task",
+"study_task",
+"CREATE TABLE study_task (\n\tid INTEGER NOT NULL, \n\towner_id INTEGER NOT NULL, \n\tplan_id INTEGER, \n\ttitle VARCHAR(160) NOT NULL, \n\tscheduled_date DATE NOT NULL, \n\testimated_minutes INTEGER NOT NULL, \n\tpriority VARCHAR(8) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tcompleted_at DATETIME, \n\tversion INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, planned_start_time TIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_study_task_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_study_task_plan_id FOREIGN KEY(plan_id) REFERENCES study_plan (id) ON DELETE SET NULL\n)"
+],
+[
+"table",
+"task_event",
+"task_event",
+"CREATE TABLE task_event (\n\tid INTEGER NOT NULL, \n\ttask_id INTEGER NOT NULL, \n\towner_id INTEGER NOT NULL, \n\tkind VARCHAR(24) NOT NULL, \n\tlocal_date DATE NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_task_event_task_id FOREIGN KEY(task_id) REFERENCES study_task (id) ON DELETE CASCADE, \n\tCONSTRAINT fk_task_event_owner_id FOREIGN KEY(owner_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"track_school_rule",
+"track_school_rule",
+"CREATE TABLE track_school_rule (\n\tid INTEGER NOT NULL, \n\tschool_name VARCHAR(120) NOT NULL, \n\tmajor_name VARCHAR(120) NOT NULL, \n\texam_subject VARCHAR(120) NOT NULL, \n\tretest_line INTEGER, \n\tadmission_ratio VARCHAR(32), \n\tsource_version_id INTEGER NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tFOREIGN KEY(source_version_id) REFERENCES document_version (id) ON DELETE RESTRICT\n)"
+],
+[
+"table",
+"track_target",
+"track_target",
+"CREATE TABLE track_target (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\ttrack_kind VARCHAR(16) NOT NULL, \n\ttarget_json TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_track_target_user_kind UNIQUE (user_id, track_kind), \n\tCONSTRAINT ck_track_target_kind CHECK (track_kind IN ('kaoyan','competition','cert')), \n\tFOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE\n)"
+],
+[
+"table",
+"user",
+"user",
+"CREATE TABLE user (\n\tid INTEGER NOT NULL, \n\tusername VARCHAR(64) NOT NULL, \n\tpassword_hash VARCHAR(255) NOT NULL, \n\trole VARCHAR(16) NOT NULL, \n\tdisplay_name VARCHAR(64) NOT NULL, \n\tdepartment VARCHAR(64) NOT NULL, \n\tgrade VARCHAR(16) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_user_username UNIQUE (username)\n)"
+],
+[
+"table",
+"user_session",
+"user_session",
+"CREATE TABLE user_session (\n\tid INTEGER NOT NULL, \n\tuser_id INTEGER NOT NULL, \n\ttoken_hash VARCHAR(128) NOT NULL, \n\tcsrf_token VARCHAR(64) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\texpires_at DATETIME NOT NULL, \n\trevoked_at DATETIME, \n\tuser_agent VARCHAR(255) NOT NULL, \n\tip_hint VARCHAR(64) NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT fk_user_session_user_id FOREIGN KEY(user_id) REFERENCES user (id) ON DELETE CASCADE, \n\tCONSTRAINT uq_user_session_token_hash UNIQUE (token_hash)\n)"
+]
+]

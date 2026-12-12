@@ -46,6 +46,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
             "request_id": getattr(request.state, "request_id", "-"),
             "detail": exc.detail,
         },
+        headers=getattr(exc, "headers", None),
     )
 
 

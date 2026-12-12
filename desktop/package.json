@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "icons": "python scripts/make-icons.py",
-    "sidecar:build": "node scripts/build-sidecar.mjs",
     "dev": "node scripts/dev.mjs",
+    "dev:all": "node scripts/dev-all.mjs",
     "dev:tauri": "tauri dev",
-    "build": "tauri build",
-    "tauri": "tauri",
-    "dev:all": "node scripts/dev-all.mjs"
+    "prepare:csp": "node scripts/prepare-tauri-config.mjs --prepare-only",
+    "build": "node scripts/prepare-tauri-config.mjs --build",
+    "build:acceptance": "node scripts/prepare-tauri-config.mjs --build-acceptance",
+    "tauri": "tauri"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.1.0"

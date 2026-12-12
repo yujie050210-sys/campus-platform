@@ -9,39 +9,6 @@
 
 export type HeatCell = { date: string; minutes: number; level: 0 | 1 | 2 | 3 | 4 };
 
-export type ReaderParagraph = {
-  id: string;
-  text: string;
-  page: number;
-  anchor: string;
-  hit?: boolean;
-};
-
-export type ReaderSection = {
-  id: string;
-  heading: string;
-  paragraphs: ReaderParagraph[];
-};
-
-export type ReaderDoc = {
-  id: number;
-  title: string;
-  versionNo: number;
-  publisher: string;
-  effectiveAt: string;
-  grades: string[];
-  locator: string;
-  sections: ReaderSection[];
-};
-
-export type GapRow = {
-  question: string;
-  asked: number;
-  refused: number;
-  lastAsked: string;
-  suggestion: string;
-};
-
 export type WeekCourse = {
   weekday: number; // 1=周一 … 7=周日
   start: string;
