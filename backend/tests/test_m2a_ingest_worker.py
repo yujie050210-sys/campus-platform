@@ -9,7 +9,8 @@ import pytest
 from arq import Retry
 from sqlalchemy import select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -21,7 +22,7 @@ PASSWORD='M2a-Probe-2026!'
 
 
 def actor(db,name='m2a-alice',role='student'):
-    user=User(username=name,password_hash=hash_password(PASSWORD),role=role,display_name=name,department='',grade='',status='active')
+    user=User(username=name,password_hash=hash_password(PASSWORD),role=role,display_name=name,department='',grade='',status='active', school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user); db.commit()
     return Actor(user.id,role,0,'active',name,name,'','',3442)
 
@@ -33,10 +34,8 @@ def upload(db,a,content=b'Course policy text for M2A.',**kw):
 
 
 def login(client,a):
-    client.cookies.clear()
-    r=client.post('/api/v1/auth/login',json={'username':a.username,'password':PASSWORD},headers={'Origin':'http://testserver'})
-    assert r.status_code==200,r.text
-    return {'Origin':'http://testserver','X-CSRF-Token':r.json()['csrf_token']}
+    from tests.owner_support import login_headers
+    return login_headers(client, a)
 
 
 @pytest.fixture
@@ -181,7 +180,7 @@ def test_privacy_delete_cancels_queued_and_clears_all_artifacts(client,db_sessio
     tid=r['task_id']; t=db_session.get(IngestionTask,tid); t.status='queued'; t.lease_token='old'; db_session.commit()
     h=login(client,a)
     if privacy:
-        response=client.post('/api/v1/privacy/delete-request',json={'confirm':True,'password':PASSWORD,'scopes':['personal_documents']},headers=h)
+        response=client.post('/api/v1/privacy/delete-request',json={'confirm':True,'scopes':['personal_documents']},headers=h)
     else:
         response=client.delete(f"/api/v1/personal-documents/{r['document']['id']}",headers=h)
     assert response.status_code==200,response.text
@@ -205,7 +204,7 @@ def test_index_inflight_delete_prevents_resurrection(client,db_session,queue_mod
         future=pool.submit(lambda: asyncio.run(ingest_document_version({},r['task_id'])))
         assert entered.wait(10)
         if privacy:
-            response=client.post('/api/v1/privacy/delete-request',json={'confirm':True,'password':PASSWORD,'scopes':['personal_documents']},headers=h)
+            response=client.post('/api/v1/privacy/delete-request',json={'confirm':True,'scopes':['personal_documents']},headers=h)
         else:
             response=client.delete(f"/api/v1/personal-documents/{r['document']['id']}",headers=h)
         resume.set(); future.result(timeout=10)
@@ -261,7 +260,7 @@ def test_manual_retry_authorization_dead_letter_listing_and_idempotency(client,d
     again=client.post(f'/api/v1/admin/tasks/{t.id}/retry',headers=hh)
     assert again.status_code==202 and again.json()==r.json()
     assert client.post(f'/api/v1/admin/tasks/{t.id}/retry',headers=h).status_code==409
-    assert client.post(f'/api/v1/admin/tasks/{t.id}/retry',headers=login(client,a)).status_code==403
+    assert client.post(f'/api/v1/admin/tasks/{t.id}/retry',headers=login(client,a)).status_code==409
 
 
 def test_mixed_pdf_build_fails_until_every_page_is_readable(db_session,tmp_path):

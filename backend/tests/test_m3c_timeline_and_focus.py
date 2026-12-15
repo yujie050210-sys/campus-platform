@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock, iso
 from app.db.models import FocusInterval, FocusSession, StudyTask, User
 from app.study import focus
@@ -16,19 +17,16 @@ T0 = datetime(2026, 11, 29, 16, 0, tzinfo=timezone.utc)
 
 @pytest.fixture
 def ctx(client, db_session, monkeypatch):
-    from app.auth import routes
-    routes._LOGIN_THROTTLE.reset()
     moment = [T0]
     monkeypatch.setattr(clock, "now", lambda: moment[0])
     user = User(username="m3c_synthetic", password_hash=hash_password("m3c-synthetic-password"),
-                role="student", status="active", display_name="合成测试", department="", grade="")
+                role="student", status="active", display_name="合成测试", department="", grade="", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     uid = user.id
-    response = client.post(API + "/auth/login", headers={"Origin": "http://testserver"},
-                           json={"username": user.username, "password": "m3c-synthetic-password"})
+    response = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert response.status_code == 200, response.text
-    headers = {"Origin": "http://testserver", "X-CSRF-Token": response.json()["csrf_token"]}
+    headers = {"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": response.json()["csrf_token"]}
     db_session.rollback()
     return uid, headers, moment
 
@@ -298,9 +296,8 @@ def test_sync_partial_overlapping_replacement_cannot_erase_ledger_edges(client, 
 
 
 def test_timeline_manual_and_sync_are_student_scoped(client, db_session, ctx):
-    from app.auth import routes
     other = User(username='m3c_other', password_hash=hash_password('m3c-other-password'),
-                 role='student', status='active', display_name='合成乙', department='', grade='')
+                 role='student', status='active', display_name='合成乙', department='', grade='', school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(other)
     db_session.flush()
     task = StudyTask(owner_id=other.id, title='他人DDL', kind='deadline', due_at=T0.replace(tzinfo=None),
@@ -316,13 +313,12 @@ def test_timeline_manual_and_sync_are_student_scoped(client, db_session, ctx):
     db_session.expire_all()
     other.role = 'admin'
     db_session.commit()
-    response = client.post(API+'/auth/login', headers={'Origin': 'http://testserver'},
-                           json={'username': other.username, 'password': 'm3c-other-password'})
-    admin_headers = {'Origin': 'http://testserver', 'X-CSRF-Token': response.json()['csrf_token']}
-    assert client.get(API+'/today').status_code == 403
-    assert client.get(API+'/tasks?start=2026-11-29&end=2026-12-05').status_code == 403
+    response = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, other.username)
+    admin_headers = {'Origin': 'http://127.0.0.1:8000', 'X-CSRF-Token': response.json()['csrf_token']}
+    assert client.get(API+'/today').status_code == 200
+    assert client.get(API+'/tasks?start=2026-11-29&end=2026-12-05').status_code == 200
     assert client.post(API+'/focus/sessions/manual', headers=admin_headers,
-                       json={'ended_at': iso(T0), 'duration_minutes': 1}).status_code == 403
+                       json={'ended_at': iso(T0), 'duration_minutes': 1}).status_code == 200
 
 
 @pytest.mark.parametrize('minutes', [0, 181, True, 1.5, '17'])

@@ -124,7 +124,7 @@ def test_school_backfill_uuid_defaults_and_sqlite_downgrades():
             conn.exec_driver_sql("INSERT INTO chat_room (id,name,description,is_open,last_seq) VALUES (301,'合成房间','',1,0)")
             for row_id in (401, 402):
                 conn.execute(sa.text("INSERT INTO study_task (id,owner_id,title,scheduled_date,status,priority,estimated_minutes,version,created_at,updated_at) VALUES (:id,101,'合成任务','2026-01-01','todo','normal',30,1,'2026-01-01','2026-01-01')"), {"id": row_id})
-            command.upgrade(config, m.HEAD_REVISION)
+            command.upgrade(config, m.REV_0009)
             assert conn.exec_driver_sql('SELECT school_id,major,school_verified_type,target_track FROM "user"').one() == (3442, "", "self_selected", "")
             assert conn.exec_driver_sql("SELECT school_id FROM document ORDER BY id").fetchall() == [(3442,), (None,)]
             assert conn.exec_driver_sql("SELECT school_id,room_kind FROM chat_room").one() == (3442, "campus")
@@ -136,7 +136,7 @@ def test_school_backfill_uuid_defaults_and_sqlite_downgrades():
             command.downgrade(config, m.REV_0004)
             assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == m.REV_0004
             assert not {"school", "user_preference", "user_llm_setting", "sync_op_log"} & set(sa.inspect(conn).get_table_names())
-            command.upgrade(config, m.HEAD_REVISION)
+            command.upgrade(config, m.REV_0009)
             command.downgrade(config, m.BASELINE_REVISION)
             assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == m.BASELINE_REVISION
             assert len(m._reflect_business_schema(sa.inspect(conn)).tables) == 26
@@ -154,7 +154,7 @@ def test_sqlite_message_partial_unique_and_llm_mode_check():
             conn.rollback()
             names = {row[1] for row in conn.exec_driver_sql("PRAGMA index_list(message)")}
             assert "uq_message_assistant_request" in names
-            conn.exec_driver_sql("INSERT INTO user VALUES (1,'m1a','hash','student','合成','','','active','2026-01-01',NULL,'',NULL,'self_selected',NULL,'')")
+            conn.exec_driver_sql("INSERT INTO user (id,username,password_hash,role,display_name,department,grade,status,created_at,school_id,major,graduation_year,school_verified_type,school_changed_at,target_track,workspace_id,workspace_generation,workspace_is_demo) VALUES (1,'m1a','hash','student','合成','','','active','2026-01-01',NULL,'',NULL,'self_selected',NULL,'',NULL,1,0)")
             conn.exec_driver_sql("INSERT INTO conversation (id,user_id,scope,title,created_at,last_message_at) VALUES (1,1,'campus','合成','2026-01-01','2026-01-01')")
             sql = "INSERT INTO message (conversation_id,request_id,role,content,answer_status,reason_code,query_snapshot_json,config_snapshot_json,latency_json,created_at) VALUES (1,'same',:role,'','','','{}','{}','{}','2026-01-01')"
             conn.execute(sa.text(sql), {"role": "user"})

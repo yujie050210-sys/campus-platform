@@ -152,6 +152,8 @@ def _payload(entity: str, raw) -> dict:
                 _reject()
             normalized.append({"start_at": start, "end_at": end})
         p["intervals"] = normalized
+    if entity == "daily_checkin":
+        p["share_note"] = False
     return p
 
 
@@ -189,6 +191,8 @@ def _snapshot(db: Session, entity: str, row) -> dict:
     else:
         names = PREFERENCE_FIELDS
     payload = {name: getattr(row, name) for name in names}
+    if entity == "daily_checkin":
+        payload["share_note"] = False
     if entity == "personal_wiki_page":
         payload["has_pending_candidate"] = row.compiled_candidate_md is not None
         payload["backlinks_json"] = json.loads(row.backlinks_json)
@@ -366,13 +370,13 @@ def _checkin(db: Session, actor: Actor, op: dict, p: dict):
     seq = service._next_sync_seq(db, actor.user_id)[0]
     if row is None:
         row = DailyCheckin(user_id=actor.user_id, client_uuid=op["client_uuid"], sync_seq=seq,
-                           local_date=p["local_date"], note=p.get("note", ""), share_note=p.get("share_note", False))
+                           local_date=p["local_date"], note=p.get("note", ""), share_note=False)
         db.add(row)
         status = "created"
     else:
         if p.get("note"):
             row.note = p["note"]
-        row.share_note = row.share_note or p.get("share_note", False)
+        row.share_note = False
         row.client_uuid = row.client_uuid or op["client_uuid"]
         row.sync_seq = seq
         status = "merged"
@@ -536,11 +540,13 @@ def _upsert(db: Session, actor: Actor, op: dict, row, p: dict, client_time):
 
 
 def _validate_batch(raw):
-    if not isinstance(raw, dict) or not isinstance(raw.get("ops"), list) or not 1 <= len(raw["ops"]) <= 100:
+    if not isinstance(raw, dict) or raw.keys() != {'ops'} or not isinstance(raw.get("ops"), list) or not 1 <= len(raw["ops"]) <= 100:
         _reject()
     for op in raw["ops"]:
         if not isinstance(op, dict):
             _reject()
+        if op.keys() - {'op_id', 'entity', 'client_uuid', 'action', 'base_version', 'client_updated_at', 'payload'}:
+            _reject('PAYLOAD_FIELD_FORBIDDEN')
         for key in ("op_id", "client_uuid"):
             if not isinstance(op.get(key), str) or not 1 <= len(op[key]) <= 36:
                 _reject()
@@ -558,6 +564,7 @@ def push(raw: object = Body(...), actor: Actor = Depends(require_student), db: S
     ops = _validate_batch(raw)
     try:
         db_locks.enter_user_write_tx(db, actor.user_id)
+        _check_binding(db, actor)
     except OperationalError as exc:
         if db_locks.is_lock_contention(exc):
             raise conflict("该资源正在处理中，请稍后重试", "MUTATION_IN_PROGRESS")
@@ -612,6 +619,8 @@ def push(raw: object = Body(...), actor: Actor = Depends(require_student), db: S
 @router.get("/pull")
 def pull(cursor: int = -1, cursor_entity: str | None = None, cursor_id: int | None = None,
          limit: int = 200, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    db_locks.enter_user_write_tx(db, actor.user_id)
+    _check_binding(db, actor)
     if cursor < -1:
         _reject()
     if (cursor_entity is None) != (cursor_id is None):
@@ -635,3 +644,14 @@ def pull(cursor: int = -1, cursor_entity: str | None = None, cursor_id: int | No
     if items:
         response.update(next_entity=items[-1]["entity"], next_id=items[-1]["server_id"])
     return jsonable_encoder(response)
+
+
+def _check_binding(db, actor):
+    from app.db.models import User
+    if 'trusted_binding' in db.info:
+        from app.auth.workspace import verify_binding
+        verify_binding(db, db.info['trusted_binding'])
+    user = db.get(User, actor.user_id, populate_existing=True)
+    if (user is None or user.status != 'active' or user.school_id != actor.school_id
+            or user.workspace_id != actor.workspace_id or user.workspace_generation != actor.generation):
+        raise AppError('WORKSPACE_STALE', '工作区已变化', 409)

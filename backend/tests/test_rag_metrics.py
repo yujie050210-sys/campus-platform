@@ -20,8 +20,8 @@ def metrics_data(db_session, monkeypatch):
     for sid in (99001, 99002):
         db_session.add(School(id=sid, code=f"m4b-{sid}", name=f"合成学校{sid}"))
     db_session.flush()
-    user = User(username="metrics-synthetic", password_hash="!", school_id=99001)
-    other = User(username="metrics-other", password_hash="!", school_id=99002)
+    user = User(username="metrics-synthetic", password_hash="!", school_id=99001, workspace_id=str(__import__('uuid').uuid4()))
+    other = User(username="metrics-other", password_hash="!", school_id=99002, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add_all([user, other]); db_session.flush()
     return db_session, user, other
 

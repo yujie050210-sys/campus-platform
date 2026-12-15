@@ -15,7 +15,8 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import LOCAL_TZ, FixedClock, iso
 from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
@@ -34,7 +35,7 @@ from app.study import checkins, focus, routes as study_routes, summary
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PASSWORD = "focus-statistics-password-2026"
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 T0 = datetime(2026, 11, 17, 2, 0, 0, tzinfo=timezone.utc)  # Asia/Shanghai 10:00
 
 
@@ -50,7 +51,7 @@ def _make_user(db_session, username: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     return user
@@ -72,13 +73,8 @@ def _actor(db_session, username: str) -> Actor:
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _fresh():

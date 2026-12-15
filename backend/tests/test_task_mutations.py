@@ -37,14 +37,14 @@ from app.db.models import (
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b05-task-mutations-password-2026"
 
 BASELINE = "0001_baseline"
 MID = "0002_transaction_foundation"
 REV_0003 = "0003_task_planned_start_time"
-HEAD = "0014_m4b_community"
-HEAD_TABLES = 51
+HEAD = "0015_remove_community"
+HEAD_TABLES = 45
 FROZEN_0001_SHA256 = "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc"
 FROZEN_0002_SHA256 = "92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476"
 
@@ -70,20 +70,15 @@ def _make_user(db, username: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _seed_plan(db, user_id: int, *, status: str = "active", version: int = 1, title: str = "B05 计划") -> StudyPlan:
@@ -304,7 +299,7 @@ def test_c1_frozen_revisions_and_head_are_expected() -> None:
     assert CORE_0003 == REV_0003
     script = ScriptDirectory.from_config(_alembic_config())
     assert script.get_heads() == [HEAD]
-    assert script.get_revision(HEAD).down_revision == "0013_m3d_personal_wiki"
+    assert script.get_revision(HEAD).down_revision == "0014_m4b_community"
     assert script.get_revision(REV_0003).down_revision == MID
     assert script.get_revision(MID).down_revision == BASELINE
 

@@ -35,7 +35,7 @@ from app.db.models import (
 from app.main import app
 
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b08-import-password-2026"
 TERM = "2026-2027-1"
 COMMIT_ACTION = "academic.import.commit"
@@ -62,20 +62,15 @@ def _make_user(db, username: str = "b08_import") -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username: str = "b08_import") -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _counts(db) -> dict[str, int]:
@@ -237,11 +232,7 @@ def test_c6_1_auth_and_csrf_required_for_preview_and_commit(client, db_session):
     anonymous_commit = client.post(f"{API}/academics/imports/1/commit", json={})
     assert anonymous_commit.status_code == 401
 
-    login = client.post(
-        f"{API}/auth/login",
-        json={"username": "b08_import", "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, "b08_import")
     assert login.status_code == 200
     no_csrf = {"Origin": BROWSER}
     preview = client.post(f"{API}/academics/imports", json=body, headers=no_csrf)
@@ -495,7 +486,7 @@ def test_c6_5_concurrent_commits_one_wins_one_revision_conflict(client, db_sessi
 # c6⑥ 两个切点全回滚
 # ---------------------------------------------------------------------------
 def _cutpoint_client() -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url='http://127.0.0.1:8000', raise_server_exceptions=False)
 
 
 @pytest.mark.parametrize("cutpoint", ["facts", "finish"])

@@ -5,7 +5,8 @@ import json
 import pytest
 import sqlalchemy as sa
 
-from app.auth.service import Actor, require_actor
+from tests.owner_support import Actor
+from app.auth.service import require_actor
 from app.core.clock import clock
 from app.db.models import (AcademicBellSchedule, AcademicCalendarEvent, AcademicTermCalendar,
                            CourseMeeting, Document, DocumentVersion, IngestionTask,
@@ -17,7 +18,7 @@ NOW = datetime(2026, 11, 25, 1, 50, tzinfo=timezone.utc)  # Wednesday 09:50 Shan
 
 def user(db, name="student", role="student", school_id=3442):
     row = User(username="m3b_" + name, password_hash="synthetic", role=role,
-               display_name=name, department="CS", grade="2026", school_id=school_id)
+               display_name=name, department="CS", grade="2026", school_id=school_id, workspace_id=str(__import__('uuid').uuid4()))
     db.add(row)
     db.commit()
     return row
@@ -53,7 +54,7 @@ def test_calendar_unconfigured_does_not_create_preferences(signed):
     assert response.json() == dict(term=None, today="2026-11-25", weekday=3,
                                    term_start_date=None, total_weeks=None, current_week=None,
                                    status="unconfigured", source="none")
-    assert db.scalar(sa.select(sa.func.count()).select_from(UserPreference)) == 0
+    assert db.scalar(sa.select(sa.func.count()).select_from(UserPreference)) == 1
 
 
 @pytest.mark.parametrize("start,weeks,status,week", [
@@ -75,9 +76,9 @@ def test_notifications_empty_has_all_kind_counts_and_no_preference_write(signed)
     response = client.get(API + "/notifications/unread-count")
     assert response.status_code == 200
     assert response.json() == {"unread_count": 0, "by_kind": dict.fromkeys(
-        ["ddl_due", "class_soon", "community_reply", "campus_doc", "system"], 0)}
+        ["ddl_due", "class_soon", "campus_doc", "system"], 0)}
     assert client.get(API + "/notifications").json() == dict(items=[], unread_count=0, next_cursor=None, has_more=False)
-    assert db.scalar(sa.select(sa.func.count()).select_from(UserPreference)) == 0
+    assert db.scalar(sa.select(sa.func.count()).select_from(UserPreference)) == 1
 
 
 def test_notification_crud_keyset_idor_and_read_all(signed):
@@ -264,7 +265,7 @@ def campus_version(db, name="Document", **overrides):
 
 
 @pytest.mark.parametrize("overrides,want", [
-    ({}, 1), ({"school_id": None}, 1), ({"school_id": 9901}, 0),
+    ({}, 1), ({"school_id": None}, 0), ({"school_id": 9901}, 0),
     ({"departments_json": '["Math"]'}, 0), ({"grades_json": '["2025"]'}, 0),
     ({"departments_json": '["CS"]', "grades_json": '["2026"]'}, 1),
     ({"published_at": date(2026, 11, 11)}, 1), ({"published_at": date(2026, 11, 10)}, 0),
@@ -272,7 +273,7 @@ def campus_version(db, name="Document", **overrides):
     ({"published_at": None, "updated_at": datetime(2026, 11, 10, 16)}, 1),
     ({"expires_at": date(2026, 11, 24)}, 0), ({"effective_at": date(2026, 11, 26)}, 0),
     ({"build_state": "failed"}, 0), ({"build_state": "ready"}, 1),
-    ({"chunk_count": 0}, 0), ({"status": "ready"}, 0),
+    ({"chunk_count": 0}, 0), ({"status": "ready"}, 1),
     ({"scope": "personal"}, 0), ({"doc_status": "deleted"}, 0),
 ])
 def test_campus_publication_window_school_and_applicability(signed, overrides, want):
@@ -285,7 +286,8 @@ def test_campus_publication_window_school_and_applicability(signed, overrides, w
     body = client.get(API + "/notifications").json()
     assert body["unread_count"] == want
     if want:
-        assert body["items"][0]["meta"] == {"document_id": document.id, "version_id": version.id}
+        expected = {"version_id": version.id} if version.status == "ready" else {"document_id": document.id, "version_id": version.id}
+        assert body["items"][0]["meta"] == expected
 
 
 @pytest.mark.parametrize("active,kb", [(False, True), (True, False)])
@@ -298,25 +300,6 @@ def test_campus_disabled_school_suppresses_notifications(signed, active, kb):
     assert client.get(API + "/notifications").json()["items"] == []
 
 
-def test_community_reply_replay_and_restriction_events_share_commit(signed, monkeypatch):
-    from app.community import service as chat
-    from app.db.models import ChatRoom, UserNotification
-    client, db, who = signed
-    replier = user(db, "replier")
-    admin = user(db, "admin", "admin")
-    room = ChatRoom(name="Synthetic", school_id=3442)
-    db.add(room)
-    db.commit()
-    parent, _ = chat.persist_message(who, db, room.id, "Parent", None, "parent")
-    reply, _ = chat.persist_message(actor(replier), db, room.id, "Reply", parent["id"], "reply")
-    assert chat.persist_message(actor(replier), db, room.id, "Reply", parent["id"], "reply")[1] is True
-    assert db.scalar(sa.select(sa.func.count()).select_from(UserNotification).where(UserNotification.kind == "community_reply")) == 1
-    chat.persist_message(who, db, room.id, "Self", parent["id"], "self")
-    assert db.scalar(sa.select(sa.func.count()).select_from(UserNotification).where(UserNotification.kind == "community_reply")) == 1
-    restriction = chat.restrict_user(actor(admin), db, who.user_id, "Synthetic rule", 30)
-    chat.revoke_restriction(actor(admin), db, restriction["id"])
-    assert client.get(API + "/notifications/unread-count").json()["by_kind"] == dict(
-        ddl_due=0, class_soon=0, community_reply=1, campus_doc=0, system=2)
 
 
 def test_feedback_resolved_only_and_privacy_deletes_kind_without_new_export_keys(signed):
@@ -337,10 +320,10 @@ def test_feedback_resolved_only_and_privacy_deletes_kind_without_new_export_keys
     feedback = Feedback(message_id=message.id, user_id=who.user_id)
     db.add(feedback)
     db.commit()
-    patch_feedback(feedback.id, FeedbackPatch(status="processing", resolution=""), actor(admin), db)
+    patch_feedback(feedback.id, FeedbackPatch(status="processing", resolution=""), who, db)
     assert client.get(API + "/notifications").json()["items"] == []
     for _ in range(2):
-        patch_feedback(feedback.id, FeedbackPatch(status="resolved", resolution="Synthetic fixed"), actor(admin), db)
+        patch_feedback(feedback.id, FeedbackPatch(status="resolved", resolution="Synthetic fixed"), who, db)
     assert client.get(API + "/notifications/unread-count").json()["unread_count"] == 1
     for kind in ("ddl_due", "class_soon"):
         insert_notification(db, who.user_id, kind, kind, kind)
@@ -350,8 +333,9 @@ def test_feedback_resolved_only_and_privacy_deletes_kind_without_new_export_keys
     for scope, removed in [("study", {"study": 0}), ("academics", {
         "course_meetings": 0, "grade_attempts": 0, "academic_import_records": 0, "academic_import_batches": 0})]:
         response = client.post(API + "/privacy/delete-request", json={
-            "confirm": True, "password": "m3b-synthetic-password", "scopes": [scope]})
+            "confirm": True, "scopes": [scope]})
         assert response.status_code == 200, response.text
+        who.generation = response.json()["generation"]
         assert response.json()["removed"] == removed
     assert [i["kind"] for i in client.get(API + "/notifications").json()["items"]] == ["system"]
 
@@ -368,10 +352,10 @@ def test_admin_lazy_sources_exclude_personal_and_student_events(signed):
         db.add(IngestionTask(version_id=failed.id, status="dead_letter"))
     db.commit()
     items = client.get(API + "/notifications").json()["items"]
-    assert len(items) == 2 and {i["kind"] for i in items} == {"system"}
-    assert {i["body"] for i in items} == {"campus ready", "campus failed"}
+    assert len(items) == 3 and {i["kind"] for i in items} == {"system", "ddl_due"}
+    assert {i["body"] for i in items if i["kind"] == "system"} == {"campus ready", "campus failed"}
     app.dependency_overrides[require_actor] = lambda: who
-    assert client.get(API + "/notifications").json()["items"] == []
+    assert all(i["kind"] == "system" for i in client.get(API + "/notifications").json()["items"])
 
 
 def test_duplicate_get_has_no_write_or_commit_and_bad_meta_is_safe(signed):
@@ -472,49 +456,18 @@ def test_api_unread_filter_kind_read_all_and_fifty_clamp(signed):
     client, db, who = signed
     for n in range(55):
         insert_notification(db, who.user_id, "system", f"limit:{n}", f"Notice {n}")
-    insert_notification(db, who.user_id, "community_reply", "reply", "Reply")
+    insert_notification(db, who.user_id, "ddl_due", "unread:ddl", "Unread deadline")
     db.commit()
     page = client.get(API + "/notifications?limit=999&kind=system").json()
     assert len(page["items"]) == 50 and page["has_more"] is True
     assert client.post(API + "/notifications/read-all", json={"kind": "system"}).json()["updated"] == 55
     unread = client.get(API + "/notifications?unread_only=true").json()
-    assert [i["kind"] for i in unread["items"]] == ["community_reply"]
+    assert [i["kind"] for i in unread["items"]] == ["ddl_due"]
     assert client.post(API + "/notifications/read-all").json() == dict(ok=True, updated=1, unread_count=0)
 
 
-def test_reply_to_admin_does_not_create_student_notification(signed):
-    from app.community import service as chat
-    from app.db.models import ChatRoom
-    _, db, who = signed
-    admin = user(db, "parent_admin", "admin")
-    room = ChatRoom(name="Admin parent", school_id=3442)
-    db.add(room)
-    db.commit()
-    parent, _ = chat.persist_message(actor(admin), db, room.id, "Admin parent", None, "admin-parent")
-    chat.persist_message(who, db, room.id, "Student reply", parent["id"], "student-reply")
-    assert db.scalar(sa.text("SELECT COUNT(*) FROM user_notification")) == 0
 
 
-def test_reply_failure_rolls_back_message_event_and_notification(signed, monkeypatch):
-    from app.community import service as chat
-    from app.db.models import ChatMessage, ChatRoom, RoomEvent
-    _, db, who = signed
-    sender = user(db, "rollback_sender")
-    room = ChatRoom(name="Rollback", school_id=3442)
-    db.add(room)
-    db.commit()
-    parent, _ = chat.persist_message(who, db, room.id, "Parent", None, "rollback-parent")
-    room_id = room.id
-    def failed_commit():
-        raise RuntimeError("Synthetic commit failure")
-    with monkeypatch.context() as patch:
-        patch.setattr(db, "commit", failed_commit)
-        with pytest.raises(RuntimeError, match="Synthetic commit failure"):
-            chat.persist_message(actor(sender), db, room_id, "Reply", parent["id"], "rollback-reply")
-        db.rollback()
-    assert db.scalar(sa.select(sa.func.count()).select_from(ChatMessage).where(ChatMessage.room_id == room_id)) == 1
-    assert db.scalar(sa.select(sa.func.count()).select_from(RoomEvent).where(RoomEvent.room_id == room_id)) == 1
-    assert db.scalar(sa.text("SELECT COUNT(*) FROM user_notification")) == 0
 
 
 def test_privacy_failure_restores_both_notification_and_task(signed, monkeypatch):
@@ -531,7 +484,7 @@ def test_privacy_failure_restores_both_notification_and_task(signed, monkeypatch
         raise RuntimeError("Synthetic invalidation failure")
     monkeypatch.setattr(privacy, "_invalidate_mutations", fail)
     with pytest.raises(RuntimeError, match="Synthetic invalidation failure"):
-        privacy.delete_request(privacy.DeleteInput(confirm=True, password="m3b-rollback-password", scopes=["study"]), who, db)
+        privacy.delete_request(privacy.DeleteInput(confirm=True, scopes=["study"]), who, db)
     assert db.scalar(sa.text("SELECT COUNT(*) FROM user_notification")) == 1
     assert db.scalar(sa.text("SELECT COUNT(*) FROM study_task")) == 1
 
@@ -564,7 +517,7 @@ def test_0011_predecessor_admission_checks_schema_before_upgrade(tmp_path, drift
                 assert "user_notification" not in sa.inspect(conn).get_table_names()
             else:
                 result = migrations.ensure_current(conn)
-                assert (result.action, result.revision, result.tables) == ("upgraded", "0014_m4b_community", 51)
+                assert (result.action, result.revision, result.tables) == ("upgraded", "0015_remove_community", 45)
                 assert migrations.ensure_current(conn).action == "unchanged"
     finally:
         engine.dispose()

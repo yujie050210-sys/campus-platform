@@ -27,11 +27,11 @@ from app.db.models import (
 )
 
 API = "/api/v1"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b10-source-synthetic-password"
 TERM = "2025-2026-1"
 PREVIOUS_REVISION = "0005_academic_calendar_schedule"
-HEAD_REVISION = "0014_m4b_community"
+HEAD_REVISION = "0015_remove_community"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 OLD_MIGRATION_SHA256 = {
     "0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
@@ -66,7 +66,7 @@ def _make_user(db, username: str, *, user_id: int | None = None) -> User:
         department="合成学院",
         grade="2026级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     if user_id is not None:
         user.id = user_id
     db.add(user)
@@ -75,13 +75,8 @@ def _make_user(db, username: str, *, user_id: int | None = None) -> User:
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 @pytest.fixture
@@ -210,7 +205,7 @@ def test_c1_head_chain_and_0001_through_0005_bytes_are_unchanged():
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == "0013_m3d_personal_wiki"
+    assert scripts.get_revision(HEAD_REVISION).down_revision == "0014_m4b_community"
     for name, expected in OLD_MIGRATION_SHA256.items():
         assert hashlib.sha256((MIGRATIONS_DIR / "versions" / name).read_bytes()).hexdigest() == expected
 
@@ -245,13 +240,13 @@ def test_c1_ensure_current_upgrades_0005_and_downgrade_restores_34_table_structu
     try:
         with engine.connect() as connection:
             result = ensure_current(connection)
-        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 51)
+        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
     finally:
         engine.dispose()
 
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == (HEAD_REVISION,)
-        assert _business_tables(raw) == old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }
+        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
         columns = raw.execute('PRAGMA table_info("academic_import_batch")').fetchall()
         assert columns[:len(old_columns)] == old_columns
         assert [column[1] for column in columns[len(old_columns):]] == [
@@ -512,7 +507,7 @@ def test_c10_privacy_delete_keeps_removed_keys_and_five_step_order_and_removes_f
     try:
         response = client.post(
             f"{API}/privacy/delete-request", headers=headers,
-            json={"password": PASSWORD, "confirm": True},
+            json={"confirm": True, "scopes": ["personal_documents", "conversations", "study", "academics"]},
         )
     finally:
         sa.event.remove(engine, "before_cursor_execute", record_delete)

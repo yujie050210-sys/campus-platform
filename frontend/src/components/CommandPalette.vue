@@ -27,8 +27,13 @@ import {
 } from "lucide-vue-next";
 import { api, ApiError, newIdempotencyKey } from "../api/client";
 import type { Task } from "../api/types";
-import { demoState, parseCapture, removeCapture, resetDemo, weekdayLabel } from "../mock/store";
+import { demoState, parseCapture, removeCapture, weekdayLabel } from "../mock/store";
 import { useTheme } from "../stores/theme";
+
+const props = defineProps<{
+  canDemoReset?: boolean;
+  onResetDemo?: () => Promise<{ generation: number }>;
+}>();
 
 const router = useRouter();
 const theme = useTheme();
@@ -143,49 +148,77 @@ async function importDrafts() {
 }
 
 const navigations: Item[] = [
-  { id: "today", label: "今日学习", hint: "任务、打卡、专注", icon: LayoutGrid, run: () => go("/today") },
+  { id: "today", label: "今日", hint: "任务、打卡、专注", icon: LayoutGrid, run: () => go("/today") },
+  { id: "library", label: "知识库 · 资料", hint: "个人资料、校园制度与个人 Wiki", icon: Library, run: () => go("/library") },
+  { id: "govern", label: "知识库 · 治理", hint: "文档版本、构建任务、学业规则、问答记录", icon: BookOpen, run: () => go("/library/govern") },
+  { id: "quality", label: "知识库 · 质量", hint: "指标概览、知识缺口、反馈、评测候选", icon: Shield, run: () => go("/library/quality") },
+  { id: "eval-report", label: "评测报告（只读）", hint: "36 题检索与门控消融报告", icon: Shield, run: () => go("/library/quality/eval-report") },
+  { id: "assistant", label: "助手", hint: "带原文引用的校园问答", icon: Sparkles, run: () => go("/assistant") },
+  { id: "timetable", label: "课表", hint: "课表与导入", icon: CalendarDays, run: () => go("/timetable") },
   { id: "schedule", label: "本周安排", hint: "周视图 · 拖拽改期", icon: CalendarDays, run: () => go("/schedule") },
   { id: "plans", label: "学习计划", hint: "计划与进度", icon: BookOpen, run: () => go("/plans") },
-  { id: "library", label: "学习资料", hint: "个人与校园资料", icon: Library, run: () => go("/library") },
-  { id: "assistant", label: "AI 助手", hint: "带来源的回答", icon: Sparkles, run: () => go("/assistant") },
-  { id: "insights", label: "学习记录", hint: "统计与复盘", icon: Timer, run: () => go("/insights") },
+  { id: "insights", label: "记录", hint: "学习统计与复盘", icon: Timer, run: () => go("/insights") },
   { id: "graduation", label: "毕业自查", hint: "学分与学位自查", icon: GraduationCap, run: () => go("/graduation") },
-  { id: "settings", label: "设置中心", hint: "个人资料与偏好", icon: Settings, run: () => go("/settings") },
+  { id: "onboarding", label: "首启引导", hint: "配置院系年级与首份资料", icon: Sparkles, run: () => go("/onboarding") },
+  { id: "settings", label: "设置", hint: "画像、模型、同步与隐私", icon: Settings, run: () => go("/settings") },
   { id: "settings-ai", label: "AI 模型设置", hint: "BYOK / 本机模型 / Mock", icon: Sparkles, run: () => go("/settings/ai") },
   { id: "settings-privacy", label: "隐私与数据", hint: "导出与按范围清理", icon: Shield, run: () => go("/settings/privacy") },
-  { id: "design", label: "设计系统", hint: "令牌与组件预览", icon: LayoutGrid, run: () => go("/design") },
 ];
 
-const actions: Item[] = [
-  {
-    id: "theme",
-    label: theme.resolved.value === "dark" ? "切换到浅色" : "切换到深色",
-    hint: "外观",
-    icon: theme.resolved.value === "dark" ? Sun : Moon,
-    run: () => {
-      theme.toggleTheme();
-      close();
+const actions = computed<Item[]>(() => {
+  const list: Item[] = [
+    {
+      id: "theme",
+      label: theme.resolved.value === "dark" ? "切换到浅色" : "切换到深色",
+      hint: "暖纸白 / 深炭",
+      icon: theme.resolved.value === "dark" ? Sun : Moon,
+      run: () => {
+        theme.toggleTheme();
+        close();
+      },
     },
-  },
-  {
-    id: "focus",
-    label: "开始 25 分钟专注",
-    hint: "计时",
-    icon: Timer,
-    run: () => go("/focus?minutes=25"),
-  },
-  {
-    id: "reset",
-    label: "重置本地演示数据",
-    hint: "本地速记草稿",
-    icon: RotateCcw,
-    run: () => {
-      resetDemo();
-      savedTip.value = "本地演示数据已重置";
-      window.setTimeout(() => (savedTip.value = ""), 1800);
+    {
+      id: "focus",
+      label: "开始 25 分钟专注",
+      hint: "全屏浮层",
+      icon: Timer,
+      run: () => go("/focus?minutes=25"),
     },
-  },
-];
+  ];
+  if (props.canDemoReset && props.onResetDemo) {
+    list.push({
+      id: "reset-demo-workspace",
+      label: "重置示例工作区",
+      hint: "仅示例库可用",
+      icon: RotateCcw,
+      run: async () => {
+        try {
+          const { ElMessageBox } = await import("element-plus");
+          await ElMessageBox.confirm(
+            "重置示例库将清除当前示例修改、推进工作区代次并恢复初始合成语料与学习记录（不会影响个人库）。是否继续？",
+            "重置示例工作区",
+            {
+              confirmButtonText: "确认重置",
+              cancelButtonText: "取消",
+              type: "warning",
+            },
+          );
+        } catch {
+          return;
+        }
+        captureError.value = "";
+        try {
+          const res = await props.onResetDemo!();
+          savedTip.value = `示例库已重置（代次 v${res.generation}）`;
+          clearTipLater();
+        } catch (err) {
+          captureError.value = err instanceof Error ? err.message : "重置示例失败";
+        }
+      },
+    });
+  }
+  return list;
+});
 
 const items = computed<Item[]>(() => {
   const keyword = query.value.trim();
@@ -200,7 +233,7 @@ const items = computed<Item[]>(() => {
         },
       ]
     : [];
-  const pool = [...drafts, ...navigations, ...actions];
+  const pool = [...drafts, ...navigations, ...actions.value];
   const matched = keyword ? pool.filter((item) => item.label.includes(keyword) || item.hint.includes(keyword)) : pool;
   if (keyword && parsed.value.matched) {
     const capture: Item = {

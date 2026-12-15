@@ -65,9 +65,10 @@ REV_0011 = "0011_m2b_hybrid_rag"
 REV_0012 = "0012_m3b_notifications"
 REV_0013 = "0013_m3d_personal_wiki"
 REV_0014 = "0014_m4b_community"
-HEAD_REVISION = REV_0014
+REV_0015 = "0015_remove_community"
+HEAD_REVISION = REV_0015
 # 已批准 revision 链（顺序：旧→新）。只运行链上的 revision，不运行任意脚本。
-_KNOWN_REVISIONS = (BASELINE_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005, REV_0006, REV_0007, REV_0008, REV_0009, REV_0010, REV_0011, REV_0012, REV_0013, HEAD_REVISION)
+_KNOWN_REVISIONS = (BASELINE_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005, REV_0006, REV_0007, REV_0008, REV_0009, REV_0010, REV_0011, REV_0012, REV_0013, REV_0014, HEAD_REVISION)
 _SUPPORTED_DIALECT = "sqlite"
 _LAYOUT_DIR = Path(__file__).resolve().parents[2] / "migrations"
 _VERSION_TABLE = "alembic_version"
@@ -694,7 +695,7 @@ def _check_pg_only(inspector: sa.Inspector, names: list[str]) -> None:
             raise SchemaMismatchError([f"SQLite contains PostgreSQL-only objects: {sorted(extras)}"])
         return
     versions = connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalars().all() if _VERSION_TABLE in inspector.get_table_names() else []
-    required = any(v in {REV_0011, REV_0012, REV_0013, REV_0014} for v in versions) or "retrieval_ticket_use" in names
+    required = any(v in {REV_0011, REV_0012, REV_0013, REV_0014, REV_0015} for v in versions) or "retrieval_ticket_use" in names
     cols = dict(connection.execute(sa.text(
         "SELECT a.attname, format_type(a.atttypid,a.atttypmod) FROM pg_attribute a "
         "WHERE a.attrelid='document_chunk'::regclass AND a.attnum>0 AND NOT a.attisdropped"
@@ -980,7 +981,9 @@ def _assert_layout() -> None:
         if current.down_revision is None:
             break
         current = script.get_revision(current.down_revision)
-    if chain != [HEAD_REVISION, REV_0013, REV_0012, REV_0011, REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]:
+    if any(len(rev) > 32 for rev in chain):
+        raise UnsupportedRevisionError("revision exceeds VARCHAR(32)")
+    if chain != [HEAD_REVISION, REV_0014, REV_0013, REV_0012, REV_0011, REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]:
         raise UnsupportedRevisionError(f"迁移脚本链异常：{chain}")
 
 
@@ -997,6 +1000,7 @@ _REV_0010: _Schema | None = None
 _REV_0011: _Schema | None = None
 _REV_0012: _Schema | None = None
 _REV_0013: _Schema | None = None
+_REV_0014: _Schema | None = None
 _HEAD: _Schema | None = None
 
 
@@ -1135,6 +1139,18 @@ def _rev_0013_schema() -> _Schema:
     if _REV_0013 is None:
         _REV_0013 = _reference_schema(REV_0013)
     return _REV_0013
+
+
+def _rev_0014_schema() -> _Schema:
+    global _REV_0014
+    if _REV_0014 is None:
+        _REV_0014 = _reference_schema(REV_0014)
+    return _REV_0014
+
+
+def _check_community_constraints(inspector, revision):
+    module = ScriptDirectory.from_config(_build_config()).get_revision(REV_0015).module
+    return module.check_constraints(inspector, revision == REV_0015)
 
 
 def _head_schema() -> _Schema:
@@ -1620,10 +1636,22 @@ def _check_and_apply_current(connection: sa.Connection, inspector: sa.Inspector)
 
     if version.kind == "valid" and version.revision == HEAD_REVISION:
         # 当前 head：必须精确匹配 head 期望才 unchanged；漂移/多余对象零写入拒绝。
-        problems = extra + _compare(head_expected, actual)
+        problems = extra + _compare(head_expected, actual) + _check_community_constraints(inspector, HEAD_REVISION)
         if problems:
             raise SchemaMismatchError(problems)
         return MigrationResult(action="unchanged", revision=HEAD_REVISION, tables=len(actual.tables))
+
+    if version.kind == "valid" and version.revision == REV_0014:
+        problems = extra + _compare(_rev_0014_schema(), actual) + _check_community_constraints(inspector, REV_0014)
+        if problems:
+            raise SchemaMismatchError(problems)
+        _end_read_transaction(connection)
+        _run_upgrade_to(connection, HEAD_REVISION)
+        rebuilt = _reflect_after_write(connection)
+        drift = _compare(head_expected, rebuilt)
+        if drift:
+            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
+        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
 
     if version.kind == "valid" and version.revision == REV_0013:
         problems = extra + _compare(_rev_0013_schema(), actual)

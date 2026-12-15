@@ -13,7 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.config import settings
 from app.core.errors import AppError
 from app.db.models import (
@@ -46,7 +47,7 @@ def _account(username: str, role: str, department: str, grade: str) -> User:
         department=department,
         grade=grade,
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
 
 
 def _marker(label: str) -> str:
@@ -86,13 +87,8 @@ def synthetic_accounts(db_session):
 
 
 def _login(client: TestClient, db_session, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": "http://testserver"},
-    )
-    assert response.status_code == 200, response.text
-    return {"X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _actor_of(db_session, username: str) -> Actor:
@@ -306,7 +302,7 @@ def test_owner_personal_ready_is_usable_and_retrievable_end_to_end(client, db_se
         assert owned.json()["message"] == missing.json()["message"]
         _absent([marker], owned.json())
     bob_headers = _login(client, db_session, "privacy-bob")
-    assert client.get(f"{API}/admin/versions/{version_id}", headers=bob_headers).status_code == 403
+    assert client.get(f"{API}/admin/versions/{version_id}", headers=bob_headers).status_code == 404
 
     # 本人删除仍成功；A 删除后 reader 立即 404，B 依旧 404。
     alice_headers = _login(client, db_session, "privacy-alice")
@@ -757,7 +753,7 @@ def test_admin_lists_and_feedback_exclude_personal_objects(client, db_session, s
     personal_feedback = _make_conversation_with_feedback(db_session, "privacy-alice", scope="personal", marker=marker)
 
     # 合法校园资产：一条 pending 反馈与查询是否还包括。
-    _make_conversation_with_feedback(db_session, "privacy-bob", scope="campus", marker=_marker("BOB-CAMPUS"))
+    _make_conversation_with_feedback(db_session, "privacy-root", scope="campus", marker=_marker("ROOT-CAMPUS"))
 
     headers = _login(client, db_session, "privacy-root")
     rejected = [marker, "借阅"]

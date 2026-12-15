@@ -46,7 +46,7 @@ from app.db.models import (
 from app.main import app
 
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b08-guard-password-2026"
 
 SCHEDULE_HEADER = ["课程名称", "星期", "节次", "周次", "教师", "上课地点"]
@@ -74,20 +74,15 @@ def _make_user(db, username: str = "b08_guard") -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username: str = "b08_guard") -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _counts(db) -> dict[str, int]:

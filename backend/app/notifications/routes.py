@@ -10,7 +10,7 @@ from app.core.db import get_db
 from app.notifications import service
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
-Kind = Literal["ddl_due", "class_soon", "community_reply", "campus_doc", "system"]
+Kind = Literal["ddl_due", "class_soon", "campus_doc", "system"]
 
 
 class ReadAllBody(BaseModel):

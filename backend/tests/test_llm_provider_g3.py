@@ -11,7 +11,8 @@ import time
 import pytest
 from sqlalchemy import func, select, update
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.conversations import service
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -94,7 +95,7 @@ def _evidence():
 
 def _account(db):
     user = User(username="b16-synthetic-student", password_hash=hash_password(PASSWORD), role="student",
-                display_name="合成账号", department="合成院系", grade="2026级")
+                display_name="合成账号", department="合成院系", grade="2026级", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return Actor(user_id=user.id, role=user.role, session_id=0, status=user.status,
@@ -116,10 +117,8 @@ def _source(db, actor):
 
 
 def _login(client, actor):
-    response = client.post(f"{API}/auth/login", json={"username": actor.username, "password": PASSWORD},
-                           headers={"Origin": "http://testserver"})
-    assert response.status_code == 200
-    return {"X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, actor)
 
 
 def _send_api(client, headers, request_id):
@@ -142,7 +141,10 @@ def _assert_error(error, status, code, message):
 def test_g01_default_mock_unchanged_and_config_two_keys(client):
     assert settings.model_provider == "mock"
     assert type(settings).model_fields["model_provider"].default == "mock"
-    assert client.get(f"{API}/auth/config").json() == {"demo_mode": False, "model_provider": "mock"}
+    assert client.get(f"{API}/auth/config").status_code == 404
+    from tests.conftest import owner_session
+    owner_session(client)
+    assert client.get(f"{API}/system/bootstrap").json()['generation_model'] == {'provider': 'mock', 'model': 'mock-extractive-v1'}
     result = answering.build_answer(QUESTION, _evidence(), "personal")
     assert result["status"] == "answered"
     assert "根据你上传的学习资料《合成登记资料》" in result["answer"]

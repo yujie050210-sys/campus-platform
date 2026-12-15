@@ -1,4 +1,4 @@
-"""All M3-D endpoints use require_actor plus local student-only 404."""
+"""Personal Wiki endpoints share the local owner's authorization."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Response
@@ -20,8 +20,8 @@ router = APIRouter(prefix="/personal-wiki", tags=["personal-wiki"])
 
 
 def student(actor):
-    if actor.role != "student":
-        raise not_found()
+    from app.auth.service import require_owner
+    return require_owner(actor)
 
 
 class Input(BaseModel):

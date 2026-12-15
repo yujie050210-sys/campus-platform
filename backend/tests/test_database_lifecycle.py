@@ -30,8 +30,8 @@ import sqlalchemy as sa
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_DIR = BACKEND_DIR.parent
 BASELINE = "0001_baseline"
-HEAD = "0014_m4b_community"
-BUSINESS_TABLES = 51
+HEAD = "0015_remove_community"
+BUSINESS_TABLES = 45
 BACKUP_DIRNAME = "backups"
 
 
@@ -624,10 +624,11 @@ STARTUP_PROBE = textwrap.dedent(
     assert str(engine.url.database).replace("\\\\", "/") == db_path.as_posix()
 
     from fastapi.testclient import TestClient
-    from app.main import app
+    from app.main import create_app
+    app = create_app(startup_context={'port': 8000, 'testing': True, 'demo': True, 'allow_create': True})
 
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url='http://127.0.0.1:8000') as client:
             payload["ready_attempts"] += 1
             payload["status"] = client.get("/health/ready").status_code
     except BaseException as exc:

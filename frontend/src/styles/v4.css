@@ -11,10 +11,10 @@
   --desktop-titlebar-h: 36px;
 }
 
-/* ================= 壳层 ================= */
+/* ================= 壳层（A 版暖屿悬浮壳） ================= */
 .shell {
   min-height: calc(100vh - var(--desktop-titlebar-h));
-  padding: 28px;
+  padding: 18px;
   display: flex;
 }
 
@@ -22,18 +22,21 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  height: calc(100vh - var(--desktop-titlebar-h) - 56px);
+  height: calc(100vh - var(--desktop-titlebar-h) - 36px);
   min-height: 620px;
-  display: flex;
-  gap: 20px;
-  padding: 14px;
-  border-radius: var(--v4-radius-window);
-  border: 1px solid var(--v4-glass-highlight);
-  background:
-    linear-gradient(200deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.20) 50%, rgba(228, 240, 251, 0.30) 100%),
-    rgba(255, 255, 255, 0.30);
-  box-shadow: var(--v4-shadow-window);
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 272px;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--r-shell);
+  border: 1px solid var(--shell-line);
+  background: var(--shell-bg);
+  box-shadow: var(--shell-shadow), inset 0 1px 0 var(--shell-hi);
   overflow: hidden;
+}
+
+.app-window--no-rail {
+  grid-template-columns: 84px minmax(0, 1fr);
 }
 
 .app-window::before {
@@ -41,8 +44,28 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--v4-glass-highlight), transparent);
+  background: linear-gradient(90deg, transparent, var(--shell-hi), transparent);
   pointer-events: none;
+}
+
+@media (max-width: 1240px) {
+  .app-window {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .shell {
+    padding: 8px;
+  }
+  .app-window {
+    height: calc(100vh - var(--desktop-titlebar-h) - 16px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    border-radius: 24px;
+    padding: 8px;
+    gap: 8px;
+  }
 }
 
 .workarea {
@@ -2886,13 +2909,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 14px;
+  margin: 0 22px 12px;
   padding: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--v4-glass-stroke);
-  background: var(--v4-glass-weak);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--well-line);
+  background: var(--well);
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 44px);
   overflow-x: auto;
 }
 
@@ -2900,30 +2923,29 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--v4-ink-soft);
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-3);
   white-space: nowrap;
-  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 
 .workspace-subnav__tab:hover {
-  color: var(--v4-ink);
-  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink);
+  background: var(--card-solid);
 }
 
 .workspace-subnav__tab.is-active {
   color: #fff;
-  background: var(--v4-accent);
-  box-shadow: 0 3px 10px rgba(47, 114, 200, 0.25);
+  background: var(--accent);
+  box-shadow: 0 6px 14px -8px var(--accent-glow);
 }
 
 :root[data-theme="dark"] .workspace-subnav {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.10);
+  background: var(--well);
+  border-color: var(--well-line);
 }
 
 :root[data-theme="dark"] .workspace-subnav__tab:hover {
@@ -3070,8 +3092,8 @@
 }
 
 :root[data-theme="dark"] .notif-card.is-unread {
-  background: rgba(47, 114, 200, 0.16);
-  border-color: rgba(92, 151, 216, 0.4);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
 
 /* ================= M3-B：8 分组设置中心 ================= */

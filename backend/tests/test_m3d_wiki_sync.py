@@ -57,9 +57,10 @@ def test_tombstones_never_resurrect_normal_delete_vs_privacy_purge(signed):
     assert push(client, op(uid, payload={"body_md": "late"}, version=1))["code"] == "ENTITY_DELETED"
     deleted = [i for i in client.get(API + "/sync/pull").json()["items"] if i["entity"] == "personal_wiki_page"][0]
     assert deleted["payload"]["delete_reason"] == "user_delete" and deleted["payload"]["body_md"] == ""
-    response = client.post(API + "/privacy/delete-request", json={"password": PASSWORD, "confirm": True,
+    response = client.post(API + "/privacy/delete-request", json={"confirm": True,
                                                                  "scopes": ["personal_documents"]})
     assert response.status_code == 200, response.text
+    actor.generation = response.json()["generation"]
     assert push(client, initial)["status"] == "purged"
     assert push(client, op(uid, payload={"body_md": "late"}, version=1))["code"] == "ENTITY_PURGED"
     tomb = [i for i in client.get(API + "/sync/pull").json()["items"] if i["entity"] == "personal_wiki_page"][0]

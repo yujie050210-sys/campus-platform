@@ -62,7 +62,7 @@ def personal_task(task_id: int, actor: Actor = Depends(require_actor), db: Sessi
     from app.core.errors import not_found
     task = db.get(IngestionTask, task_id)
     version = db.get(DocumentVersion, task.version_id) if task else None
-    if actor.role == "admin" or task is None or version is None:
+    if task is None or version is None:
         raise not_found(service._MISSING)
     service.require_owned_document(actor, db, version.document_id)
     return service.task_view(task, version)
@@ -93,8 +93,7 @@ def pdf_file(document_id: int, request: Request, version: int | None = None,
              actor: Actor = Depends(require_actor), db: Session = Depends(get_db)):
     from app.core.errors import AppError, not_found
     from app.core.redis_bus import get_bus
-    if actor.role != "student":
-        raise not_found()
+
     service.require_pdf_file(actor, db, document_id, version)
     bus, now = get_bus(), service.clock.now().timestamp()
     key = ("pdf-file", actor.user_id)

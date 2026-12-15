@@ -317,7 +317,7 @@ def test_configured_paths_are_sandboxed(b01_root: Path, b01_private_paths: dict[
     files = Path(settings.file_storage_root).resolve()
     assert settings.demo_mode is False
     assert settings.model_provider == "mock"
-    assert settings.allowed_origins == "http://testserver"
+    assert settings.allowed_origins == "http://127.0.0.1:8000"
     for path in (database, files):
         assert b01_root in path.parents, f"私有路径越界: {path}"
     assert files.is_dir()
@@ -436,20 +436,20 @@ def test_api_and_global_commit_visible_to_separate_connection(
 
     # 本测试自己的提交（适配器挂在外层事务上：测试内可见，且不依赖别的测试）。
     db_session.add(
-        User(username="api_probe", password_hash=hash_password(PASSWORD), display_name="接口")
+        User(username="api_probe", password_hash=hash_password(PASSWORD), display_name="接口", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     )
     db_session.commit()
     user_id = db_session.query(User).filter_by(username="api_probe").one().id
 
     with SessionLocal() as outside:
-        outside.add(User(username="factory_probe", password_hash=hash_password(PASSWORD)))
+        outside.add(User(username="factory_probe", password_hash=hash_password(PASSWORD), school_id=3442, workspace_id=str(__import__('uuid').uuid4())))
         outside.commit()
 
-    login = client.post("/api/v1/auth/login", json={"username": "api_probe", "password": PASSWORD})
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, "api_probe")
     assert login.status_code == 200
     assert login.json()["user"]["id"] == user_id
-    assert login.json()["demo_mode"] is False
-    assert client.get("/api/v1/auth/me").status_code == 200
+    assert client.app.state.binding.is_demo is False
+    assert client.get("/api/v1/today").status_code == 200
 
     with closing(sqlite3.connect(str(b01_db_path))) as observer:
         names = {row[0] for row in observer.execute("SELECT username FROM user")}
@@ -487,7 +487,7 @@ def test_client_health_ok_with_mock_and_no_external_model(client) -> None:
     assert live.json()["provider"] == "mock"
     assert live.json()["model_calls"] == 0
     assert ready.status_code == 200
-    assert ready.json() == {"status": "ok", "database": "up", "provider": "mock"}
+    assert ready.json() == {"status": "ok", "database": "up", "provider": "mock", "exports": "ready"}
 
 
 # ---------------------------------------------------------------------------

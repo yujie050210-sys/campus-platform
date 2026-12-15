@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -17,9 +17,7 @@ from sqlalchemy import text
 from app.academics.routes import router as academics_router
 from app.admin.routes import router as admin_router
 from app.agent.routes import router as agent_router
-from app.auth.routes import router as auth_router
-from app.community.routes import router as community_router
-from app.community.ws import router as ws_router
+from app.system.routes import router as system_router
 from app.conversations.routes import router as conversations_router
 from app.core.config import PROJECT_DIR, settings
 from app.core.db import SessionLocal, engine, init_db
@@ -29,7 +27,6 @@ from app.knowledge.routes import router as library_router
 from app.privacy.routes import router as privacy_router
 from app.study.routes import router as study_router
 from app.settings.routes import router as settings_router
-from app.tracks.routes import router as tracks_router
 from app.sync.routes import router as sync_router
 from app.notifications.routes import router as notifications_router
 from app.wiki.routes import router as wiki_router
@@ -54,37 +51,51 @@ def _recover_eval_exports() -> bool:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    if settings.require_redis_pubsub and not settings.redis_url:
-        raise RuntimeError("REQUIRE_REDIS_PUBSUB requires REDIS_URL")
+    context = app.state.startup_context
+    if context is None:
+        raise RuntimeError('Use python -m app.cli serve; trusted listener context required')
+    app.state.ready = False
+    Path(settings.file_storage_root).mkdir(parents=True, exist_ok=True)
     init_db()
-    if settings.demo_mode and _is_empty():
-        from app.db.seed import seed_demo_data
-        seed_demo_data()
-    # File locking can wait for another API worker; keep that wait off the
-    # asyncio loop while preserving strict recovery-before-serving ordering.
+    from app.core.migrations import ensure_current
+    with engine.connect() as connection:
+        ensure_current(connection)
+    from app.auth.workspace import initialize_owner
+    from app.db.models import UserSession
+    from app.core.clock import clock
+    from sqlalchemy import update
+    with SessionLocal() as db:
+        app.state.binding = initialize_owner(db, 'demo' if context['demo'] else 'personal',
+                                             allow_create=context.get('allow_create', False))
+        db.execute(update(UserSession).values(revoked_at=clock.now().replace(tzinfo=None)))
+        if context['demo']:
+            from app.db.seed import seed_demo_data
+            seed_demo_data(db)
+        db.commit()
+    if context['demo']:
+        from app.admin.eval_candidates import export_lock, get_export_dir
+        from app.system.cleanup import recover_cleanup
+        with export_lock(get_export_dir()):
+            with SessionLocal() as db:
+                app.state.demo_cleanup_pending = recover_cleanup(db, get_export_dir())
     app.state.export_subsystem_degraded = await asyncio.to_thread(_recover_eval_exports)
-    from app.community.ws import start_community_runtime, stop_community_runtime
-    await start_community_runtime()
+    app.state.ready = True
     try:
         yield
     finally:
-        await stop_community_runtime()
+        app.state.ready = False
 
 
-def create_app() -> FastAPI:
+
+def create_app(*, startup_context=None) -> FastAPI:
     app = FastAPI(title=settings.app_name, version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=_lifespan)
 
+    app.state.startup_context = startup_context
+    app.state.ready = False
+    from app.auth.workspace import LaunchTickets
+    app.state.tickets = LaunchTickets()
     app.add_middleware(UploadBodyLimitMiddleware)
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(dict.fromkeys([*settings.origins, *settings.desktop_origins_list])),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["X-Request-Id", "Accept-Ranges", "Content-Range", "Content-Length", "ETag", "Content-Disposition"],
-    )
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):
@@ -96,6 +107,13 @@ def create_app() -> FastAPI:
         return response
 
     app.add_exception_handler(AppError, app_error_handler)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # No Pydantic input echo: ticket and other sensitive request bodies stay private.
+        return JSONResponse(status_code=422, content={'code': 'VALIDATION_ERROR',
+            'message': '请求字段无效', 'request_id': getattr(request.state, 'request_id', '-'), 'detail': {}})
+
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):  # noqa: ANN001
@@ -109,23 +127,20 @@ def create_app() -> FastAPI:
         )
 
     for router in (
-        auth_router,
+        system_router,
         study_router,
         library_router,
         conversations_router,
         agent_router,
-        community_router,
         admin_router,
         privacy_router,
         academics_router,
-        tracks_router,
         settings_router,
         sync_router,
         notifications_router,
         wiki_router,
     ):
         app.include_router(router, prefix=API_PREFIX)
-    app.include_router(ws_router)
 
     @app.get("/health/live")
     def live():
@@ -138,11 +153,26 @@ def create_app() -> FastAPI:
                 connection.execute(text("SELECT 1"))
         except Exception:  # noqa: BLE001
             return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
-        if settings.redis_url:
-            from app.community.ws import bus_ready
-            if not bus_ready():
-                return JSONResponse(status_code=503, content={"status":"unavailable","database":"up","redis":"down"})
-        return {"status": "ok", "database": "up", "provider": settings.model_provider}
+        if not app.state.ready:
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+        from app.core.storage import storage
+        if not storage.root.is_dir() or not os.access(storage.root, os.R_OK | os.W_OK):
+            return JSONResponse(status_code=503, content={'status': 'unavailable', 'storage': 'down'})
+        from app.auth.workspace import verify_binding
+        try:
+            from app.core.migrations import ensure_current
+            with engine.connect() as connection:
+                ensure_current(connection)
+            with SessionLocal() as db:
+                verify_binding(db, app.state.binding)
+            if settings.redis_url:
+                from app.core.redis_bus import get_bus
+                if not get_bus().ping():
+                    raise RuntimeError('Redis unavailable')
+        except Exception:
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+        return {"status": "ok", "database": "up", "provider": settings.model_provider,
+                'exports': 'degraded' if app.state.export_subsystem_degraded else 'ready'}
 
     # 桌面端把前端产物打进了 sidecar，路径由 FRONTEND_DIST 指定；
     # 浏览器部署仍走 PROJECT_DIR/frontend/dist，两种形态共用同一套托管逻辑。
@@ -181,14 +211,10 @@ def create_app() -> FastAPI:
                 return FileResponse(candidate)
             return FileResponse(index)
 
+    from app.auth.local_http import LocalBoundary
+    context = startup_context or {}
+    app.add_middleware(LocalBoundary, port=context.get('port', settings.listen_port), testing=context.get('testing', False))
     return app
-
-
-def _is_empty() -> bool:
-    from app.db.models import User
-
-    with SessionLocal() as db:
-        return db.query(User).count() == 0
 
 
 app = create_app()

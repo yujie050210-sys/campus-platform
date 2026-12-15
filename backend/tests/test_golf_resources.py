@@ -35,7 +35,7 @@ def dist(tmp_path, monkeypatch):
 
 
 def test_spa_restricts_resolved_files_and_reserved_routes(dist):
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(startup_context={'port': 8000, 'testing': True, 'demo': False, 'allow_create': True}), base_url='http://127.0.0.1:8000') as client:
         assert client.get("/library/1").text == "app shell"
         assert client.get("/icon.txt").text == "icon"
         assert client.get("/assets/app.js").text == "bundle"
@@ -63,20 +63,17 @@ def test_atomic_quota_has_a_fixed_expiry_under_contention():
 
 
 @pytest.fixture
-def accounts(db_session, monkeypatch):
+def accounts(db_session, monkeypatch, client):
     monkeypatch.setattr(settings, "redis_url", "")
     for limiter in (generation_limiter, upload_limiter):
         monkeypatch.setattr(limiter, "_bus", MemoryBus())
-    headers = {}
-    for role in ("student", "admin"):
-        user = User(username="limits-" + role, password_hash="!", role=role, school_id=3442)
-        db_session.add(user)
-        db_session.flush()
-        token, _ = create_session(db_session, user)
-        headers[role] = {"Authorization": "Bearer " + token}
-        if role == "student":
-            conversation = Conversation(user_id=user.id, scope="personal")
-            db_session.add(conversation)
+    from tests.conftest import owner_session
+    body = owner_session(client)
+    shared = {'Origin': 'http://127.0.0.1:8000', 'X-CSRF-Token': body['csrf_token'],
+              'X-Workspace-Id': body['workspace_id'], 'X-Workspace-Generation': str(body['generation'])}
+    headers = {'student': shared, 'admin': shared}
+    conversation = Conversation(user_id=client.app.state.binding.owner_id, scope='personal')
+    db_session.add(conversation)
     document = Document(title="合成资料", scope="campus", school_id=3442)
     db_session.add(document)
     db_session.commit()
@@ -104,12 +101,12 @@ def _upload(client, url, headers, content=b"synthetic document"):
 def test_admin_upload_routes_share_six_attempts_and_personal_limit_is_independent(accounts, client, monkeypatch):
     headers, _, version_url = accounts
     monkeypatch.setattr(service, "ingest_document", lambda *args, **kwargs: {"ok": True})
-    for role, routes in (("admin", ["/api/v1/admin/documents", version_url]), ("student", ["/api/v1/personal-documents"])):
-        for index in range(6):
-            response = _upload(client, routes[index % len(routes)], headers[role])
-            assert response.status_code == 200
-        blocked = _upload(client, routes[0], {**headers[role], "X-Forwarded-For": "192.0.2.11"})
-        assert blocked.status_code == 429 and 1 <= int(blocked.headers["Retry-After"]) <= 60
+    routes = ["/api/v1/admin/documents", version_url, "/api/v1/personal-documents"]
+    for index in range(6):
+        response = _upload(client, routes[index % len(routes)], headers["admin"])
+        assert response.status_code == 200
+    blocked = _upload(client, routes[2], {**headers["student"], "X-Forwarded-For": "192.0.2.11"})
+    assert blocked.status_code == 429 and 1 <= int(blocked.headers["Retry-After"]) <= 60
 
 
 def test_ingestion_slot_does_not_block_health_or_other_uploads(accounts, client, monkeypatch):

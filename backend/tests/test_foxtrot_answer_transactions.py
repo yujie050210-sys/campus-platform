@@ -81,7 +81,7 @@ def answer_scene(db_session, monkeypatch):
         username="foxtrot-answer-owner", password_hash="!", role="student",
         display_name="合成事务账号", department="合成学院", grade="2023级",
         school_id=3442,
-    )
+     workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.flush()
     conversation = Conversation(user_id=user.id, scope="campus")

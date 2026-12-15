@@ -81,8 +81,10 @@ def test_all_derivation_objects_scrubbed_including_mutation_replays_but_study_re
     elif trigger == "wiki":
         assert client.delete(f"{API}/personal-wiki/{page['id']}").status_code == 200
     else:
-        assert client.post(API + "/privacy/delete-request", json={"password": PASSWORD, "confirm": True,
+        assert client.post(API + "/privacy/delete-request", json={"confirm": True,
                                                                  "scopes": ["personal_documents"]}).status_code == 200
+    from app.db.models import User
+    actor.generation = db.get(User, actor.user_id, populate_existing=True).workspace_generation
     db.expire_all()
     for ident in (first["id"], pending["id"]):
         row = db.get(AgentAction, ident)
@@ -95,7 +97,7 @@ def test_all_derivation_objects_scrubbed_including_mutation_replays_but_study_re
         assert record.status == "invalidated" and json.loads(record.result_json)["scrubbed"] is True
         assert all(word not in record.result_json for word in ("source_binding", "preview", "Synthetic topic", "document_id"))
     assert count(db, StudyPlan) == 1 and count(db, StudyTask) > 0
-    result = client.post(API + "/privacy/delete-request", json={"password": PASSWORD, "confirm": True, "scopes": ["study"]})
+    result = client.post(API + "/privacy/delete-request", json={"confirm": True, "scopes": ["study"]})
     assert result.status_code == 200
     assert count(db, StudyPlan) == count(db, StudyTask) == 0
 
@@ -143,7 +145,7 @@ def test_privacy_repurge_scrubs_later_confirm_replay_of_already_scrubbed_preview
     # The confirmed study plan remains replayable, but its new replay cache
     # must still be discoverable after the old preview binding was erased.
     assert confirm(client, action, key="wiki-confirm-after-delete").status_code == 200
-    result = client.post(API + "/privacy/delete-request", json={"password": PASSWORD, "confirm": True,
+    result = client.post(API + "/privacy/delete-request", json={"confirm": True,
                                                                  "scopes": ["personal_documents"]})
     assert result.status_code == 200
     db.expire_all()

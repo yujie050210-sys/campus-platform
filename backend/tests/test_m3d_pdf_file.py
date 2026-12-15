@@ -37,6 +37,7 @@ def test_ranges_head_full_etag_and_security_headers(signed):
     url = f"{API}/library/{doc.id}/file?version={version.id}"
     full = client.get(url)
     assert full.status_code == 200 and full.content == raw
+    assert 'no-transform' in full.headers['cache-control']
     etag = f'"v{version.id}-{version.file_hash}"'
     assert full.headers["etag"] == etag and len(version.file_hash) == 64
     expected = {"x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer",
@@ -179,8 +180,10 @@ def test_cors_exposes_exact_pdf_headers(signed):
     doc, version, raw = pdf(db, actor)
     from app.core.config import settings
     response = client.get(f"{API}/library/{doc.id}/file", headers={"Origin": settings.origins[0]})
-    exposed = {x.strip().lower() for x in response.headers["access-control-expose-headers"].split(",")}
-    assert exposed == {"x-request-id", "accept-ranges", "content-range", "content-length", "etag", "content-disposition"}
+    assert response.status_code == 200
+    assert 'access-control-expose-headers' not in response.headers
+    assert response.headers['accept-ranges'] == 'bytes'
+    assert response.headers['etag']
 
 
 def test_malicious_pdf_objects_are_only_served_as_inert_pdf_bytes(signed):

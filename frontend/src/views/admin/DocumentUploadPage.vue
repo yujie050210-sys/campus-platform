@@ -138,6 +138,12 @@ async function submit() {
 }
 
 onMounted(async () => {
+  if (!isNewVersion.value) {
+    const qTitle = typeof route.query.title === "string" ? route.query.title.trim() : "";
+    const qCategory = typeof route.query.category === "string" ? route.query.category.trim() : "";
+    if (qTitle) form.value.title = qTitle;
+    if (qCategory) form.value.category = qCategory;
+  }
   try {
     meta.value = await api("/admin/meta");
   } catch {

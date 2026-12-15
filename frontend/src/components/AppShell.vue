@@ -1,28 +1,25 @@
 <script setup lang="ts">
 /**
- * V4 应用外壳：白蓝柔光舞台 + 玻璃窗口（左学习导航 / 中部工作区 / 右栏）。
- * 右栏由当日页面通过 Teleport 注入 #app-rail，其他页面不显示右栏。
+ * A 版暖屿悬浮壳：左图标栏（今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置）
+ * + 中部主工作区 + 右栏（本地画像 / 下节课或最近阅读 / 专注环 / 资料更新，窄屏收进抽屉）。
+ * 初版不做位移动效与液态玻璃模糊，预留 CSS 变量便于后续演进。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  Bell,
-  BookOpen,
-  CalendarCheck2,
-  ClipboardList,
   Command,
   GraduationCap,
-  ListChecks,
-  MessagesSquare,
   Moon,
+  PanelRight,
   Search,
   Settings,
-  Sparkles,
   Sun,
+  Timer,
+  X,
 } from "lucide-vue-next";
 import { api } from "../api/client";
-import type { Plan, Summary } from "../api/types";
+import { fetchAcademicTimetable } from "../api/academics";
+import type { AcademicTimetableResponse, LibraryDocument, Summary } from "../api/types";
 import { useAuth } from "../stores/auth";
 import { useFocus } from "../stores/focus";
 import { useNotifications } from "../stores/notifications";
@@ -35,14 +32,17 @@ import {
   isBrowserOnline,
   isNetworkError,
 } from "../offline/network";
-import { getPlansLocal, getSummaryLocal } from "../offline/repository";
+import { getSnapshot, getSummaryLocal } from "../offline/repository";
+import { getDailyCourses, toBizDateISO, type TimelineCourseBlock } from "../utils/timeline";
 import FocusBar from "./FocusBar.vue";
 import CommandPalette from "./CommandPalette.vue";
 import NotificationBell from "./NotificationBell.vue";
 import NotificationDrawer from "./NotificationDrawer.vue";
 import SyncConflictDrawer from "./SyncConflictDrawer.vue";
 import WorkspaceSubnav from "./WorkspaceSubnav.vue";
-import { isNavItemActive, studentNavGroups, type NavItem as StudentNavItem } from "./nav";
+import RightRailPanel from "./RightRailPanel.vue";
+import ProfileDrawer from "./ProfileDrawer.vue";
+import { isNavItemActive, PRIMARY_RAIL_ITEMS, type NavItem } from "./nav";
 
 const auth = useAuth();
 const focus = useFocus();
@@ -51,78 +51,62 @@ const preferences = usePreferences();
 const theme = useTheme();
 const sync = useSync();
 sync.init();
+
 const route = useRoute();
 const router = useRouter();
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
-const firstLoad = ref(true);
 const now = ref(new Date());
 const weekMinutes = ref(0);
-const planLines = ref<Plan[]>([]);
+const recentDocs = ref<LibraryDocument[]>([]);
+const timetable = ref<AcademicTimetableResponse | null>(null);
 const scroller = ref<HTMLElement | null>(null);
+const profileOpen = ref(false);
+const railDrawerOpen = ref(false);
 
-interface NavItem {
-  label: string;
-  to: string;
-  icon: Component;
-  badge?: number;
-}
-
-const adminNav: NavItem[] = [
-  { label: "知识库质量", to: "/admin/overview", icon: CalendarCheck2 },
-  { label: "知识文档", to: "/admin/documents", icon: BookOpen },
-  { label: "构建任务", to: "/admin/tasks", icon: ListChecks },
-  { label: "知识缺口", to: "/admin/knowledge-gaps", icon: ClipboardList },
-  { label: "问答记录", to: "/admin/messages", icon: MessagesSquare },
-  { label: "用户反馈", to: "/admin/feedback", icon: Bell },
-  { label: "学业规则", to: "/admin/academic-rules", icon: GraduationCap },
-];
-
-const isGovernanceRoute = computed(() => route.path.startsWith("/admin"));
-
-const nav = computed<NavItem[]>(() => {
-  if (isGovernanceRoute.value) return adminNav;
-  return studentNavGroups.flatMap((g) => g.items).map((item) =>
-    item.to === "/plans" ? { ...item, badge: planLines.value.length || undefined } : item,
-  );
-});
-
-const hasRail = computed(() => Boolean(route.meta.rail) && Boolean(auth.user));
+const isImmersive = computed(() => Boolean(route.meta.immersive));
+const showRightRail = computed(() => Boolean(auth.user) && !isImmersive.value);
 const canRenderWorkspaceView = computed(
   () => Boolean(auth.user) || Boolean(route.meta.public) || Boolean(route.meta.systemOffline),
 );
 
 const sectionName = computed(() => {
   const name = String(route.name || "");
-  if (name.startsWith("admin-document") || name.startsWith("admin-version")) return "知识文档";
-  if (name === "admin-tasks") return "构建任务";
-  if (name.startsWith("admin-message")) return "问答记录";
-  if (name === "admin-feedback") return "用户反馈";
-  if (name === "admin-knowledge-gaps") return "知识缺口";
-  if (name === "admin-academic-rules") return "学业规则";
-  if (name === "admin-overview") return "知识库质量";
   const map: Record<string, string> = {
-    today: "今日学习",
-    schedule: "一周安排",
-    timetable: "课表",
-    design: "设计系统",
+    today: "今日",
+    onboarding: "首启引导",
     plans: "学习计划",
     "plan-detail": "计划详情",
     focus: "专注模式",
     library: "知识库",
-    assistant: "AI 助手",
-    "assistant-detail": "AI 助手",
+    "library-doc": "文档阅读",
+    "library-govern": "知识库 · 治理",
+    "library-quality": "知识库 · 质量",
+    "library-eval-report": "评测报告",
+    assistant: "助手",
+    "assistant-detail": "助手",
+    timetable: "课表",
+    schedule: "本周安排",
     graduation: "毕业自查",
-    insights: "学习记录",
-    "settings-root": "设置中心",
-    settings: "设置中心",
-    "settings-tab": "设置中心",
-    privacy: "隐私设置",
-    motion: "动效演示",
+    insights: "记录",
+    "settings-root": "设置",
+    settings: "设置",
+    privacy: "隐私与数据",
+    design: "设计系统",
+    "admin-overview": "知识库 · 质量",
+    "admin-knowledge-gaps": "知识缺口",
+    "admin-academic-rules": "学业规则",
+    "admin-documents": "文档与版本",
+    "admin-document-new": "上传文档",
+    "admin-document-detail": "文档详情",
+    "admin-version-new": "上传新版本",
+    "admin-version-review": "版本审核",
+    "admin-tasks": "构建任务",
+    "admin-messages": "问答记录",
+    "admin-message-detail": "问答详情",
+    "admin-feedback": "用户反馈",
   };
-  return map[name] || String(route.meta.title || "校园知识服务平台");
+  return map[name] || String(route.meta.title || "校园知识工作台");
 });
-
-const isImmersive = computed(() => Boolean(route.meta.immersive));
 
 const dateLabel = computed(() => {
   const date = now.value;
@@ -130,63 +114,38 @@ const dateLabel = computed(() => {
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekdays[date.getDay()]}`;
 });
 
-const clockLabel = computed(() => {
-  const date = now.value;
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const weekLabel = computed(() => preferences.weekInfo.label);
+const userInitial = computed(() => (auth.user?.display_name || "同").slice(0, 1));
+
+const nextCourse = computed<TimelineCourseBlock | null>(() => {
+  if (!timetable.value) return null;
+  const courses = getDailyCourses({
+    date: toBizDateISO(),
+    timetable: timetable.value,
+    termStartMonday: preferences.prefs.term_start_monday,
+    calendar: preferences.calendar,
+    customPeriods: preferences.prefs.custom_period_times_json,
+  });
+  if (!courses.length) return null;
+  const nowMin = now.value.getHours() * 60 + now.value.getMinutes();
+  const upcoming = courses.find((c) => c.endMinutes == null || c.endMinutes > nowMin);
+  return upcoming ?? courses[0];
 });
 
-const weekLabel = computed(() => preferences.weekInfo.label);
-const weekTargetMin = computed(() => preferences.weeklyTargetMinutes);
-const mileagePct = computed(() =>
-  Math.min(100, Math.round((weekMinutes.value / Math.max(1, weekTargetMin.value)) * 100)),
-);
-const mileageBar = computed(() => Math.max(0.02, mileagePct.value / 100));
-
-const userInitial = computed(() => (auth.user?.display_name || "同").slice(0, 1));
 let clockTimer = 0;
 
-function pad(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function lineCode(title: string, index: number): string {
-  const head = title.includes("数学")
-    ? "M"
-    : title.includes("英语")
-      ? "E"
-      : /数据|计算机|程序|算法/.test(title)
-        ? "C"
-        : title.includes("物理")
-          ? "P"
-          : "L";
-  return `${head}${String(index + 1).padStart(2, "0")}`;
-}
-
-function lineRange(plan: Plan): string {
-  return `${plan.task_done} / ${plan.task_total} 项 · ${Math.round((plan.task_done / Math.max(1, plan.task_total)) * 100)}%`;
-}
-
-function isActive(to: string): boolean {
-  return route.path === to || (to !== "/today" && route.path.startsWith(to));
-}
-
-function isStudentItemActive(item: StudentNavItem): boolean {
+function isRailActive(item: NavItem): boolean {
   return isNavItemActive(item, route.path);
 }
 
-function planRouteTarget(plan: Plan): string {
-  const ext = plan as Plan & { server_id?: number | null; client_uuid?: string };
-  if (ext.server_id != null) return `/plans/${ext.server_id}`;
-  if (plan.id < 0 && ext.client_uuid) return `/plans/local:${ext.client_uuid}`;
-  return `/plans/${plan.id}`;
-}
-
 function go(path: string) {
-  router.push(path);
+  railDrawerOpen.value = false;
+  void router.push(path);
 }
 
 async function loadSideData() {
   if (!auth.user) return;
+  const capturedGen = getAuthSessionGen();
   const db = getActiveLocalDb();
   const nowDate = new Date();
   const shift = (nowDate.getDay() + 6) % 7;
@@ -203,52 +162,78 @@ async function loadSideData() {
 
   if (!isBrowserOnline()) {
     if (!db) {
-      planLines.value = [];
       weekMinutes.value = 0;
+      recentDocs.value = [];
+      timetable.value = null;
       return;
     }
     try {
-      const localPlans = await getPlansLocal(db);
-      planLines.value = localPlans
-        .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
-        .slice(0, 3);
       const localSummary = await getSummaryLocal(db, startIso, endIso);
+      if (getAuthSessionGen() !== capturedGen) return;
       weekMinutes.value = Math.round(
         localSummary.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60,
       );
+      const cachedDocs = await db.cached_documents.toArray();
+      if (getAuthSessionGen() !== capturedGen) return;
+      recentDocs.value = cachedDocs
+        .map((d) => d.meta)
+        .filter((m): m is LibraryDocument => Boolean(m))
+        .slice(0, 4);
+      const term = preferences.prefs.current_term?.trim();
+      if (term) {
+        const snap = await getSnapshot<AcademicTimetableResponse>(db, `timetable:${term}`).catch(() => null);
+        if (getAuthSessionGen() === capturedGen && snap?.data) {
+          timetable.value = snap.data;
+        }
+      }
     } catch {
-      planLines.value = [];
       weekMinutes.value = 0;
     }
     return;
   }
 
   try {
-    const result = await api<{ items: Plan[] }>("/plans");
-    planLines.value = result.items
-      .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
-      .slice(0, 3);
-  } catch (err) {
-    if (isNetworkError(err) && db) {
-      const localPlans = await getPlansLocal(db);
-      planLines.value = localPlans
-        .filter((plan) => plan.status !== "archived" && plan.status !== "completed")
-        .slice(0, 3);
-    } else {
-      planLines.value = [];
-    }
-  }
-  try {
     const weekly = await api<Summary>(`/study/summary?start=${startIso}&end=${endIso}`);
+    if (getAuthSessionGen() !== capturedGen) return;
     weekMinutes.value = Math.round(weekly.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60);
   } catch (err) {
     if (isNetworkError(err) && db) {
-      const localSummary = await getSummaryLocal(db, startIso, endIso);
-      weekMinutes.value = Math.round(
-        localSummary.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60,
-      );
+      const localSummary = await getSummaryLocal(db, startIso, endIso).catch(() => null);
+      if (localSummary && getAuthSessionGen() === capturedGen) {
+        weekMinutes.value = Math.round(
+          localSummary.days.reduce((sum, day) => sum + day.focus_seconds, 0) / 60,
+        );
+      }
     } else {
       weekMinutes.value = 0;
+    }
+  }
+
+  try {
+    const [campusRes, personalRes] = await Promise.all([
+      api<{ items: LibraryDocument[] }>("/library?scope=campus").catch(() => ({ items: [] })),
+      api<{ items: LibraryDocument[] }>("/library?scope=personal").catch(() => ({ items: [] })),
+    ]);
+    if (getAuthSessionGen() !== capturedGen) return;
+    const merged = [...personalRes.items, ...campusRes.items].sort((a, b) =>
+      String(b.latest_version?.created_at || b.created_at).localeCompare(
+        String(a.latest_version?.created_at || a.created_at),
+      ),
+    );
+    recentDocs.value = merged.slice(0, 4);
+  } catch {
+    /* ignore */
+  }
+
+  const term = preferences.prefs.current_term?.trim();
+  if (term) {
+    try {
+      const tt = await fetchAcademicTimetable(term);
+      if (getAuthSessionGen() === capturedGen) {
+        timetable.value = tt;
+      }
+    } catch {
+      /* ignore optional timetable */
     }
   }
 }
@@ -257,30 +242,12 @@ async function reconnectWorkspace() {
   await auth.bootstrap();
 }
 
-/**
- * 路由接续焦点：必须挂在 Transition @enter。
- * mode="out-in" 下新页要等旧页离场才挂载，afterEach + nextTick 拿到的是旧页 DOM。
- */
-function onPageEnter() {
-  if (firstLoad.value) {
-    firstLoad.value = false;
-    return;
-  }
-  if (document.querySelector(".el-overlay")) return;
-  const layer = document.querySelector<HTMLElement>(".palette-layer");
-  if (layer && !layer.classList.contains("palette-leave-active")) return;
-  const main = document.querySelector<HTMLElement>(".main");
-  if (!main) return;
-  const target = main.querySelector<HTMLElement>("[data-page-title]") || main;
-  target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-}
-
 watch(
   () => route.path,
   () => {
+    railDrawerOpen.value = false;
     if (scroller.value) scroller.value.scrollTop = 0;
-    if (auth.user && hasRail.value) void loadSideData();
+    if (auth.user && !isImmersive.value) void loadSideData();
   },
 );
 
@@ -306,7 +273,6 @@ onBeforeUnmount(() => {
 });
 
 onMounted(async () => {
-  firstLoad.value = false;
   clockTimer = window.setInterval(() => (now.value = new Date()), 20000);
   await loadSideData();
   if (auth.user) {
@@ -318,120 +284,58 @@ onMounted(async () => {
 
 <template>
   <div class="shell" :class="{ 'shell--immersive': isImmersive }">
-    <div class="app-window">
-      <!-- 左：学习导航 -->
-      <aside v-if="!isImmersive" class="nav-panel" aria-label="主导航">
-        <RouterLink class="brand" to="/today">
-          <span class="brand__mark">
-            <GraduationCap :size="18" />
-          </span>
-          <span class="brand__text">
-            <span class="brand__name">校园知识</span>
-            <span class="brand__sub">学习服务平台</span>
-          </span>
+    <div class="app-window" :class="{ 'app-window--no-rail': !showRightRail }">
+      <!-- 左图标栏：今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置 -->
+      <aside v-if="!isImmersive" class="icon-rail" aria-label="主导航" data-testid="primary-icon-rail">
+        <RouterLink class="icon-rail__logo" to="/today" aria-label="返回今日">
+          <GraduationCap :size="22" />
         </RouterLink>
 
-        <div class="nav-gap" />
-
-        <p v-if="isGovernanceRoute" class="nav-label">
-          治理空间 <span class="nav-label__en">GOVERNANCE</span>
-        </p>
-
-        <nav v-if="isGovernanceRoute" class="nav-group">
-          <RouterLink v-for="item in nav" :key="item.to" :to="item.to" class="nav-item" :class="{ 'is-active': isActive(item.to) }">
-            <span class="nav-item__icon"><component :is="item.icon" :size="16" /></span>
-            <span class="nav-item__label">{{ item.label }}</span>
+        <nav class="icon-rail__nav">
+          <RouterLink
+            v-for="item in PRIMARY_RAIL_ITEMS"
+            :key="item.to"
+            :to="item.to"
+            class="icon-rail__item"
+            :class="{ 'is-active': isRailActive(item) }"
+            :data-testid="`rail-nav-${item.to.slice(1)}`"
+          >
+            <component :is="item.icon" :size="20" class="icon-rail__ico" />
+            <span class="icon-rail__label">{{ item.label }}</span>
           </RouterLink>
         </nav>
-        <template v-else>
-          <template v-for="g in studentNavGroups" :key="g.label">
-            <p class="nav-label">{{ g.label }} <span class="nav-label__en">{{ g.en }}</span></p>
-            <nav class="nav-group">
-              <RouterLink
-                v-for="item in g.items"
-                :key="item.to"
-                :to="item.to"
-                class="nav-item"
-                :class="{
-                  'is-active': isStudentItemActive(item),
-                }"
-              >
-                <span class="nav-item__icon"><component :is="item.icon" :size="16" /></span>
-                <span class="nav-item__label">{{ item.label }}</span>
-                <span class="nav-item__spacer" />
-                <span v-if="isStudentItemActive(item)" class="nav-item__dot" />
-              </RouterLink>
-            </nav>
-          </template>
-        </template>
 
-        <template v-if="!isGovernanceRoute">
-          <div class="nav-gap" />
-
-          <p class="nav-label">
-            我的线路 <span class="nav-label__en">LINES</span>
-          </p>
-          <div class="line-list">
-            <RouterLink
-              v-for="(plan, index) in planLines"
-              :key="plan.id"
-              class="line-row"
-              :to="planRouteTarget(plan)"
-            >
-              <span class="line-code">{{ lineCode(plan.title, index) }}</span>
-              <span class="line-info">
-                <span class="line-name">{{ plan.title }}</span>
-                <span class="line-range">{{ lineRange(plan) }}</span>
-              </span>
-              <span class="line-pct">{{ Math.round((plan.task_done / Math.max(1, plan.task_total)) * 100) }}%</span>
-            </RouterLink>
-            <p v-if="!planLines.length" class="rail-note">还没有线路，先建一个学习计划。</p>
-          </div>
-
-          <div class="nav-spacer" />
-
-          <RouterLink class="mileage" to="/settings/study" style="text-decoration: none; color: inherit;">
-            <div class="mileage__head"><span>本周专注目标</span><span class="mileage__pct">{{ weekMinutes }} / {{ weekTargetMin }} 分钟</span></div>
-            <div class="mileage__head"><span>待办事项</span><span class="mileage__pct">{{ planLines.length }}</span></div>
-            <div class="mileage__head"><span>完成比例</span><span class="mileage__pct">{{ mileagePct }}%</span></div>
-            <div class="mileage__track"><span class="mileage__bar" :style="{ transform: `scaleX(${mileageBar})` }" /></div>
+        <div class="icon-rail__foot">
+          <button
+            type="button"
+            class="icon-rail__focus"
+            aria-label="进入专注模式"
+            title="专注模式"
+            @click="go('/focus')"
+          >
+            <Timer :size="19" />
+          </button>
+          <RouterLink
+            class="icon-rail__item icon-rail__settings"
+            :class="{ 'is-active': route.path.startsWith('/settings') }"
+            to="/settings"
+            data-testid="rail-nav-settings"
+          >
+            <Settings :size="20" class="icon-rail__ico" />
+            <span class="icon-rail__label">设置</span>
           </RouterLink>
-        </template>
-
-        <div v-if="isGovernanceRoute" class="nav-spacer" />
-
-        <RouterLink
-          class="nav-item nav-quiet"
-          :class="{
-            'is-active': route.path.startsWith('/settings'),
-          }"
-          to="/settings"
-        >
-          <span class="nav-item__icon"><Settings :size="16" /></span>
-          <span class="nav-item__label">设置</span>
-          <span class="nav-item__spacer" />
-        </RouterLink>
-
-        <div class="account">
-          <span class="avatar">{{ userInitial }}</span>
-          <span class="account__text">
-            <span class="account__name">{{ auth.user?.display_name || "本地工作区" }}</span>
-            <span class="account__meta">
-              {{ auth.user?.department || auth.school }}<template v-if="auth.user?.grade"> · {{ auth.user.grade }}</template>
-            </span>
-          </span>
         </div>
       </aside>
 
-      <!-- 右：可注入的侧栏（Today 页通过 Teleport 注入；始终保留节点，避免切页瞬间目标丢失） -->
-      <aside id="app-rail" class="rail" :class="{ 'rail--off': !hasRail }" aria-label="今日侧栏" />
-
-      <!-- 中：工作区 -->
+      <!-- 中部主工作区 -->
       <section class="workarea">
         <main class="main">
           <header v-if="!isImmersive" class="topbar">
             <div class="topbar__title">
-              <h1 data-page-title tabindex="-1">{{ sectionName }}</h1>
+              <div class="topbar__heading-row">
+                <h1 data-page-title tabindex="-1">{{ sectionName }}</h1>
+                <span v-if="auth.isDemo" class="demo-chip" data-testid="topbar-demo-badge">示例库</span>
+              </div>
               <div class="topbar__meta">
                 <span>{{ dateLabel }}</span>
                 <span class="dot-sep" />
@@ -444,9 +348,9 @@ onMounted(async () => {
                   <strong>{{ weekLabel }}</strong>
                 </RouterLink>
                 <strong v-else>{{ weekLabel }}</strong>
-                <span v-if="auth.isDemo" class="demo-chip">示例库</span>
               </div>
             </div>
+
             <div class="topbar__tools">
               <button
                 v-if="auth.user"
@@ -461,29 +365,52 @@ onMounted(async () => {
                   {{ sync.unreadConflictCount }}
                 </span>
               </button>
-              <span class="pill">
-                <span class="live-dot" />
-                <span class="pill__label">LIVE</span>
-                <span class="pill__time">{{ clockLabel }}</span>
-              </span>
-              <button class="searchbox" type="button" aria-label="打开命令面板" @click="palette?.openPalette()">
+
+              <button
+                class="searchbox"
+                type="button"
+                aria-label="打开命令面板"
+                @click="palette?.openPalette()"
+              >
                 <Search :size="13" />
-                <span class="searchbox__text">搜索课程、站台或笔记</span>
+                <span class="searchbox__text">搜索页面、资料或速记</span>
                 <kbd class="kbd">⌘K</kbd>
               </button>
+
               <button
                 class="icon-pill"
                 type="button"
                 :aria-label="theme.resolved.value === 'dark' ? '切换到浅色' : '切换到深色'"
+                data-testid="theme-toggle-btn"
                 @click="theme.toggleTheme()"
               >
-                <Sun v-if="theme.resolved.value === 'dark'" :size="14" />
-                <Moon v-else :size="14" />
+                <Sun v-if="theme.resolved.value === 'dark'" :size="15" />
+                <Moon v-else :size="15" />
               </button>
+
               <NotificationBell />
-              <button class="icon-pill icon-pill--accent" type="button" aria-label="AI 助手" @click="go('/assistant')">
-                <Sparkles :size="15" />
+
+              <button
+                v-if="showRightRail"
+                class="icon-pill rail-drawer-toggle"
+                type="button"
+                aria-label="打开右侧工作栏"
+                data-testid="mobile-rail-toggle"
+                @click="railDrawerOpen = true"
+              >
+                <PanelRight :size="15" />
               </button>
+
+              <button
+                v-if="auth.user"
+                class="icon-pill rail-avatar-toggle"
+                type="button"
+                aria-label="打开本地画像"
+                @click="profileOpen = true"
+              >
+                <span class="mini-av">{{ userInitial }}</span>
+              </button>
+
               <button
                 class="icon-pill menu-toggle"
                 type="button"
@@ -518,9 +445,7 @@ onMounted(async () => {
             <template v-if="canRenderWorkspaceView">
               <WorkspaceSubnav />
               <RouterView v-slot="{ Component }">
-                <Transition :name="route.meta.immersive ? 'm-page-flat' : 'm-page'" mode="out-in" @enter="onPageEnter">
-                  <component :is="Component" />
-                </Transition>
+                <component :is="Component" />
               </RouterView>
             </template>
             <div v-else class="session-empty-state" data-testid="workspace-session-empty">
@@ -532,25 +457,248 @@ onMounted(async () => {
           </div>
         </main>
       </section>
+
+      <!-- 右栏（宽屏常驻，窄屏收进抽屉） -->
+      <aside v-if="showRightRail" class="shell-side" aria-label="右侧信息栏">
+        <RightRailPanel
+          :next-course="nextCourse"
+          :recent-docs="recentDocs"
+          :week-minutes="weekMinutes"
+          @open-profile="profileOpen = true"
+        />
+      </aside>
     </div>
 
-    <CommandPalette ref="palette" />
+    <!-- 窄屏右栏抽屉 -->
+    <Teleport to="body">
+      <div
+        v-if="railDrawerOpen && showRightRail"
+        class="rail-drawer-backdrop"
+        data-testid="right-rail-drawer"
+        @click.self="railDrawerOpen = false"
+      >
+        <div class="rail-drawer-sheet" role="dialog" aria-modal="true" aria-label="侧栏抽屉">
+          <div class="rail-drawer-sheet__head">
+            <strong>工作台侧栏</strong>
+            <button
+              type="button"
+              class="rail-drawer-sheet__close"
+              aria-label="关闭侧栏抽屉"
+              @click="railDrawerOpen = false"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+          <RightRailPanel
+            :next-course="nextCourse"
+            :recent-docs="recentDocs"
+            :week-minutes="weekMinutes"
+            in-drawer
+            @open-profile="
+              railDrawerOpen = false;
+              profileOpen = true;
+            "
+            @navigate="railDrawerOpen = false"
+          />
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 本地画像编辑抽屉 -->
+    <ProfileDrawer
+      :open="profileOpen"
+      @close="profileOpen = false"
+      @saved="loadSideData()"
+    />
+
+    <CommandPalette
+      ref="palette"
+      :can-demo-reset="auth.canDemoReset"
+      :on-reset-demo="() => auth.resetDemoWorkspace()"
+    />
     <NotificationDrawer />
     <SyncConflictDrawer v-if="auth.user" />
-    <Transition name="m-veil">
-      <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
-    </Transition>
+    <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
   </div>
 </template>
 
 <style scoped>
+/* 左图标栏（A 版 84px 暖色凹槽） */
+.icon-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-radius: 28px;
+  background: var(--well);
+  border: 1px solid var(--well-line);
+  min-height: 0;
+}
+
+.icon-rail__logo {
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #ff8a5e, #f2643d 55%, #d64c27);
+  color: #fff;
+  box-shadow: 0 10px 20px -10px var(--accent-glow);
+  flex: none;
+}
+
+.icon-rail__nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.icon-rail__item {
+  position: relative;
+  width: 62px;
+  height: 54px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 550;
+  border: 1px solid transparent;
+}
+
+.icon-rail__item:hover {
+  color: var(--ink);
+  background: var(--card-solid);
+}
+
+.icon-rail__item.is-active {
+  color: var(--accent-deep);
+  background: var(--card-solid);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow);
+  font-weight: 650;
+}
+
+.icon-rail__item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 18px;
+  height: 3px;
+  margin-left: -9px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+.icon-rail__label {
+  line-height: 1.1;
+}
+
+.icon-rail__foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-rail__focus {
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: #fff;
+  background: linear-gradient(180deg, #ff8a5e, #f2643d 60%, #d64c27);
+  box-shadow: 0 10px 20px -10px var(--accent-glow);
+}
+
+.topbar__heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.demo-chip {
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.shell-side {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rail-drawer-toggle,
+.rail-avatar-toggle {
+  display: none;
+}
+
+.mini-av {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-deep);
+}
+
+.rail-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  background: var(--scrim);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rail-drawer-sheet {
+  width: min(320px, 90vw);
+  height: 100%;
+  background: var(--shell-bg);
+  border-left: 1px solid var(--line-2);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rail-drawer-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.rail-drawer-sheet__close {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-solid);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+}
+
 .session-expired-banner {
   margin: 0 20px 10px;
   padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--v4-ink);
+  border-radius: 14px;
+  border: 1px solid rgba(217, 154, 26, 0.4);
+  background: var(--color-warning-bg);
+  color: var(--ink);
   font-size: 12.5px;
   display: flex;
   align-items: center;
@@ -558,46 +706,58 @@ onMounted(async () => {
   gap: 12px;
 }
 
-.demo-chip {
-  margin-left: 4px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  border: 1px solid var(--v4-accent-line);
-  background: var(--v4-accent-soft);
-  color: var(--v4-accent);
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.session-empty-state {
+  margin: 40px auto;
+  max-width: 480px;
+  padding: 24px 20px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-2);
+  background: var(--card-solid);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
 }
 
-.account__out {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  border: 0;
+.sync-pill {
+  cursor: pointer;
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: transparent;
-  color: var(--v4-ink-muted);
+  background: var(--good);
+}
+
+.sync-dot--offline,
+.sync-dot--paused_auth {
+  background: var(--warn);
+}
+
+.sync-dot--syncing {
+  background: var(--c3);
+}
+
+.sync-dot--error {
+  background: var(--bad);
+}
+
+.conflict-badge {
+  margin-left: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.account__out:hover {
-  background: rgba(255, 255, 255, 0.6);
-  color: var(--color-danger);
-}
-
-.nav-panel {
-  order: 1;
-}
-
-.workarea {
-  order: 2;
-}
-
-.rail {
-  order: 3;
 }
 
 .shell--immersive {
@@ -605,93 +765,61 @@ onMounted(async () => {
 }
 
 .shell--immersive .app-window {
+  display: flex;
   height: calc(100vh - var(--desktop-titlebar-h, 0px));
   min-height: calc(100vh - var(--desktop-titlebar-h, 0px));
   padding: 0;
   gap: 0;
   border-radius: 0;
   border: 0;
-  background: #0b1a29;
+  background: var(--color-tile);
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .shell--immersive .app-window::before {
   display: none;
 }
 
-.shell--immersive .workarea,
-.shell--immersive .main,
-.shell--immersive .main__scroll {
-  border-radius: 0;
-}
-
-@media (max-width: 900px) {
-  .nav-panel {
-    order: 0;
+@media (max-width: 1240px) {
+  .shell-side {
+    display: none;
   }
-
-  .workarea {
-    order: 1;
-  }
-
-  .rail {
-    order: 2;
+  .rail-drawer-toggle,
+  .rail-avatar-toggle {
+    display: inline-flex;
   }
 }
-.session-empty-state {
-  margin: 40px auto;
-  max-width: 480px;
-  padding: 24px 20px;
-  border-radius: 12px;
-  border: 1px solid var(--color-divider);
-  background: var(--v4-surface, rgba(255, 255, 255, 0.72));
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  font-size: 13.5px;
-  color: var(--v4-ink-muted);
-}
-.sync-pill {
-  cursor: pointer;
-}
-.sync-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #10b981;
-}
-.sync-dot--offline,
-.sync-dot--paused_auth {
-  background: #f59e0b;
-}
-.sync-dot--syncing {
-  background: #3b82f6;
-}
-.sync-dot--error {
-  background: #ef4444;
-}
-.conflict-badge {
-  margin-left: 4px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 99px;
-  background: #ef4444;
-  color: #fff;
-  font-size: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-</style>
 
-<style scoped>
-:root[data-theme="dark"] .account__out:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f08b83;
+@media (max-width: 760px) {
+  .icon-rail {
+    flex-direction: row;
+    padding: 6px 8px;
+    border-radius: 18px;
+    overflow-x: auto;
+  }
+  .icon-rail__logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+  .icon-rail__nav {
+    flex-direction: row;
+    margin-top: 0;
+  }
+  .icon-rail__item {
+    width: 54px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .icon-rail__foot {
+    margin-top: 0;
+    margin-left: auto;
+    flex-direction: row;
+  }
+  .icon-rail__focus {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
 }
 </style>

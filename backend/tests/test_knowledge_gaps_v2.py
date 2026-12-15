@@ -17,8 +17,8 @@ def gap_data(db_session, monkeypatch):
     for sid in (99011, 99012):
         db_session.add(School(id=sid, code=f"gap-{sid}", name=f"合成学校{sid}"))
     db_session.flush()
-    user = User(username="gap-student-20260001", password_hash="!", display_name="测试姓名甲", school_id=99011)
-    other = User(username="gap-other-20260002", password_hash="!", school_id=99012)
+    user = User(username="gap-student-20260001", password_hash="!", display_name="测试姓名甲", school_id=99011, workspace_id=str(__import__('uuid').uuid4()))
+    other = User(username="gap-other-20260002", password_hash="!", school_id=99012, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add_all([user, other]); db_session.flush()
     return db_session, user, other
 

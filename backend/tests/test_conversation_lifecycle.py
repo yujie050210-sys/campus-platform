@@ -13,7 +13,8 @@ import pytest
 from sqlalchemy import event, func, inspect, select, text, update
 from sqlalchemy.exc import OperationalError
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.conversations import service
 from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
@@ -45,7 +46,7 @@ def lifecycle(db_session):
         display_name="合成测试账号",
         department="人工智能学院",
         grade="2023级",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.flush()
     conversation = Conversation(user_id=user.id, scope="personal", title="新会话")
@@ -155,13 +156,8 @@ def _assert_cancelled(payload):
 
 
 def _login(client, actor):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": actor.username, "password": PASSWORD},
-        headers={"Origin": "http://testserver"},
-    )
-    assert response.status_code == 200, response.text
-    return {"X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, actor)
 
 
 def test_c1_generation_checkpoint_allows_another_connection_to_commit_study_task(db_session, lifecycle, b01_db_path):
@@ -232,7 +228,7 @@ def test_c3_revalidation_expires_cached_source_and_preserves_retrieval(
     evidence = [_evidence(source)]
     cached = []
     if change == "foreign_owner":
-        other_user = User(username="b12-other-owner", password_hash="unused", role="student")
+        other_user = User(username="b12-other-owner", password_hash="unused", role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
         db_session.add(other_user)
         db_session.commit()
         other_user_id = other_user.id
@@ -543,7 +539,7 @@ def test_c7_cancel_route_accepts_exact_request_id_boundaries(client, db_session,
 def test_c7_cancel_route_hides_inaccessible_conversations(client, db_session, lifecycle, target):
     actor, conversation = lifecycle
     if target == "foreign":
-        other = User(username="b12-foreign", password_hash="unused", role="student")
+        other = User(username="b12-foreign", password_hash="unused", role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
         db_session.add(other)
         db_session.flush()
         protected = Conversation(user_id=other.id, scope="personal", title="不属于当前学生")
@@ -739,9 +735,9 @@ def test_non_sqlite_writer_fails_explicitly_before_begin_immediate(db_session, l
 def test_c10_lifecycle_uses_existing_35_table_schema_and_head(db_session):
     tables = set(inspect(engine).get_table_names())
     assert "alembic_version" in tables
-    assert len(tables - {"alembic_version"}) == 51
+    assert len(tables - {"alembic_version"}) == 45
     assert db_session.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == [
-        "0014_m4b_community"
+        "0015_remove_community"
     ]
 
 
@@ -819,7 +815,7 @@ def test_c11_deleted_cited_chunk_refuses_and_keeps_only_live_retrieval(
     live_chunk_ids = {surviving[2].id}
     after_delete = None
     if source_outcome == "not_found":
-        other = User(username="c11-other-owner", password_hash="unused", role="student")
+        other = User(username="c11-other-owner", password_hash="unused", role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
         db_session.add(other)
         db_session.commit()
         other_id, document_id = other.id, deleted[0].id

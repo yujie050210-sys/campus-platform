@@ -38,8 +38,8 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(candidate.hex(), digest)
 
 
-def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+def token_hash(token: str, workspace_id: str = "", channel: str = "web") -> str:
+    return hashlib.sha256(("v1|" + workspace_id + "|" + channel + "|" + token).encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -54,13 +54,14 @@ class Actor:
     grade: str
     school_id: int | None = None
 
-    @property
-    def is_admin(self) -> bool:
-        return self.role == "admin"
+    workspace_id: str | None = None
+    generation: int = 1
 
 
 def effective_school_id(actor: Actor) -> int:
-    return actor.school_id or 3442
+    if actor.school_id != settings.school_id:
+        raise forbidden("工作区学校绑定无效")
+    return settings.school_id
 
 
 def public_user(user: User) -> dict:
@@ -90,7 +91,7 @@ def create_session(
     raw = secrets.token_urlsafe(32)
     session = UserSession(
         user_id=user.id,
-        token_hash=token_hash(raw),
+        token_hash=token_hash(raw, user.workspace_id),
         csrf_token=secrets.token_urlsafe(24),
         expires_at=clock.now().replace(tzinfo=None) + timedelta(hours=settings.session_ttl_hours),
         user_agent=(request.headers.get("user-agent", "")[:250] if request else ""),
@@ -112,7 +113,10 @@ def resolve_session(db: Session, raw_token: str | None) -> tuple[User, UserSessi
     """
     if not raw_token:
         raise unauthorized()
-    return _resolve_fresh(db, token_hash(raw_token))
+    workspace_id = db.scalar(select(User.workspace_id))
+    if not workspace_id:
+        raise unauthorized()
+    return _resolve_fresh(db, token_hash(raw_token, workspace_id))
 
 
 def _resolve_fresh(db: Session, hashed: str) -> tuple[User, UserSession]:
@@ -150,6 +154,8 @@ def validate_session_now(db: Session, token_hash: str) -> Actor:  # noqa: A002 -
         department=user.department,
         grade=user.grade,
         school_id=user.school_id,
+        workspace_id=user.workspace_id,
+        generation=user.workspace_generation,
     )
 
 
@@ -164,6 +170,8 @@ def actor_from(user: User, session: UserSession) -> Actor:
         department=user.department,
         grade=user.grade,
         school_id=user.school_id,
+        workspace_id=user.workspace_id,
+        generation=user.workspace_generation,
     )
 
 
@@ -220,32 +228,9 @@ def _parse_origin(value: str | None) -> tuple[str, str, int] | None:
 
 
 def origin_allowed(origin: str | None, host: str | None, scheme: str = "http") -> bool:
-    """精确比较请求自身 scheme/host/port 与 Origin，并仍信任显式配置的前端来源。
-
-    - 无 Origin 返回 False：由调用方按“非浏览器显式客户端”的 CSRF 规则决定；
-    - 请求 scheme 先做 ws/wss→http/https 映射，仅同源放行；
-    - 配置白名单里的来源本身也必须是严格合法 origin 才能匹配。
-    """
-    if not origin or not host:
+    if not origin or not host or scheme != 'http':
         return False
-    requested_scheme = _SCHEME_ALIASES.get(scheme or "")
-    if requested_scheme is None:
-        return False
-    parsed = _parse_origin(origin)
-    if parsed is not None:
-        origin_scheme, origin_host, origin_port = parsed
-        request_host, request_port = _split_host(host.strip().lower(), requested_scheme)
-        if origin_scheme == requested_scheme and origin_host == request_host and origin_port == request_port:
-            return True
-    if parsed is None:
-        return False
-    for configured in settings.origins:
-        if _parse_origin(configured) == parsed:
-            return True
-    for configured in settings.desktop_origins_list:
-        if _parse_origin(configured) == parsed:
-            return True
-    return False
+    return _parse_origin(origin) == _parse_origin('http://' + host) and _parse_origin(origin) is not None
 
 
 def _split_host(host: str, scheme: str) -> tuple[str, int]:
@@ -258,42 +243,40 @@ def _split_host(host: str, scheme: str) -> tuple[str, int]:
 
 
 def check_origin(request: Request) -> None:
-    """认证写/登录统一来源校验。
-
-    - 一个 Origin 都没有：交给调用方的非浏览器 CSRF 规则决定；
-    - 出现任意数量的 Origin 头（``request.headers.get`` 只看第一个）都拿原始头列表
-      逐个严格校验；重复/多值一律 403，绝不“取第一个合法就放行”。
-    """
-    raw_values = request.headers.getlist("origin")
-    if not raw_values:
+    values = request.headers.getlist('origin')
+    required = request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}
+    if not values and not required:
         return
-    if len(raw_values) != 1:
-        raise AppError("ORIGIN_REJECTED", "请求来源不被允许", 403)
-    if not origin_allowed(raw_values[0], request.headers.get("host"), request.url.scheme):
-        raise AppError("ORIGIN_REJECTED", "请求来源不被允许", 403)
+    if len(values) != 1 or not origin_allowed(values[0], request.headers.get('host'), request.url.scheme):
+        raise AppError('ORIGIN_REJECTED', '请求来源不被允许', 403)
 
 
 def _verify_csrf(request: Request, session: UserSession) -> None:
-    header = request.headers.get("x-csrf-token", "")
-    if not header or not hmac.compare_digest(header, session.csrf_token):
-        raise AppError("CSRF_INVALID", "请求校验失败，请刷新页面后重试", 403)
+    values = request.headers.getlist('x-csrf-token')
+    if len(values) != 1 or not hmac.compare_digest(values[0], session.csrf_token):
+        raise AppError('CSRF_INVALID', '请求校验失败，请刷新页面后重试', 403)
 
 
 def require_actor(request: Request, db: Session = Depends(get_db)) -> Actor:
-    """受保护 HTTP 入口：当前会话有效性 + 写操作统一 Origin/CSRF。
-
-    - 带 Origin 的请求先做严格来源校验（与同源/白名单比较请求实际 scheme）；
-    - 无 Origin 的显式非浏览器请求沿既有 cookie+CSRF：有有效 CSRF 才成功；
-    - 写方法缺/错 CSRF 一律 403。
-    """
+    from app.auth.workspace import cookie_name, verify_binding, check_preconditions
     check_origin(request)
-    authorization = request.headers.get("authorization", "")
-    if authorization[:7].casefold() == "bearer " and authorization[7:].strip():
-        user, session = resolve_session(db, authorization[7:].strip())
-        return actor_from(user, session)
-    user, session = resolve_session(db, request.cookies.get(settings.session_cookie))
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+    # Native bearer exchange stays disabled until the restricted Rust bridge ships.
+    if request.headers.getlist('authorization'):
+        raise unauthorized()
+    binding = request.app.state.binding
+    user = verify_binding(db, binding)
+    db.info['trusted_binding'] = binding
+    name = cookie_name(binding.workspace_id)
+    cookies = [part.strip().split('=', 1)[0] for header in request.headers.getlist('cookie') for part in header.split(';')]
+    if cookies.count(name) != 1:
+        raise unauthorized()
+    user, session = resolve_session(db, request.cookies.get(name))
+    if request.method in {'POST', 'PATCH', 'PUT', 'DELETE'}:
         _verify_csrf(request, session)
+    if ((request.method in {'POST', 'PATCH', 'PUT', 'DELETE'} or request.url.path == '/api/v1/sync/pull')
+            and request.url.path != '/api/v1/system/demo/reset'):
+        check_preconditions(request, user)
+    request.state.session = session
     return actor_from(user, session)
 
 
@@ -309,17 +292,19 @@ def session_view(session: UserSession, current_session_id: int) -> dict:
     }
 
 
-def require_admin(actor: Actor) -> Actor:
-    if not actor.is_admin:
-        raise forbidden("该操作仅限管理员")
+def require_owner(actor: Actor = Depends(require_actor)) -> Actor:
+    if actor.status != 'active' or not actor.workspace_id or actor.generation < 1:
+        raise unauthorized()
+    effective_school_id(actor)
     return actor
+
+
+def require_admin(actor: Actor) -> Actor:
+    return require_owner(actor)
 
 
 def require_student(actor: Actor = Depends(require_actor)) -> Actor:
-    """管理员首版不继承学生权限，避免用管理账号产出学习数据。"""
-    if actor.is_admin:
-        raise forbidden("管理账号不继承学生权限，请使用学生账号")
-    return actor
+    return require_owner(actor)
 
 
 def audit(db: Session, actor_id: int | None, action: str, target_type: str = "", target_id: int | None = None, detail: str = "{}") -> None:

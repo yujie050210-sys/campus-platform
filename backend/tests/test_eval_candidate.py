@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from app.auth.service import Actor
+from tests.owner_support import Actor
 from app.core.errors import AppError
 from app.db.models import Conversation, EvalCandidate, Message, User
 
@@ -22,7 +22,7 @@ def ec():
 
 @pytest.fixture
 def admin(db_session):
-    user = User(username="eval-admin", password_hash="synthetic", role="admin", display_name="审核员")
+    user = User(username="eval-admin", password_hash="synthetic", role="admin", display_name="审核员", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     return Actor(user.id, "admin", 0, "active", user.username, user.display_name, "", "")
@@ -39,8 +39,8 @@ def approved(ec, db, actor, **payload):
 
 
 def test_redacts_subject_and_pii_before_normalizing_and_deduplicates(ec, db_session, admin):
-    subject = User(username="student-secret", password_hash="synthetic", display_name="张合成", department="合成学院")
-    db_session.add(subject)
+    subject = db_session.get(User, admin.user_id)
+    subject.username, subject.display_name, subject.department = "student-secret", "张合成", "合成学院"
     db_session.flush()
     conv = Conversation(user_id=subject.id, scope="campus")
     db_session.add(conv)
@@ -371,9 +371,8 @@ def test_source_matches_request_id_before_legacy_predecessor(ec, db_session, adm
 
 @pytest.mark.parametrize("payload", [{"tags": ["张合成"]}, {"gold_evidence_keys": ["张合成"]}])
 def test_patch_rejects_source_subject_in_arrays(ec, db_session, admin, payload):
-    user = User(username="subject-arrays", password_hash="synthetic", display_name="张合成")
-    db_session.add(user)
-    db_session.flush()
+    user = db_session.get(User, admin.user_id)
+    user.display_name = "张合成"
     conv = Conversation(user_id=user.id, scope="campus")
     db_session.add(conv)
     db_session.flush()

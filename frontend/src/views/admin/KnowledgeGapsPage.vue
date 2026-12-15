@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { routeLocationKey, routerKey } from "vue-router";
-import { PlusCircle, RefreshCw } from "lucide-vue-next";
+import { FilePlus2, PlusCircle, RefreshCw } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
 import EmptyState from "../../components/EmptyState.vue";
 import EvalCandidatesPanel from "./EvalCandidatesPanel.vue";
@@ -141,6 +141,16 @@ async function load() {
     error.value = err instanceof ApiError ? err.message : "知识缺口加载失败，请稍后重试";
   } finally {
     loading.value = false;
+  }
+}
+
+function fillDocFromGap(gap: KnowledgeGap) {
+  const cleanTitle = gap.question.replace(/[？?。！!]+$/g, "").slice(0, 60);
+  if (router?.push) {
+    void router.push({
+      path: "/library/govern",
+      query: { section: "documents", action: "upload", title: cleanTitle },
+    });
   }
 }
 
@@ -315,27 +325,38 @@ onMounted(() => {
               <span class="gap-date"><em>最近</em>{{ formatDate(gap.last_asked) }}</span>
               <span class="gap-suggestion">
                 <span>{{ gap.suggestion }}</span>
-                <span v-if="gap.sample_message_id" class="gap-eval-action">
+                <span class="gap-eval-action">
                   <button
-                    v-if="candidateIdOf(gap) != null"
-                    type="button"
-                    class="gap-eval-btn gap-eval-btn--done"
-                    disabled
-                    data-testid="gap-added-badge"
-                  >
-                    已入候选 #{{ candidateIdOf(gap) }}
-                  </button>
-                  <button
-                    v-else
                     type="button"
                     class="gap-eval-btn"
-                    :disabled="addingKey === gapRowKey(gap)"
-                    data-testid="gap-add-eval-btn"
-                    @click="addToEvalCandidate(gap)"
+                    data-testid="gap-fill-doc-btn"
+                    @click="fillDocFromGap(gap)"
                   >
-                    <PlusCircle :size="12" />
-                    {{ addingKey === gapRowKey(gap) ? "入库中…" : "加入评测候选" }}
+                    <FilePlus2 :size="12" />
+                    从缺口补文档
                   </button>
+                  <template v-if="gap.sample_message_id">
+                    <button
+                      v-if="candidateIdOf(gap) != null"
+                      type="button"
+                      class="gap-eval-btn gap-eval-btn--done"
+                      disabled
+                      data-testid="gap-added-badge"
+                    >
+                      已入候选 #{{ candidateIdOf(gap) }}
+                    </button>
+                    <button
+                      v-else
+                      type="button"
+                      class="gap-eval-btn"
+                      :disabled="addingKey === gapRowKey(gap)"
+                      data-testid="gap-add-eval-btn"
+                      @click="addToEvalCandidate(gap)"
+                    >
+                      <PlusCircle :size="12" />
+                      {{ addingKey === gapRowKey(gap) ? "入库中…" : "加入评测候选" }}
+                    </button>
+                  </template>
                 </span>
               </span>
             </div>
@@ -522,6 +543,12 @@ onMounted(() => {
   flex-direction: column;
   gap: 5px;
   align-items: flex-start;
+}
+
+.gap-eval-action {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .gap-eval-btn {

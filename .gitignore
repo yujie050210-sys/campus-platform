@@ -23,6 +23,15 @@ backend/data/app.db
 backend/data/app.db-wal
 backend/data/app.db-shm
 backend/data/files/
+backend/data/personal/
+backend/data/demo/
+backend/data/backups/
+backend/data/eval/
+backend/data/exports/
+backend/data/keys/
+*.sqlite-backup.db*
+*.private-export.json
+backend/foxtrot-r3-*.log
 
 # Local assistant caches, browser profiles and SDD scratch
 .workbuddy/

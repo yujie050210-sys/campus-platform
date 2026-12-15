@@ -100,10 +100,10 @@ def test_rerank_fallback_reaches_persisted_latency(monkeypatch):
             hits=retrieval.retrieve(db,'挂科怎么办',[v.id],metrics=metrics)
             assert hits and metrics['rerank_fallback'] is True
             from app.db.models import User,Conversation,Message
-            from app.auth.service import Actor
+            from tests.owner_support import Actor
             from app.conversations import service
             from sqlalchemy import select
-            user=User(username='fallback',password_hash='unused',school_id=3442)
+            user=User(username='fallback',password_hash='unused',school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
             db.add(user);db.flush()
             conversation=Conversation(user_id=user.id,scope='campus')
             db.add(conversation);db.commit()

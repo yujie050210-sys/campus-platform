@@ -1,3 +1,4 @@
+# RETIRED CLOUD EXPERIMENT: disabled by profile; not a supported local launch.
 x-common: &common
   restart: unless-stopped
   logging:
@@ -13,7 +14,6 @@ x-app-environment: &app-environment
   FILE_STORAGE_ROOT: /data/files
   EVAL_EXPORT_DIR: /data/eval
   REDIS_URL: redis://redis:6379/0
-  REQUIRE_REDIS_PUBSUB: "true"
   WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-2}
   APP_NAME: ${APP_NAME:-校园知识服务平台}
   TARGET_SCHOOL: ${TARGET_SCHOOL:-重庆文理学院}
@@ -37,6 +37,7 @@ x-app-environment: &app-environment
 
 services:
   caddy:
+    profiles: ["retired-cloud-experiment"]
     <<: *common
     image: caddy:2.11.9-alpine
     mem_limit: 96m
@@ -60,6 +61,7 @@ services:
       start_period: 5s
 
   postgres:
+    profiles: ["retired-cloud-experiment"]
     <<: *common
     image: pgvector/pgvector:pg16
     mem_limit: 1280m
@@ -79,6 +81,7 @@ services:
       start_period: 15s
 
   redis:
+    profiles: ["retired-cloud-experiment"]
     <<: *common
     image: redis:7-alpine
     mem_limit: 192m
@@ -93,6 +96,7 @@ services:
       start_period: 5s
 
   api:
+    profiles: ["retired-cloud-experiment"]
     <<: *common
     image: m1c2-api:${IMAGE_TAG:-local}
     build:
@@ -103,7 +107,7 @@ services:
     volumes:
       - files_data:/data/files
       - eval_data:/data/eval
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--no-proxy-headers"]
+    command: ["python", "-m", "app.cli", "serve"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -117,6 +121,7 @@ services:
       start_period: 20s
 
   worker:
+    profiles: ["retired-cloud-experiment"]
     <<: *common
     image: m1c2-api:${IMAGE_TAG:-local}
     mem_limit: 512m

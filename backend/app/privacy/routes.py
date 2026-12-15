@@ -8,11 +8,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.auth.service import Actor, audit, hash_password, require_student, verify_password
+from app.auth.service import Actor, audit, require_student
 from app.conversations.service import message_view
 from app.core.clock import clock, iso
 from app.core.db import get_db
@@ -176,10 +176,16 @@ def _assert_no_sensitive_keys(value) -> None:
 
 
 class DeleteInput(BaseModel):
-    password: str
-    scopes: list[str] | None = None
-    confirm: bool = False
-    delete_account: bool = False
+    model_config = ConfigDict(extra='forbid')
+    scopes: list[str]
+    confirm: StrictBool
+
+    @model_validator(mode='after')
+    def validate_scopes(self):
+        if (self.confirm is not True or not self.scopes or len(set(self.scopes)) != len(self.scopes)
+                or any(scope not in DELETE_SCOPES for scope in self.scopes)):
+            raise ValueError('explicit, unique scopes and confirmation required')
+        return self
 
 
 @router.get("/export")
@@ -354,7 +360,7 @@ def _invalidate_mutations(db: Session, user_id: int) -> None:
     """
     db.execute(
         update(MutationRecord)
-        .where(MutationRecord.user_id == user_id, MutationRecord.status != "invalidated")
+        .where(MutationRecord.user_id == user_id, MutationRecord.status != "invalidated", MutationRecord.action.notin_(("system.demo.reset", "system.demo.seed", "system.demo.gc")))
         .values(status="invalidated")
         .execution_options(synchronize_session=False)
     )
@@ -365,7 +371,7 @@ def delete_request(payload: DeleteInput, actor: Actor = Depends(require_student)
     # Share download/export serialization before taking any DB writer locks.
     # Verified download bytes and privacy commits consequently have one order.
     from app.admin.eval_candidates import export_lock, get_export_dir
-    touches_conversations = payload.delete_account or payload.scopes is None or "conversations" in payload.scopes
+    touches_conversations = "conversations" in payload.scopes
     with export_lock(get_export_dir()) if touches_conversations else nullcontext():
         return _delete_request(payload, actor, db)
 
@@ -374,36 +380,23 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
     user = db.get(User, actor.user_id)
     if user is None:
         raise AppError("NOT_FOUND", "账号不存在", 404)
-    if not payload.confirm:
-        raise invalid("需要显式确认清理范围")
-    if not verify_password(payload.password, user.password_hash):
-        raise AppError("PASSWORD_INVALID", "密码不正确，未执行任何清理", 422)
-    # 冻结 §3.1：字段缺省 = 全集（含 academics）；显式 null/空数组/任何非法值
-    # （含 ["study","bogus"] 混合）都 422，绝不沿用旧实现的“取交集放行”。
-    if "scopes" in payload.model_fields_set:
-        if payload.scopes is None or not payload.scopes:
-            raise invalid("请选择至少一个清理范围")
-        if any(scope not in DELETE_SCOPES for scope in payload.scopes):
-            raise invalid("清理范围包含非法值")
-        scopes = set(payload.scopes)
-    else:
-        scopes = set(DELETE_SCOPES)
-    if payload.delete_account:
-        # Account erasure uses the same explicit password/confirmation gate and
-        # always encompasses every scope before the final user DELETE.
-        scopes = set(DELETE_SCOPES)
+    scopes = set(payload.scopes)
 
     removed: dict[str, int] = {}
     failed_files = 0
     academic_commit_mutations_deleted = 0
     pending_files = []
-    feed_events = []
     affected_failed_batches: set[str] = set()
     from app.core.db_locks import enter_user_write_tx
     from app.knowledge.service import cleanup_document_files
     # Authentication/password checks above are read-only; take the clean writer entry now.
-    if scopes & {"personal_documents", "study", "conversations"}:
-        enter_user_write_tx(db, actor.user_id)
+    enter_user_write_tx(db, actor.user_id)
+    if 'trusted_binding' in db.info:
+        from app.auth.workspace import verify_binding
+        verify_binding(db, db.info['trusted_binding'])
+    user = db.get(User, actor.user_id, populate_existing=True)
+    if user.workspace_id != actor.workspace_id or user.workspace_generation != actor.generation:
+        raise AppError("WORKSPACE_STALE", "工作区已变化", 409)
     # 清理与幂等失效共享同一外层事务：任一步失败都整体回滚，绝不半成功。
     try:
         if "conversations" in scopes:
@@ -418,10 +411,6 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
             db.flush()
         if "study" in scopes:
             _sync_write_guard(db, user.id)
-            from app.community.service import retract_study_shares
-            from app.study.focus import revoke_user_focus
-            feed_events = retract_study_shares(db, user.id)
-            revoke_user_focus(db, user.id, actor.school_id or 3442)
         if "personal_documents" in scopes:
             from app.wiki.service import privacy_purge
             privacy_purge(db, user.id)
@@ -544,29 +533,12 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
         db.flush()
         audit_id = db.scalar(select(AuditLog.id).where(AuditLog.actor_id == user.id,
                 AuditLog.action == "privacy.delete").order_by(AuditLog.id.desc()).limit(1))
-        if payload.delete_account:
-            # Keep only inaccessible cleanup tombstones when external files still
-            # need acknowledgement. Otherwise User CASCADE would erase the reaper
-            # pointer and turn a failed unlink into an untracked orphan.
-            pending_version_ids = [vid for vid, path in pending_files if path]
-            if pending_version_ids:
-                db.execute(update(Document).where(
-                    Document.owner_id == user.id, Document.scope == "personal", Document.status == "deleted",
-                    Document.id.in_(select(DocumentVersion.document_id).where(
-                        DocumentVersion.id.in_(pending_version_ids), DocumentVersion.file_path != "")),
-                ).values(owner_id=None))
-                db.flush()
-            db.delete(user)
-            db.flush()
+        user.workspace_generation += 1
+        generation = user.workspace_generation
         db.commit()
     except Exception:
         db.rollback()
         raise
-
-    from app.community.ws import notify_room_event, close_user_connections
-    for event in feed_events:
-        notify_room_event(*event)
-    close_user_connections(actor.user_id)
 
     if "conversations" in scopes:
         from app.admin.eval_candidates import finalize_privacy_retractions
@@ -591,5 +563,5 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
         "removed": removed,
         "scopes": sorted(scopes),
         "failed_files": failed_files,
-        "note": "聊天室内已发送给其他人的消息按治理规则保留，不在本次清理范围内。",
+        "generation": generation,
     }

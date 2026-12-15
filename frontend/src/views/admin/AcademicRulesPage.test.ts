@@ -378,6 +378,8 @@ describe("AcademicRulesPage", () => {
 
     await router.push("/admin/academic-rules");
     await router.isReady();
+    expect(router.currentRoute.value.path).toBe("/library/govern");
+    expect(router.currentRoute.value.query.section).toBe("rules");
 
     const shell = track(
       mount(AppShell, {
@@ -386,6 +388,9 @@ describe("AcademicRulesPage", () => {
           stubs: {
             CommandPalette: true,
             FocusBar: true,
+            NotificationBell: true,
+            NotificationDrawer: true,
+            SyncConflictDrawer: true,
             RouterView: true,
           },
         },
@@ -393,10 +398,10 @@ describe("AcademicRulesPage", () => {
     );
     await flushPromises();
 
-    const navLinks = shell.findAll("nav.nav-group a.nav-item");
-    const ruleLink = navLinks.find((link) => link.attributes("href") === "/admin/academic-rules");
-    expect(ruleLink).toBeDefined();
-    expect(ruleLink!.text()).toContain("学业规则");
-    expect(shell.find("h1[data-page-title]").text()).toBe("学业规则");
+    const libraryNav = shell.find('[data-testid="rail-nav-library"]');
+    expect(libraryNav.exists()).toBe(true);
+    expect(libraryNav.classes()).toContain("is-active");
+    expect(shell.find('[data-testid="workspace-subnav"]').text()).toContain("治理");
+    expect(shell.find("h1[data-page-title]").text()).toBe("知识库 · 治理");
   });
 });

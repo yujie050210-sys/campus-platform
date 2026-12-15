@@ -16,8 +16,6 @@ class MemoryBus:
         self._subs: dict[str, list] = {}
         self._windows: OrderedDict[tuple, tuple[float, int]] = OrderedDict()
         self.capacity = capacity
-        self._leases = {}
-        self._revoked = {}
         self.pubsub_healthy = True
 
     def ping(self):
@@ -31,70 +29,15 @@ class MemoryBus:
             if not handlers:
                 self._subs.pop(channel, None)
 
-    def chat_accept(self, user_id, room_id, now):
-        key = ('chat', user_id, room_id)
-        with self._lock:
-            entry = self._windows.get(key)
-            start, count = entry if entry and now-entry[0] < 10 else (now, 0)
-            if count >= 5:
-                return False
-            self._windows[key] = (start, count+1)
-            self._windows.move_to_end(key)
-            self._cleanup_locked(now, 10)
-            while len(self._windows) > self.capacity:
-                self._windows.popitem(last=False)
-            return True
 
-    def reset_chat(self):
-        with self._lock:
-            for key in list(self._windows):
-                if key[0] == 'chat':
-                    del self._windows[key]
 
-    def _touch(self, key, member, user_id, now, ttl):
-        self._leases.setdefault(key, {})[member] = (user_id, now+ttl)
 
-    def _count(self, key, now):
-        entries = self._leases.get(key, {})
-        for member, (_, expiry) in list(entries.items()):
-            if expiry <= now:
-                del entries[member]
-        if not entries:
-            self._leases.pop(key, None)
-        return len({user for user, _ in entries.values()})
 
-    def presence_touch(self, room_id, connection_id, user_id, now):
-        with self._lock:
-            self._count(('presence', room_id), now)
-            self._touch(('presence', room_id), connection_id, user_id, now, 90)
 
-    def presence_leave(self, room_id, connection_id):
-        with self._lock:
-            self._leases.get(('presence', room_id), {}).pop(connection_id.split(':',1)[-1], None)
 
-    def presence_count(self, room_id, now):
-        with self._lock:
-            return self._count(('presence', room_id), now)
 
-    def focus_touch(self, session_id, user_id, school_id, now):
-        with self._lock:
-            self._revoked = {k:v for k,v in self._revoked.items() if v > now}
-            if self._revoked.get(session_id, 0) > now:
-                return False
-            for scope in (None, school_id):
-                self._count(('focus', scope), now)
-                self._touch(('focus', scope), session_id, user_id, now, 120)
-            return True
 
-    def focus_revoke(self, session_id, user_id, school_id, now):
-        with self._lock:
-            self._revoked[session_id] = now+5
-            for scope in (None, school_id):
-                self._leases.get(('focus', scope), {}).pop(session_id, None)
 
-    def focus_count(self, school_id, now):
-        with self._lock:
-            return self._count(('focus', school_id), now)
 
     def publish(self, channel: str, payload: dict) -> int:
         data = json.dumps(payload, ensure_ascii=False)
@@ -195,35 +138,13 @@ class RedisBus:
     def ping(self):
         return self._client.ping()
 
-    def chat_accept(self, user_id, room_id, now):
-        return bool(self._client.eval(CHAT_LUA, 1, f'rl:chat:{user_id}:{room_id}', now, 10, 5))
 
-    def reset_chat(self):
-        for name in self._client.scan_iter(match='rl:chat:*'):
-            self._client.delete(name)
 
-    def presence_touch(self, room_id, connection_id, user_id, now):
-        return self._client.eval(LEASE_LUA,1,f'community:presence:room:{room_id}',now,90,f'{user_id}:{connection_id}')
 
-    def presence_leave(self, room_id, connection_id):
-        # connection_id includes its user prefix in the WS caller.
-        key=f'community:presence:room:{room_id}'
-        self._client.zrem(key,connection_id)
 
-    def presence_count(self, room_id, now):
-        return int(self._client.eval(COUNT_LUA,1,f'community:presence:room:{room_id}',now))
 
-    def focus_touch(self, session_id, user_id, school_id, now):
-        return bool(self._client.eval(FOCUS_LUA,3,f'focus:revoked:{session_id}',
-            'focus:online:global',f'focus:online:school:{school_id}',now,f'{user_id}:{session_id}'))
 
-    def focus_revoke(self, session_id, user_id, school_id, now):
-        self._client.eval(REVOKE_FOCUS_LUA,3,f'focus:revoked:{session_id}',
-            'focus:online:global',f'focus:online:school:{school_id}',f'{user_id}:{session_id}')
 
-    def focus_count(self, school_id, now):
-        key='focus:online:global' if school_id is None else f'focus:online:school:{school_id}'
-        return int(self._client.eval(COUNT_LUA,1,key,now))
 
     def _zkey(self, key: tuple) -> str:
         import hashlib
@@ -359,41 +280,6 @@ redis.call('HINCRBY',KEYS[1],'count',1)
 return 0
 """
 
-CHAT_LUA = """
-local start=tonumber(redis.call('HGET',KEYS[1],'start') or '-1')
-local count=tonumber(redis.call('HGET',KEYS[1],'count') or '0')
-if start<0 or tonumber(ARGV[1])-start>=tonumber(ARGV[2]) then
- redis.call('HSET',KEYS[1],'start',ARGV[1],'count',1)
- redis.call('EXPIRE',KEYS[1],ARGV[2]) return 1 end
-if count>=tonumber(ARGV[3]) then return 0 end
-redis.call('HINCRBY',KEYS[1],'count',1) return 1
-"""
-LEASE_LUA = """
-redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[1])
-redis.call('ZADD',KEYS[1],tonumber(ARGV[1])+tonumber(ARGV[2]),ARGV[3])
-redis.call('EXPIRE',KEYS[1],ARGV[2]) return 1
-"""
-COUNT_LUA = """
-redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ARGV[1])
-local users={} local count=0
-for _,member in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
- local user=string.match(member,'^([^:]+):')
- if user and not users[user] then users[user]=true count=count+1 end
-end return count
-"""
-FOCUS_LUA = """
-if redis.call('EXISTS',KEYS[1])~=0 then return 0 end
-for i=2,3 do
- redis.call('ZREMRANGEBYSCORE',KEYS[i],'-inf',ARGV[1])
- redis.call('ZADD',KEYS[i],tonumber(ARGV[1])+120,ARGV[2])
- redis.call('EXPIRE',KEYS[i],120)
-end return 1
-"""
-REVOKE_FOCUS_LUA = """
-redis.call('SET',KEYS[1],'1','EX',5)
-redis.call('ZREM',KEYS[2],ARGV[1])
-redis.call('ZREM',KEYS[3],ARGV[1]) return 1
-"""
 
 
 _bus_singleton = None

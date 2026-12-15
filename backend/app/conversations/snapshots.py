@@ -97,6 +97,8 @@ def fresh_context(actor, db, conversation_id, *, lock=False):
     user = get(User, actor.user_id)
     if user is None or user.status != "active":
         raise unauthorized()
+    if actor.session_id and (user.workspace_id != actor.workspace_id or user.workspace_generation != actor.generation):
+        raise AppError('WORKSPACE_STALE', '工作区已变化，请重新初始化', 409)
     # session_id=0 is the established internal service/test actor convention.
     # Authenticated HTTP actors always carry a persisted, positive session id.
     session_id = getattr(actor, "session_id", 0)

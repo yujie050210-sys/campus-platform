@@ -14,7 +14,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock
 from app.core.db import SessionLocal
 from app.db.models import (DailyCheckin, FocusInterval, FocusSession, StudyPlan,
@@ -26,28 +27,22 @@ PASSWORD = "m1c1-synthetic-password-2026"
 
 @pytest.fixture(autouse=True)
 def reset_shared_state(monkeypatch):
-    from app.auth import routes
     from app.core import redis_bus
-    routes._LOGIN_THROTTLE.reset()
-    if hasattr(routes, "_REGISTER_THROTTLE"):
-        routes._REGISTER_THROTTLE.reset()
     monkeypatch.setattr(redis_bus, "_bus_singleton", None)
     yield
-    routes._LOGIN_THROTTLE.reset()
 
 
 @pytest.fixture
 def auth(client, db_session):
     user = User(username="m1c1_synthetic", password_hash=hash_password(PASSWORD),
                 role="student", status="active", display_name="同步测试",
-                department="测试", grade="2026")
+                department="测试", grade="2026", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     uid = user.id
-    response = client.post(API + "/auth/login", json={"username": user.username, "password": PASSWORD},
-                           headers={"Origin": "http://testserver"})
+    response = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert response.status_code == 200, response.text
-    headers = {"Origin": "http://testserver", "X-CSRF-Token": response.json()["csrf_token"]}
+    headers = {"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": response.json()["csrf_token"]}
     db_session.rollback()
     return uid, headers
 
@@ -175,7 +170,7 @@ def test_d2_checkin_day_merge_uuid_collision_and_http_idempotence(client, db_ses
     collide = {**first, "op_id": str(uuid4()), "payload": {"local_date": (yesterday - timedelta(days=1)).isoformat(), "note": "三"}}
     assert push(client, auth, collide)["results"][0]["status"] == "merged"
     stored = row(db_session, DailyCheckin, auth[0])
-    assert stored.local_date == yesterday and stored.note == "三" and stored.share_note
+    assert stored.local_date == yesterday and stored.note == "三" and stored.share_note is False
     for note in ("首条", "不合并"):
         response = client.post(API + "/checkins", headers=auth[1], json={"note": note, "share_note": False})
         assert response.status_code == 200, response.text
@@ -366,7 +361,7 @@ def test_d6_concurrent_http_task_checkin_and_push_checkins(client, db_session, a
     cookies = dict(client.cookies)
     barrier = Barrier(2)
     def worker(kind):
-        with TestClient(app) as other:
+        with __import__('tests.owner_support', fromlist=['peer_client']).peer_client(client) as other:
             other.cookies.update(cookies)
             barrier.wait(timeout=10)
             path, payload = ("/tasks", task_data()) if kind == "task" else ("/checkins", {"note": "并发", "share_note": False})
@@ -377,7 +372,7 @@ def test_d6_concurrent_http_task_checkin_and_push_checkins(client, db_session, a
     assert all(status == 200 for status, _ in results), results
     barrier = Barrier(2)
     def sync_worker(offset):
-        with TestClient(app) as other:
+        with __import__('tests.owner_support', fromlist=['peer_client']).peer_client(client) as other:
             other.cookies.update(cookies)
             barrier.wait(timeout=10)
             return push(other, auth, op("daily_checkin", {"local_date": (clock.local_date() - timedelta(days=offset)).isoformat()}))
@@ -394,7 +389,7 @@ def test_d6_focus_start_transition_concurrent_with_push(client, auth):
     def race(http_path, body):
         barrier = Barrier(2)
         def worker(is_http):
-            with TestClient(app) as other:
+            with __import__('tests.owner_support', fromlist=['peer_client']).peer_client(client) as other:
                 other.cookies.update(cookies)
                 barrier.wait(timeout=10)
                 if is_http:
@@ -434,8 +429,10 @@ def test_d6_stale_current_list_today_settlement_pulled(client, db_session, auth)
 def test_d6_privacy_purged_replay_preserves_preference_and_watermark(client, db_session, auth):
     task, pref = op(), op("user_preference", {"theme_mode": "dark"})
     before = push(client, auth, task, pref)["cursor"]
-    response = client.post(API + "/privacy/delete-request", headers=auth[1], json={"confirm": True, "password": PASSWORD, "scopes": ["study"]})
+    response = client.post(API + "/privacy/delete-request", headers=auth[1], json={"confirm": True, "scopes": ["study"]})
     assert response.status_code == 200, response.text
+    auth[1]['X-Workspace-Generation'] = str(response.json()['generation'])
+    client.headers['X-Workspace-Generation'] = str(response.json()['generation'])
     assert push(client, auth, task)["results"][0]["status"] == "purged"
     assert push(client, auth, pref)["results"][0]["status"] == "replayed"
     assert db_session.scalar(select(func.count()).select_from(StudyTask)) == 0
@@ -512,7 +509,9 @@ def test_d7_archived_to_done_and_new_done_event_fallback(client, db_session, aut
     assert db_session.scalar(select(func.count()).select_from(TaskEvent)) == 2
 
 
-def test_d7_focus_stats_and_deleted_task_reference_falls_back(client, db_session, auth):
+def test_d7_focus_stats_and_deleted_task_reference_falls_back(client, db_session, auth, monkeypatch):
+    moment = clock.local_midnight(clock.local_date()) + timedelta(hours=12)
+    monkeypatch.setattr(clock, 'now', lambda: moment)
     task = op()
     push(client, auth, task)
     push(client, auth, {**task, "op_id": str(uuid4()), "action": "delete", "payload": {}})
@@ -541,7 +540,7 @@ def test_d4_filters_today_summary_tracks_counts_titles_and_agent_candidates(clie
     today = client.get(API + "/today").json()
     assert [t["title"] for t in today["tasks"]] == ["保留任务"]
     assert today["summary"]["totals"]["todo_tasks"] == 1
-    assert client.get(API + "/tracks/overview").json()["total"] == 1
+    assert client.get(API + "/tracks/overview").status_code == 404
     # A legacy inconsistent reference still must never expose a deleted title.
     deleted_task = row(db_session, StudyTask, auth[0], gone["client_uuid"])
     session = FocusSession(owner_id=auth[0], task_id=deleted_task.id, status="completed",
@@ -713,8 +712,13 @@ def test_d3_lww_five_minute_cap_uses_server_time(client, db_session, auth):
 
 
 def test_d5_seed_four_entities_have_uuid_and_null_legacy_stays_null(client, db_session):
-    from app.db.seed import seed_demo_data
-    seed_demo_data()
+    from tests.owner_support import login_headers
+    headers = login_headers(client)
+    owner = client.app.state.binding.owner_id
+    synthetic_auth = (owner, headers)
+    push(client, synthetic_auth, op('study_plan', plan_data()), op(),
+         op('focus_session', {'started_at': '2026-11-22T00:00:00Z', 'status': 'completed'}),
+         op('daily_checkin', {'local_date': clock.local_date().isoformat()}))
     for model in (StudyPlan, StudyTask, FocusSession, DailyCheckin):
         db_session.expire_all()
         rows = db_session.scalars(select(model)).all()
@@ -724,14 +728,14 @@ def test_d5_seed_four_entities_have_uuid_and_null_legacy_stays_null(client, db_s
 def test_d1_sync_authentication_and_student_boundary(client, db_session):
     assert client.get(API + "/sync/pull").status_code == 401
     assert client.post(API + "/sync/push", json={"ops": [op()]}).status_code == 401
-    user = User(username="m1c1_admin", password_hash=hash_password(PASSWORD), role="admin", status="active", display_name="管理员", department="", grade="")
+    user = User(username="m1c1_admin", password_hash=hash_password(PASSWORD), role="admin", status="active", display_name="管理员", department="", grade="", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
-    response = client.post(API + "/auth/login", json={"username": user.username, "password": PASSWORD}, headers={"Origin": "http://testserver"})
+    response = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert response.status_code == 200
-    headers = {"Origin": "http://testserver", "X-CSRF-Token": response.json()["csrf_token"]}
-    assert client.get(API + "/sync/pull").status_code == 403
-    assert client.post(API + "/sync/push", headers=headers, json={"ops": [op()]}).status_code == 403
+    headers = {"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": response.json()["csrf_token"]}
+    assert client.get(API + "/sync/pull").status_code == 200
+    assert client.post(API + "/sync/push", headers=headers, json={"ops": [op()]}).status_code == 200
 
 
 def test_d4_agent_pending_reschedule_rejects_soft_deleted_task(client, db_session, auth):
@@ -792,7 +796,7 @@ def test_d6_guard_and_allocator_preserve_caller_pending_writes(client, db_sessio
     _sync_write_guard(db_session, auth[0])
     _sync_write_guard(db_session, auth[0])
     assert _next_sync_seq(db_session, auth[0], 0) == []
-    assert db_session.scalar(select(UserPreference)) is None
+    assert db_session.scalar(select(UserPreference).where(UserPreference.user_id == auth[0])) is None
     assert _next_sync_seq(db_session, auth[0], 2) == [1, 2]
     db_session.commit()
     assert db_session.get(AuditLog, marker.id).action == "synthetic.pending"

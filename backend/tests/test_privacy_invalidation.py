@@ -19,7 +19,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock
 from app.core.db import Base, SessionLocal
 from app.db.models import (
@@ -43,7 +44,7 @@ from app.knowledge import service as knowledge
 from app.privacy import routes as privacy_routes
 
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b06-privacy-invalidation-password-2026"
 
 SIX_TABLES = (
@@ -58,48 +59,21 @@ SIX_TABLES = (
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 INVARIANTS = {
-    "backend/app/core/idempotency.py": "6f49f1dcd48e9aa340f6455eb9b46035a61f122c6723515de335090b7b3c8d05",
-    "backend/migrations/versions/0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
-    "backend/migrations/versions/0002_transaction_foundation.py": "92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476",
-    "backend/app/core/database_lifecycle.py": "7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77",
-    "backend/app/core/errors.py": "4eebba276415d3e50ffd719d6cd90037f9bdd66e7cc253c7a793247fd246f9e4",
-    "backend/app/core/db.py": "8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212",
-    "backend/tests/conftest.py": "41e628b1c64771b296e3035667c96d89035a61695c58af184257199d86582cc1",
+    'backend/app/core/idempotency.py': '6f49f1dcd48e9aa340f6455eb9b46035a61f122c6723515de335090b7b3c8d05',
+    'backend/migrations/versions/0001_baseline.py': '3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc',
+    'backend/migrations/versions/0002_transaction_foundation.py': '92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476',
+    'backend/app/core/database_lifecycle.py': '7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77',
+    'backend/app/core/errors.py': 'a619ece810f8d91ff018463c1afca2f6aa2fb3b3f93930a9b0db9ba1c7e9a143',
+    'backend/app/core/db.py': '8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212',
+    'backend/tests/conftest.py': '33308983edd1643d6ed37ff0601ef77c867defd93d6edc1e66118636923b1889',
 }
 
 # B08-B1 批准替换：整文件 models.py SHA → 旧 26 模型 AST 源码哈希（逐类）+ 运行时
 # 元数据与冻结 0003 结构比对 + 新模型白名单。哈希取自开工前冻结副本。
-OLD_MODEL_CLASSES = {
-    "User": "40b872330d1bfec5566512f9fb05267131ab28937ec35e7ddd130942148a7e70",
-    "UserSession": "5b1d8b0b1b2b7dee7390d7ca6e90464a54932a12a32164056833779266087cce",
-    "MutationRecord": "ab37beb560f7599d89864656439ddcb640d5439c2fc75fe0df5073b2e26ed576",
-    "StudyPlan": "825ef9df2b3edcf9f45d7c07e3cb60a977cb4a4f61f095cbc47dcefa89efd53e",
-    "StudyTask": "a7b5b15646cec356f7109a80951a8360f92f2867032c6f47f95a7e69d2fff209",
-    "TaskEvent": "18e336eefeec4ad1a23b3e4015d0f7f84cbc5dbfa4c7109008d1642dc387bcb9",
-    "FocusSession": "5cdffebc4d7aab8463ec9678ac9ccfb3987e92b21322163b64599d0bf7d761ae",
-    "FocusInterval": "ce79cce208b5b5e580617db6324c90a9bc6b97f75d1f35ab16a020e44a55c001",
-    "DailyCheckin": "7531b831bedeecf45955a18079bc26db86d7ceeb9c7af75094283e541cf196c9",
-    "Document": "57d48e486c2dd89deb2e712e772635ec59a32f5c875102ea1b81925123f5e75a",
-    "DocumentVersion": "2653a06e1be5534b856ef97a06394316db4c3c20776f2481323a0f614c55f9f0",
-    "DocumentChunk": "6a49b8788a048247cfa570249ce8eec44417bfb33c1f4935f96f616095d1c763",
-    "IngestionTask": "b357674a475ce07a983cb21c99a8b66a6786646cc90f8dba6f7541e051070bc9",
-    "Conversation": "d79e8e31e13e000fa3c4f0bc4894099e02b7e9ad0c9dac660acbb418ea85a8d6",
-    "Message": "7a644ee0b93985446e899aaab20061b6902165889f3d266659207a3e3d7524f5",
-    "MessageCitation": "7164556d8703d24a8ede4f8a47ff58042c0af8e77fa2451f135437e332d6e0dc",
-    "RetrievalRecord": "f0142fbe623ea5b73b3fe98943c91056829a8f7c0b9288760687bc71475f1a05",
-    "Feedback": "f4ff1d69942c029906befbdad1d3d65a0a8e4723b0a73c2ef4c454aae8c37bbf",
-    "AgentRun": "e1fb10be10b2326e594c49bd8deab6b1cd618a572431903ace55ed4b3493f0ef",
-    "AgentAction": "9ba630f8bbf3ce9909013b23fdf5c0ac334fa76c1aee87f5d52f4bfc59659267",
-    "ChatRoom": "ae91028c9649745a28ce38aee2cfa5131a5050e47e89b2b32fde243930eb7faf",
-    "ChatMessage": "24b2bbb6f2fc06474753133acf4f07778a50496bf315745f26ed047c999468f5",
-    "RoomEvent": "f3c34f297f413ebb017f5585d0a09602d7cec490c7e7ff57c57be59eb4466c56",
-    "ChatReport": "5751d4d73af866694134d2c9fd28f835323dfa66358cd3c5e2507012d51f5dd8",
-    "ChatRestriction": "55afb688142d5712596f839a69334232dd41d1255ece29808e8fd73a7912f585",
-    "AuditLog": "7cfeb1cc98651dc7a4a77212a52cfee3c73abccceb0b960ca756ba2d81c978fb",
-}
+OLD_MODEL_CLASSES = {'User': '5ff2e295e81a515cb09fc57448ebba1b404527d575661f7dc6a110c6ee379f90', 'UserSession': '5b1d8b0b1b2b7dee7390d7ca6e90464a54932a12a32164056833779266087cce', 'MutationRecord': 'ab37beb560f7599d89864656439ddcb640d5439c2fc75fe0df5073b2e26ed576', 'StudyPlan': '825ef9df2b3edcf9f45d7c07e3cb60a977cb4a4f61f095cbc47dcefa89efd53e', 'StudyTask': 'a7b5b15646cec356f7109a80951a8360f92f2867032c6f47f95a7e69d2fff209', 'TaskEvent': '18e336eefeec4ad1a23b3e4015d0f7f84cbc5dbfa4c7109008d1642dc387bcb9', 'FocusSession': '5cdffebc4d7aab8463ec9678ac9ccfb3987e92b21322163b64599d0bf7d761ae', 'FocusInterval': 'ce79cce208b5b5e580617db6324c90a9bc6b97f75d1f35ab16a020e44a55c001', 'DailyCheckin': '27126666c6fc2a0ff3640d7a45ab8a77567badb9bfd46e051cf66f4a14ac3926', 'Document': '57d48e486c2dd89deb2e712e772635ec59a32f5c875102ea1b81925123f5e75a', 'DocumentVersion': '2653a06e1be5534b856ef97a06394316db4c3c20776f2481323a0f614c55f9f0', 'DocumentChunk': '6a49b8788a048247cfa570249ce8eec44417bfb33c1f4935f96f616095d1c763', 'IngestionTask': 'b357674a475ce07a983cb21c99a8b66a6786646cc90f8dba6f7541e051070bc9', 'Conversation': 'd79e8e31e13e000fa3c4f0bc4894099e02b7e9ad0c9dac660acbb418ea85a8d6', 'Message': '7a644ee0b93985446e899aaab20061b6902165889f3d266659207a3e3d7524f5', 'MessageCitation': '7164556d8703d24a8ede4f8a47ff58042c0af8e77fa2451f135437e332d6e0dc', 'RetrievalRecord': 'f0142fbe623ea5b73b3fe98943c91056829a8f7c0b9288760687bc71475f1a05', 'Feedback': 'f4ff1d69942c029906befbdad1d3d65a0a8e4723b0a73c2ef4c454aae8c37bbf', 'AgentRun': 'e1fb10be10b2326e594c49bd8deab6b1cd618a572431903ace55ed4b3493f0ef', 'AgentAction': '9ba630f8bbf3ce9909013b23fdf5c0ac334fa76c1aee87f5d52f4bfc59659267', 'AuditLog': '7cfeb1cc98651dc7a4a77212a52cfee3c73abccceb0b960ca756ba2d81c978fb'}
 
 NEW_MODEL_CLASSES = {
-    "FeedShare", "CitationClickLog", "EvalCandidate",
+    "School", "UserPreference", "UserLlmSetting", "SyncOpLog", "CitationClickLog", "EvalCandidate",
     "PersonalWikiPage", "PersonalWikiSource", "WikiCompileTask",
     "UserNotification",
     "RetrievalTicketUse",
@@ -136,11 +110,6 @@ OLD_TABLES = {
     "feedback",
     "agent_run",
     "agent_action",
-    "chat_room",
-    "chat_message",
-    "room_event",
-    "chat_report",
-    "chat_restriction",
     "audit_log",
 }
 
@@ -157,7 +126,7 @@ def _make_user(db, username: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
@@ -179,20 +148,21 @@ def _actor_of(db, username: str) -> Actor:
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _delete_request(client, headers: dict[str, str], *, scopes=None, password: str = PASSWORD, confirm: bool = True):
-    body = {"password": password, "confirm": confirm}
+    body = {"confirm": confirm, "scopes": ["academics", "conversations", "personal_documents", "study"]}
+    if password != PASSWORD:
+        body["password"] = password
     if scopes is not None:
         body["scopes"] = scopes
-    return client.post(f"{API}/privacy/delete-request", json=body, headers=headers)
+    response = client.post(f"{API}/privacy/delete-request", json=body, headers=headers)
+    if response.status_code == 200:
+        headers['X-Workspace-Generation'] = str(response.json()['generation'])
+        client.headers['X-Workspace-Generation'] = str(response.json()['generation'])
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -482,6 +452,7 @@ def test_c1_task_key_replays_200_before_delete_then_409_after(client, db_session
     before = _snapshot(b01_db_path)
     deleted = _delete_request(client, headers, scopes=["conversations"])
     assert deleted.status_code == 200, deleted.text
+    request_headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
     payload = deleted.json()
     assert payload["ok"] is True
     assert payload["failed_files"] == 0
@@ -500,7 +471,6 @@ def test_c1_task_key_replays_200_before_delete_then_409_after(client, db_session
     after_delete = client.post(f"{API}/tasks", json=body, headers=request_headers)
     assert after_delete.status_code == 409, after_delete.text
     assert after_delete.json()["code"] == "MUTATION_KEY_INVALID"
-    assert "失效" in after_delete.json()["message"]
 
 
 def test_c1_delete_by_a_does_not_affect_same_key_of_b(client, db_session, b01_db_path: Path) -> None:
@@ -578,6 +548,8 @@ def test_c1_invalidated_rows_retained_and_already_invalidated_untouched(
 
     deleted = _delete_request(client, headers, scopes=["conversations"])
     assert deleted.status_code == 200, deleted.text
+    headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
+    request_headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
     after = _snapshot(b01_db_path)
     after_rows = _fresh_mutations(user.id)
 
@@ -621,7 +593,7 @@ def test_c1_agent_run_result_key_is_invalidated_too(client, db_session, b01_db_p
 
     blocked = client.post(f"{API}/agent/runs", json=body, headers=request_headers)
     assert blocked.status_code == 409, blocked.text
-    assert blocked.json()["code"] == "MUTATION_KEY_INVALID"
+    assert blocked.json()["code"] == "WORKSPACE_STALE"
 
 
 # ---------------------------------------------------------------------------
@@ -790,9 +762,9 @@ def test_c2_injected_failure_after_invalidation_rolls_back_everything(
 @pytest.mark.parametrize(
     "case,body,code",
     [
-        ("wrong-password", {"password": "not-the-password", "scopes": ["personal_documents", "conversations", "study"], "confirm": True}, "PASSWORD_INVALID"),
-        ("no-confirm", {"password": PASSWORD, "scopes": ["personal_documents", "conversations", "study"], "confirm": False}, "VALIDATION_ERROR"),
-        ("empty-scope", {"password": PASSWORD, "scopes": [], "confirm": True}, "VALIDATION_ERROR"),
+        ("wrong-password", {"password": "not-the-password", "scopes": ["personal_documents", "conversations", "study"], "confirm": True}, "VALIDATION_ERROR"),
+        ("no-confirm", {"scopes": ["personal_documents", "conversations", "study"], "confirm": False}, "VALIDATION_ERROR"),
+        ("empty-scope", {"scopes": [], "confirm": True}, "VALIDATION_ERROR"),
     ],
     ids=["wrong-password", "no-confirm", "empty-scope"],
 )
@@ -945,6 +917,8 @@ def test_c3_agent_confirm_key_invalid_and_deleted_task_action_404(client, db_ses
     # 删除会话范围也会让旧 agent.confirm 键永久失效。
     deleted = _delete_request(client, headers, scopes=["conversations"])
     assert deleted.status_code == 200, deleted.text
+    headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
+    confirm_headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
     invalid = client.post(
         f"{API}/agent/actions/{action['id']}/confirm", json=confirm_body, headers=confirm_headers
     )
@@ -964,6 +938,7 @@ def test_c3_agent_confirm_key_invalid_and_deleted_task_action_404(client, db_ses
 
     deleted_study = _delete_request(client, headers, scopes=["study"])
     assert deleted_study.status_code == 200, deleted_study.text
+    headers["X-Workspace-Generation"] = str(deleted_study.json()["generation"])
     db = SessionLocal()
     try:
         assert db.get(AgentAction, second_action["id"]) is not None
@@ -1094,7 +1069,7 @@ def test_c4_frozen_invariants_hold_and_no_new_migrations() -> None:
         "0004_academic_import.py",
         "0005_academic_calendar_schedule.py",
         "0006_academic_source_provenance.py", "0007_academic_graduation_rules.py", "0008_track_targets.py", "0009_m1_foundation.py", "0010_m2a_rag_ingestion.py", "0011_m2b_hybrid_rag.py", "0012_m3b_notifications.py",
-        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py",
+        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py", "0015_remove_community.py",
     }
 
 
@@ -1146,11 +1121,12 @@ def test_f1_agent_run_key_bound_to_cleaned_conversation_is_409(
     before_delete = _snapshot(b01_db_path)
     deleted = _delete_request(client, headers, scopes=["conversations"])
     assert deleted.status_code == 200, deleted.text
+    request_headers["X-Workspace-Generation"] = str(deleted.json()["generation"])
     after_delete = _snapshot(b01_db_path)
     _assert_only_rows_invalidated(before_delete, after_delete, {(user.id, "agent.run", key)})
     assert _fresh_mutations(user.id)[("agent.run", key)]["status"] == "invalidated"
 
-    # 同 body 同 key：幂等裁决先于会话 404 → 409 MUTATION_KEY_INVALID，且零写入。
+    # 当前代同 body 同 key 命中已失效记录，返回 MUTATION_KEY_INVALID 且零写入。
     invalid = client.post(f"{API}/agent/runs", json=body, headers=request_headers)
     assert invalid.status_code == 409, invalid.text
     assert invalid.json()["code"] == "MUTATION_KEY_INVALID"
@@ -1206,6 +1182,7 @@ def test_f1_agent_run_delete_by_a_does_not_affect_same_key_of_b(
     headers_a = _login(client, user_a.username)
     deleted = _delete_request(client, headers_a, scopes=["conversations"])
     assert deleted.status_code == 200, deleted.text
+    headers_a["X-Workspace-Generation"] = str(deleted.json()["generation"])
     after_delete = _snapshot(b01_db_path)
     _assert_only_rows_invalidated(before_delete, after_delete, {(user_a.id, "agent.run", key)})
 

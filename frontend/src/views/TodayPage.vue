@@ -9,16 +9,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
-  ArrowLeftRight,
   ArrowRight,
+  BookOpen,
+  CalendarClock,
   Check,
   CheckCircle2,
   FileText,
-  Minus,
   Play,
   Plus,
-  Settings2,
+  Upload,
 } from "lucide-vue-next";
+import OnboardingWizard from "../components/OnboardingWizard.vue";
+import { useAuth } from "../stores/auth";
 import { api, ApiError, newIdempotencyKey, todayISO } from "../api/client";
 import { fetchAcademicTimetable } from "../api/academics";
 import type {
@@ -64,11 +66,15 @@ import {
   toBizDateISO,
   type TimelineCourseBlock,
 } from "../utils/timeline";
-import heroLake from "../assets/hero-lake.jpg";
-
 const router = useRouter();
+const auth = useAuth();
 const focus = useFocus();
 const preferences = usePreferences();
+
+const onboardingDismissed = ref(
+  typeof localStorage !== "undefined" &&
+    localStorage.getItem(`campus.onboarding.done.${auth.workspaceId || "default"}`) === "1",
+);
 
 const data = ref<TodayResponse | null>(null);
 const loading = ref(true);
@@ -147,7 +153,6 @@ const checkinBusy = ref(false);
 
 const weekSummary = ref<Summary | null>(null);
 const recentDocs = ref<LibraryDocument[]>([]);
-const focusMinutes = ref(25);
 const clockNow = ref(new Date());
 const scheduleBase = ref(0);
 
@@ -192,7 +197,6 @@ function fmtMin(total: number): string {
 const nowMinutes = computed(() => clockNow.value.getHours() * 60 + clockNow.value.getMinutes());
 const nowLabel = computed(() => fmtMin(nowMinutes.value));
 
-const weekText = computed(() => preferences.weekInfo.label);
 const weekTargetHours = computed(() => Number((preferences.weeklyTargetMinutes / 60).toFixed(1)));
 
 interface Slot {
@@ -315,53 +319,6 @@ const statusText: Record<StatusKey, string> = {
   scheduled: "已排定",
 };
 
-const boardLine = computed(() => {
-  const plan = data.value?.plans[0];
-  if (!plan) return "M03";
-  const head = plan.title.includes("数学") ? "M" : plan.title.includes("英语") ? "E" : "C";
-  return `${head}${String(plan.id).padStart(2, "0")}`;
-});
-
-const transferTip = computed(() => {
-  if (!nextSlot.value) return "今天没有排定的班次，留一点空白";
-  const later = todoSlots.value[1];
-  if (later && later.start - nextSlot.value.end >= 60) {
-    return `${fmtMin(later.start - 10)} 前留 10 分钟休息`;
-  }
-  return "下一节前留 10 分钟换乘";
-});
-
-/* ---- 站台时钟 ---- */
-const tickList = Array.from({ length: 60 }, (_, index) => index);
-const CLOCK_R = 88;
-const CLOCK_C = 2 * Math.PI * CLOCK_R;
-
-const hourAngle = computed(
-  () => (clockNow.value.getHours() % 12) * 30 + clockNow.value.getMinutes() * 0.5,
-);
-const minuteAngle = computed(() => clockNow.value.getMinutes() * 6 + clockNow.value.getSeconds() * 0.1);
-const secondAngle = computed(() => clockNow.value.getSeconds() * 6);
-
-const clockArc = computed(() => {
-  const slot = nextSlot.value;
-  if (!slot) return { start: 0, length: 0 };
-  const startAngle = ((slot.start % 720) / 720) * 360;
-  const sweep = Math.max(10, ((slot.end - slot.start) / 720) * 360);
-  return { start: (startAngle / 360) * CLOCK_C, length: (sweep / 360) * CLOCK_C };
-});
-
-const bars = computed(() => {
-  const days = week.value?.days || [];
-  const max = Math.max(30, ...days.map((day) => day.focus_seconds / 60));
-  return days.map((day) => ({
-    date: day.date,
-    label: bizWeekdayLabel(day.date).slice(1),
-    minutes: Math.round(day.focus_seconds / 60),
-    height: Math.max(3, Math.round((day.focus_seconds / 60 / max) * 44)),
-    today: day.date === data.value?.date,
-  }));
-});
-
 const checkinCells = computed(() =>
   (week.value?.days || []).map((day) => ({
     date: day.date,
@@ -371,9 +328,6 @@ const checkinCells = computed(() =>
     today: day.date === data.value?.date,
   })),
 );
-
-const roundNo = computed(() => (summary.value?.totals.full_pomodoros || 0) + 1);
-const currentFocus = computed(() => data.value?.focus || null);
 
 /* ---- 数据 ---- */
 function currentWeek(): { start: string; end: string } {
@@ -725,20 +679,6 @@ function startTask(task: Task) {
   router.push({ path: "/focus", query: { task: String(task.id) } });
 }
 
-function goFocus() {
-  router.push({
-    path: "/focus",
-    query: {
-      minutes: String(focusMinutes.value),
-      task: nextSlot.value ? String(nextSlot.value.task.id) : undefined,
-    },
-  });
-}
-
-function adjustFocus(step: number) {
-  focusMinutes.value = Math.min(120, Math.max(5, focusMinutes.value + step));
-}
-
 function openTask(task: Task) {
   const ext = task as TaskViewModel;
   if (task.plan_id != null && task.plan_id < 0 && ext.plan_client_uuid) {
@@ -760,6 +700,29 @@ function relativeTime(iso: string): string {
 
 function docType(doc: LibraryDocument): string {
   return (doc.latest_version?.file_type || "pdf").replace(".", "").toUpperCase();
+}
+
+const showOnboarding = computed(
+  () =>
+    !auth.isDemo &&
+    !onboardingDismissed.value &&
+    emptyDay.value &&
+    todayCourses.value.length === 0 &&
+    recentDocs.value.length === 0,
+);
+
+const nextTodayCourse = computed<TimelineCourseBlock | null>(() => {
+  if (!todayCourses.value.length) return null;
+  const upcoming = todayCourses.value.find((c) => c.endMinutes == null || c.endMinutes > nowMinutes.value);
+  return upcoming ?? todayCourses.value[0];
+});
+
+const latestRecentDoc = computed<LibraryDocument | null>(() => recentDocs.value[0] ?? null);
+
+function onOnboardingClosed() {
+  onboardingDismissed.value = true;
+  void load(false);
+  void loadRecent();
 }
 
 let clockTimer = 0;
@@ -792,7 +755,15 @@ onMounted(() => {
         <div class="skeleton" style="height: 240px" />
       </div>
 
-      <div v-else-if="data" key="content" class="today-stack m-stagger">
+      <div v-else-if="data" key="content" class="today-stack">
+        <!-- 默认空库首启引导（可跳过） -->
+        <OnboardingWizard
+          v-if="showOnboarding"
+          embedded
+          @done="onOnboardingClosed"
+          @skip="onOnboardingClosed"
+        />
+
         <!-- 出发看板 -->
         <section class="board" :class="{ 'board--short': !upcomingRows.length }">
           <div class="board__main">
@@ -871,15 +842,45 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="board__aside" aria-hidden="true">
-            <img class="board__photo" :src="heroLake" alt="" />
-            <div class="board__photo-veil" />
-            <span class="board__photo-tag">窗外 · {{ boardLine }}</span>
-            <div class="board__photo-caption">
-              <small>{{ nextSlot?.task.plan_title || "自习室 · 第 3 排" }}</small>
-              <strong>湖畔自习室 · 站台 03</strong>
-            </div>
-            <div class="board__perf perf" />
+          <div class="board__aside today-hero-aside" data-testid="today-hero-aside">
+            <template v-if="nextTodayCourse">
+              <span class="hero-aside__tag"><CalendarClock :size="12" /> 下节课</span>
+              <strong class="hero-aside__title">{{ nextTodayCourse.course_name }}</strong>
+              <p class="hero-aside__meta">
+                {{ nextTodayCourse.startTime && nextTodayCourse.endTime ? `${nextTodayCourse.startTime}–${nextTodayCourse.endTime}` : nextTodayCourse.sectionLabel }}
+                <template v-if="nextTodayCourse.location"> · {{ nextTodayCourse.location }}</template>
+              </p>
+              <RouterLink class="hero-aside__link" to="/timetable">
+                前往课表 <ArrowRight :size="12" />
+              </RouterLink>
+              <div class="hero-aside__overflow" aria-hidden="true">
+                <span class="num">{{ nextTodayCourse.startTime || nextTodayCourse.sectionLabel }}</span>
+              </div>
+            </template>
+            <template v-else-if="latestRecentDoc">
+              <span class="hero-aside__tag"><BookOpen :size="12" /> 最近阅读</span>
+              <strong class="hero-aside__title">{{ latestRecentDoc.title }}</strong>
+              <p class="hero-aside__meta">
+                {{ latestRecentDoc.category }} · {{ latestRecentDoc.scope === "campus" ? "校园资料" : "个人资料" }}
+              </p>
+              <RouterLink class="hero-aside__link" :to="`/library/${latestRecentDoc.id}`">
+                继续阅读 <ArrowRight :size="12" />
+              </RouterLink>
+              <div class="hero-aside__overflow" aria-hidden="true">
+                <FileText :size="18" />
+              </div>
+            </template>
+            <template v-else>
+              <span class="hero-aside__tag"><Upload :size="12" /> 知识库空库</span>
+              <strong class="hero-aside__title">上传第一份学习资料</strong>
+              <p class="hero-aside__meta">支持 PDF / DOCX / Markdown / TXT，上传后即可带引用提问。</p>
+              <RouterLink class="btn btn-primary btn-sm hero-aside__cta" to="/library" data-testid="today-empty-upload-btn">
+                <Upload :size="12" /> 去上传资料
+              </RouterLink>
+              <div class="hero-aside__overflow" aria-hidden="true">
+                <Upload :size="18" />
+              </div>
+            </template>
           </div>
         </section>
 
@@ -1063,6 +1064,58 @@ onMounted(() => {
           </div>
         </section>
 
+        <!-- 打卡与近 7 天 DDL -->
+        <section class="today-extra-grid">
+          <div class="card today-checkin-card">
+            <div class="row-between">
+              <div>
+                <h3 class="tagline">本周打卡</h3>
+                <p class="caption">连续 {{ streak }} 天 · 本周 {{ checkinDays }} 天</p>
+              </div>
+              <button
+                class="btn btn-primary btn-sm"
+                type="button"
+                :disabled="Boolean(data?.checkin)"
+                @click="data?.checkin ? null : (checkinOpen = true)"
+              >
+                <CheckCircle2 :size="12" />
+                {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
+              </button>
+            </div>
+            <div class="checkin-days">
+              <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
+                <span class="checkin-day__label">{{ cell.label }}</span>
+                <span
+                  class="checkin-day__cell"
+                  :class="{ 'is-done': cell.done, 'is-today': cell.today }"
+                >{{ cell.day }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card ddl-rail" data-testid="today-deadlines-rail">
+            <div class="row-between">
+              <h3 class="tagline">近 7 天 DDL</h3>
+              <span class="caption num">{{ deadlines.length }} 项</span>
+            </div>
+            <div v-if="deadlines.length" class="ddl-list">
+              <div v-for="ddl in deadlines" :key="`ddl-${ddl.id}`" class="ddl-item" data-testid="today-deadline-item">
+                <span class="ddl-item__title">{{ ddl.title }}</span>
+                <span
+                  class="ddl-item__badge"
+                  :class="{
+                    'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
+                    'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
+                  }"
+                >
+                  {{ formatDeadlineCountdown(ddl.due_at).label }}
+                </span>
+              </div>
+            </div>
+            <p v-else class="caption">近 7 天暂无待办截止事项。</p>
+          </div>
+        </section>
+
         <!-- 最近打开 -->
         <section class="v4-section">
           <header class="v4-section__head">
@@ -1077,7 +1130,7 @@ onMounted(() => {
               v-for="doc in recentDocs"
               :key="doc.id"
               class="doc-ticket"
-              :to="`/library`"
+              :to="`/library/${doc.id}`"
             >
               <span class="doc-ticket__icon"><FileText :size="12" /></span>
               <span class="doc-ticket__text">
@@ -1199,193 +1252,6 @@ onMounted(() => {
         </button>
       </template>
     </el-dialog>
-
-    <!-- 右栏：站台时钟 / 专注票 / 运力 / 打卡 / 换乘 -->
-  <Teleport to="#app-rail" defer>
-    <div class="rail-inner">
-      <div class="rail-head">
-        <div class="rail-title">
-          <span class="rail-title__main">站台时钟</span>
-          <span class="rail-title__en">station clock</span>
-        </div>
-        <button class="rail-action" type="button" aria-label="专注设置" @click="goFocus">
-          <Settings2 :size="13" />
-        </button>
-      </div>
-
-      <div class="rail-gap" />
-
-      <div class="clock" role="img" :aria-label="`站台时钟，现在 ${nowLabel}`">
-        <div class="clock__inner" />
-        <span
-          v-for="tick in tickList"
-          :key="tick"
-          class="clock__tick"
-          :class="{ 'is-major': tick % 5 === 0 }"
-          :style="{ transform: `rotate(${tick * 6}deg) translateY(-92px)` }"
-        />
-        <svg class="clock__arc" viewBox="0 0 196 196" aria-hidden="true">
-          <circle
-            cx="98"
-            cy="98"
-            :r="CLOCK_R"
-            fill="none"
-            stroke="var(--v4-accent)"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            :stroke-dasharray="`${clockArc.length} ${CLOCK_C}`"
-            :stroke-dashoffset="-clockArc.start"
-            opacity="0.5"
-            transform="rotate(-90 98 98)"
-          />
-        </svg>
-        <span class="clock__hand clock__hand--hour" :style="{ transform: `rotate(${hourAngle}deg)` }" />
-        <span class="clock__hand clock__hand--minute" :style="{ transform: `rotate(${minuteAngle}deg)` }" />
-        <span class="clock__hand clock__hand--second" :style="{ transform: `rotate(${secondAngle}deg)` }" />
-        <span class="clock__center" />
-      </div>
-
-      <div class="rail-gap" />
-
-      <div class="clock__readout">
-        <span class="clock__readout-label">现在</span>
-        <span class="clock__readout-time">{{ nowLabel }}</span>
-        <span class="clock__readout-meta">{{ data?.weekday }} · {{ weekText }}</span>
-      </div>
-
-      <div class="rail-gap" />
-
-      <div class="rail-legend">
-        <i class="rail-legend__dot" />
-        <span v-if="nextSlot">下一节 {{ fmtMin(nextSlot.start) }} — {{ fmtMin(nextSlot.end) }}</span>
-        <span v-else>今天没有下一节</span>
-        <span class="rail-legend__push" />
-        <strong v-if="nextSlot">{{ nextSlot.task.estimated_minutes }} 分钟</strong>
-      </div>
-
-      <div class="rail-gap" />
-      <hr class="rail-rule" />
-      <div class="rail-gap" />
-
-      <div class="focus-ticket ticket">
-        <div class="focus-ticket__head">
-          <div class="focus-ticket__title">
-            <strong>专注票</strong>
-            <span>focus pass</span>
-          </div>
-          <span class="focus-ticket__round">第 {{ roundNo }} 轮</span>
-        </div>
-        <div class="focus-ticket__body">
-          <div class="focus-ticket__time">
-            <span class="focus-ticket__num">
-              {{ currentFocus ? focus.remainingLabel : `${pad(focusMinutes)}:00` }}
-            </span>
-            <span class="focus-ticket__caption">
-              {{ currentFocus?.task?.title || nextSlot?.task.title || "自由专注" }}
-            </span>
-          </div>
-          <button class="focus-ticket__start" type="button" :aria-label="currentFocus ? '返回专注模式' : '开始专注'" @click="goFocus">
-            <Play :size="15" />
-          </button>
-        </div>
-        <div class="focus-ticket__perf" />
-        <div class="focus-ticket__foot">
-          <span>站台 03 · {{ currentFocus?.target_minutes || focusMinutes }} 分钟</span>
-          <span class="focus-ticket__adjust">
-            <button type="button" aria-label="减少五分钟" @click="adjustFocus(-5)"><Minus :size="9" /></button>
-            <span>{{ focusMinutes }}</span>
-            <button type="button" aria-label="增加五分钟" @click="adjustFocus(5)"><Plus :size="9" /></button>
-          </span>
-        </div>
-      </div>
-
-      <div class="rail-gap" />
-      <hr class="rail-rule" />
-      <div class="rail-gap" />
-
-      <div class="load-head">
-        <div class="load-title"><strong>本周专注</strong><span>load</span></div>
-        <span class="load-total">{{ weekHours }} 小时</span>
-      </div>
-      <div class="week-bars">
-        <div v-for="bar in bars" :key="bar.date" class="week-col" :class="{ 'is-today': bar.today }">
-          <span
-            class="week-bar"
-            :class="{ 'is-today': bar.today }"
-            :style="{ height: `${bar.height}px` }"
-            :title="`${bar.date} · ${bar.minutes} 分钟`"
-          />
-          <span class="week-label">{{ bar.label }}</span>
-        </div>
-      </div>
-
-      <div class="rail-gap" />
-
-      <div class="checkin-head">
-        <div class="load-title"><strong>本周打卡</strong><span>check-in</span></div>
-        <span class="load-total">连续 {{ streak }} 天</span>
-      </div>
-      <div class="checkin-days">
-        <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
-          <span class="checkin-day__label">{{ cell.label }}</span>
-          <span
-            class="checkin-day__cell"
-            :class="{ 'is-done': cell.done, 'is-today': cell.today }"
-          >{{ cell.day }}</span>
-        </div>
-      </div>
-      <button
-        class="checkin-btn"
-        type="button"
-        :disabled="Boolean(data?.checkin)"
-        @click="data?.checkin ? null : (checkinOpen = true)"
-      >
-        <CheckCircle2 :size="12" />
-        {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
-      </button>
-
-      <div class="rail-gap" />
-      <hr class="rail-rule" />
-      <div class="rail-gap" />
-
-      <div class="ddl-rail" data-testid="today-deadlines-rail">
-        <div class="load-head">
-          <span class="load-title">近 7 天 DDL</span>
-          <span class="load-total">{{ deadlines.length }} 项</span>
-        </div>
-        <div v-if="deadlines.length" class="ddl-list">
-          <div v-for="ddl in deadlines" :key="`ddl-${ddl.id}`" class="ddl-item" data-testid="today-deadline-item">
-            <span class="ddl-item__title">{{ ddl.title }}</span>
-            <span
-              class="ddl-item__badge"
-              :class="{
-                'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
-                'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
-              }"
-            >
-              {{ formatDeadlineCountdown(ddl.due_at).label }}
-            </span>
-          </div>
-        </div>
-        <p v-else class="rail-note">近 7 天暂无待办截止事项。</p>
-      </div>
-
-      <div class="rail-gap" />
-      <hr class="rail-rule" />
-      <div class="rail-gap" />
-
-      <div class="tip">
-        <span class="tip__icon"><ArrowLeftRight :size="11" /></span>
-        <span class="tip__text">
-          <span class="tip__label">换乘提示</span>
-          <span class="tip__content">{{ transferTip }}</span>
-        </span>
-        <ArrowRight :size="11" class="muted" />
-      </div>
-
-      <div class="rail-spacer" />
-    </div>
-  </Teleport>
   </div>
 </template>
 
@@ -1394,6 +1260,100 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.today-hero-aside {
+  position: relative;
+  overflow: hidden;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: var(--card-solid);
+  background-image:
+    radial-gradient(130% 100% at 100% 100%, var(--accent-soft), transparent 64%),
+    repeating-linear-gradient(
+      125deg,
+      var(--well) 0px,
+      var(--well) 1px,
+      transparent 1px,
+      transparent 8px
+    );
+  border-left: 1px solid var(--line);
+}
+
+.hero-aside__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--accent-deep);
+}
+
+.hero-aside__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+  padding-right: 44px;
+}
+
+.hero-aside__meta {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.5;
+  padding-right: 48px;
+}
+
+.hero-aside__link {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-deep);
+}
+
+.hero-aside__cta {
+  margin-top: auto;
+  align-self: flex-start;
+}
+
+.hero-aside__overflow {
+  position: absolute;
+  right: -12px;
+  bottom: -12px;
+  min-width: 74px;
+  height: 58px;
+  padding: 8px 18px 12px 14px;
+  border-radius: 22px 0 0 0;
+  background: linear-gradient(145deg, #ff8a5e, #f2643d);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.today-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.today-checkin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 820px) {
+  .today-extra-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .error-banner {

@@ -14,9 +14,11 @@ def test_empty_head_has_51_tables_and_new_constraints(tmp_path):
     engine = sa.create_engine('sqlite:///' + (tmp_path / 'new.db').as_posix())
     try:
         with engine.connect() as conn:
-            result = m.ensure_current(conn)
-            assert (result.revision, result.tables) == (HEAD, 51)
-            assert m.ensure_current(conn).action == 'unchanged'
+            cfg = m._build_config()
+            m._attach(cfg, conn)
+            with conn.begin():
+                command.upgrade(cfg, m.REV_0014)
+            assert len(sa.inspect(conn).get_table_names()) - 1 == 51
             inspector = sa.inspect(conn)
             assert {i['name'] for i in inspector.get_indexes('chat_message')} >= {'uq_chat_message_room_seq'}
             checks = {i['name']: i['sqltext'] for i in inspector.get_check_constraints('eval_candidate')}
@@ -45,7 +47,11 @@ def test_0013_upgrade_preflight_is_read_only_on_duplicate(tmp_path, duplicate):
                 assert conn.scalar(sa.text('SELECT room_kind FROM chat_room WHERE id=1')) == 'campus'
                 assert 'feed_share' not in sa.inspect(conn).get_table_names()
             else:
-                assert m.ensure_current(conn).tables == 51
+                cfg = m._build_config()
+                m._attach(cfg, conn)
+                with conn.begin():
+                    command.upgrade(cfg, m.REV_0014)
+                assert len(sa.inspect(conn).get_table_names()) - 1 == 51
                 assert conn.scalar(sa.text('SELECT room_kind FROM chat_room WHERE id=1')) == 'archived_orphan'
     finally:
         engine.dispose()
@@ -67,8 +73,9 @@ def test_inherited_eval_schema_and_utc_default_equivalence():
 def test_m4b_revision_head_fits_postgresql_version_column():
     """Alembic's default VARCHAR(32) must admit the actual script head."""
     heads = ScriptDirectory.from_config(m._build_config()).get_heads()
-    assert heads == [HEAD]
-    assert m.HEAD_REVISION == m.REV_0014 == HEAD
+    assert heads == [m.REV_0015]
+    assert m.HEAD_REVISION == m.REV_0015
+    assert m.REV_0014 == HEAD
     assert all(len(revision) <= 32 for revision in heads)
 
 

@@ -18,19 +18,19 @@ function flattenRoutes() {
   return router.getRoutes();
 }
 
-describe("h4: 34-route offline guard audit, cold start & session-expired banner", () => {
+describe("h4: 38-route offline guard audit, cold start & session-expired banner", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await cleanupOfflineTestEnv([1, 9]);
     await CampusLocalDB.delete("campus_local_w_ws-cold-1_g1_u1").catch(() => {});
   });
 
-  it("verifies router has 34 distinct route records (12 governance/admin, 0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
+  it("verifies router has 38 distinct route records (0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
     const records = flattenRoutes();
     const adminRecords = records.filter((r) => r.path.startsWith("/admin/"));
     const ids = records.map(routeRecordId);
-    expect(records.length).toBe(34);
-    expect(new Set(ids).size).toBe(34);
+    expect(records.length).toBe(38);
+    expect(new Set(ids).size).toBe(38);
     expect(adminRecords.length).toBe(12);
 
     // Retired routes must not exist
@@ -53,7 +53,7 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     expect(childRedirect?.meta?.offline).toBe(true);
   });
 
-  it("audits all 34 router.getRoutes() records with 34 real router.push calls offline", async () => {
+  it("audits all 38 router.getRoutes() records with 38 real router.push calls offline", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
@@ -84,19 +84,27 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     const specByRecordId: Record<string, AuditSpec> = {
       "/motion#motion": { samplePath: "/motion", expectPath: "/motion", expectAllowed: true },
       "/#shell": {
-        samplePath: "/admin/overview",
+        samplePath: "/library/quality",
         expectPath: "/today",
         expectAllowed: false,
         checkShellNoInherit: true,
       },
       "/#redirect:/today": { samplePath: "/", expectPath: "/today", expectAllowed: true },
       "/today#today": { samplePath: "/today", expectPath: "/today", expectAllowed: true },
+      "/onboarding#onboarding": { samplePath: "/onboarding", expectPath: "/onboarding", expectAllowed: true },
       "/schedule#schedule": { samplePath: "/schedule", expectPath: "/schedule", expectAllowed: true },
       "/timetable#timetable": { samplePath: "/timetable", expectPath: "/timetable", expectAllowed: true },
       "/plans#plans": { samplePath: "/plans", expectPath: "/plans", expectAllowed: true },
       "/plans/:id#plan-detail": { samplePath: "/plans/local:abc-uuid", expectPath: "/plans/local:abc-uuid", expectAllowed: true },
       "/focus#focus": { samplePath: "/focus", expectPath: "/focus", expectAllowed: true },
       "/library#library": { samplePath: "/library", expectPath: "/library", expectAllowed: true },
+      "/library/govern#library-govern": { samplePath: "/library/govern", expectPath: "/today", expectAllowed: false },
+      "/library/quality#library-quality": { samplePath: "/library/quality", expectPath: "/today", expectAllowed: false },
+      "/library/quality/eval-report#library-eval-report": {
+        samplePath: "/library/quality/eval-report",
+        expectPath: "/library/quality/eval-report",
+        expectAllowed: true,
+      },
       "/library/:docId#library-doc": { samplePath: "/library/1", expectPath: "/library/1", expectAllowed: true },
       "/assistant#assistant": { samplePath: "/assistant", expectPath: "/assistant", expectAllowed: true },
       "/assistant/:id#assistant-detail": { samplePath: "/assistant/1", expectPath: "/assistant/1", expectAllowed: true },
@@ -109,7 +117,7 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
       "/account/privacy#privacy": { samplePath: "/account/privacy", expectPath: "/today", expectAllowed: false },
       "/403#forbidden": { samplePath: "/403", expectPath: "/403", expectAllowed: true },
       "/:pathMatch(.*)*#not-found": { samplePath: "/unknown-page-404", expectPath: "/unknown-page-404", expectAllowed: true },
-      // 12 online-only governance/quality routes
+      // 12 online-only governance/quality legacy routes (redirect or direct)
       "/admin/overview#admin-overview": { samplePath: "/admin/overview", expectPath: "/today", expectAllowed: false },
       "/admin/knowledge-gaps#admin-knowledge-gaps": { samplePath: "/admin/knowledge-gaps", expectPath: "/today", expectAllowed: false },
       "/admin/academic-rules#admin-academic-rules": { samplePath: "/admin/academic-rules", expectPath: "/today", expectAllowed: false },
@@ -125,8 +133,8 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     };
 
     const records = flattenRoutes();
-    expect(records.length).toBe(34);
-    expect(Object.keys(specByRecordId).length).toBe(34);
+    expect(records.length).toBe(38);
+    expect(Object.keys(specByRecordId).length).toBe(38);
 
     const auditedIds = new Set<string>();
     let realPushCount = 0;
@@ -155,11 +163,11 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
       }
     }
 
-    expect(realPushCount).toBe(34);
-    expect(auditedIds.size).toBe(34);
+    expect(realPushCount).toBe(38);
+    expect(auditedIds.size).toBe(38);
   });
 
-  it("allows single workspace owner to reach both study and governance routes online and updates document.title", async () => {
+  it("allows single workspace owner to reach study, governance, quality & legacy admin redirects online", async () => {
     freshTestPinia();
     const auth = useAuth();
     auth.ready = true;
@@ -174,19 +182,29 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     setNavigatorOnline(true);
 
     await router.push("/admin/overview");
-    expect(router.currentRoute.value.path).toBe("/admin/overview");
-    expect(document.title).toContain("知识库质量");
+    expect(router.currentRoute.value.path).toBe("/library/quality");
+    expect(document.title).toContain("知识库 · 质量");
+
+    await router.push("/admin/documents");
+    expect(router.currentRoute.value.path).toBe("/library/govern");
+    expect(router.currentRoute.value.query.section).toBe("documents");
+
+    await router.push("/admin/knowledge-gaps");
+    expect(router.currentRoute.value.path).toBe("/library/quality");
+    expect(router.currentRoute.value.query.section).toBe("gaps");
+
+    await router.push("/admin/messages");
+    expect(router.currentRoute.value.path).toBe("/admin/messages");
 
     await router.push("/account/privacy");
     expect(router.currentRoute.value.path).toBe("/settings/privacy");
 
     await router.push("/today");
     expect(router.currentRoute.value.path).toBe("/today");
-    expect(document.title).toContain("今日学习");
+    expect(document.title).toContain("今日");
   });
 
   it("handles offline cold start with workspace binding, refuses legacy last_user without workspace_id, and supports fake-online network fallback", async () => {
-    // 1. True cold start (from.matched.length === 0) with valid workspace binding
     vi.resetModules();
     await import("./testHelpers");
     const { setNavigatorOnline: setFreshOnline, freshTestPinia: freshP } = await import("./testHelpers");
@@ -215,7 +233,6 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     expect(coldWarnSpy).toHaveBeenCalled();
     await (await import("../db")).closeActiveUserDb();
 
-    // 2. Fake-online network error (navigator.onLine === true, bootstrap rejects TypeError) -> offlineSession
     vi.resetModules();
     const helpers2 = await import("./testHelpers");
     const { useAuth: useAuth2 } = await import("../../stores/auth");
@@ -244,7 +261,6 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     expect(auth2.generation).toBe(1);
     await (await import("../db")).closeActiveUserDb();
 
-    // 3. Legacy last_user WITHOUT workspace_id/generation MUST NOT auto-open legacy campus_local_u* DB
     vi.resetModules();
     const helpers3 = await import("./testHelpers");
     const { useAuth: useAuth3 } = await import("../../stores/auth");
@@ -288,10 +304,8 @@ describe("h4: 34-route offline guard audit, cold start & session-expired banner"
     const banner = wrapper.find('[data-testid="workspace-session-banner"]');
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toContain("从启动器重新打开");
-    // Protected route content MUST NOT render when auth.user is null (renders empty state instead)
     expect(wrapper.find('[data-testid="workspace-session-empty"]').exists()).toBe(true);
     expect(wrapper.find("router-view-stub").exists()).toBe(false);
-    // No logout button exists in open-source single-owner AppShell
     expect(wrapper.find("button.account__out").exists()).toBe(false);
     wrapper.unmount();
   });

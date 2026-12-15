@@ -7,13 +7,14 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock
 from app.core.errors import AppError
 from app.db.models import AcademicImportBatch, Document, DocumentVersion, User
 
 API = "/api/v1"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b101-source-synthetic-password"
 TODAY = date(2026, 11, 20)
 CAPTURED = datetime(2026, 11, 1, 8, 30, 45)
@@ -44,7 +45,7 @@ def _make_user(db, username="b101_source_owner", *, role="student"):
         department="synthetic",
         grade="2026",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
@@ -64,12 +65,8 @@ def _actor(user):
 
 
 def _login(client, user):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": user.username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
-    assert response.status_code == 200, response.text
+    from tests.owner_support import login_headers
+    return login_headers(client, user)
 
 
 def _make_version(
@@ -526,5 +523,5 @@ def test_c8_source_http_requires_student_authentication(client, db_session, sour
     admin = _make_user(db_session, role="admin")
     _login(client, admin)
     response = client.get(f"{API}/sources/{source_kind}/1")
-    assert response.status_code == 403, response.text
-    assert response.json()["code"] == "FORBIDDEN"
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "NOT_FOUND"

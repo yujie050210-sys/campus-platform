@@ -1,4 +1,4 @@
-﻿"""M3-C flexible integration; synthetic fixtures only."""
+"""M3-C flexible integration; synthetic fixtures only."""
 import io
 import json
 import zipfile
@@ -22,17 +22,14 @@ TERM = "2026-2027-1"
 
 @pytest.fixture
 def auth(client, db_session):
-    from app.auth import routes
-    routes._LOGIN_THROTTLE.reset()
     user = User(username="m3c_import", password_hash=hash_password("m3c-import-password"),
-                role="student", status="active", display_name="合成导入", department="", grade="")
+                role="student", status="active", display_name="合成导入", department="", grade="", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     uid = user.id
-    response = client.post("/api/v1/auth/login", headers={"Origin": "http://testserver"},
-                           json={"username": user.username, "password": "m3c-import-password"})
+    response = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert response.status_code == 200, response.text
-    headers = {"Origin": "http://testserver", "X-CSRF-Token": response.json()["csrf_token"]}
+    headers = {"Origin": "http://127.0.0.1:8000", "X-CSRF-Token": response.json()["csrf_token"]}
     db_session.rollback()
     return uid, headers
 

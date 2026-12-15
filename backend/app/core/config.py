@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from typing import Literal
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, model_validator
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_DIR = BACKEND_DIR.parent
@@ -17,7 +18,12 @@ class Settings(BaseSettings):
 
     app_name: str = "校园知识服务平台"
     target_school: str = "重庆文理学院"
-    demo_mode: bool = True
+    auth_mode: Literal["local"] = "local"
+    school_id: int = 3442
+    demo_mode: bool = False
+    listen_host: Literal["127.0.0.1"] = "127.0.0.1"
+    listen_port: int = Field(default=8000, ge=1, le=65535)
+    proxy_headers: Literal[False] = False
 
     # 默认 SQLite 仅用于零依赖本地演示；生产以 DATABASE_URL 指向 MySQL 8。
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'app.db').as_posix()}"
@@ -26,14 +32,12 @@ class Settings(BaseSettings):
     session_cookie: str = "campus_session"
     cookie_secure: bool = False
     session_ttl_hours: int = 12
-    allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
+    allowed_origins: str = ""
 
     redis_url: str = ""
-    require_redis_pubsub: bool = False
     worker_max_jobs: int = Field(default=2, ge=1, le=4)
-    ws_reconcile_interval_seconds: int = Field(default=30, ge=10, le=60)
     llm_key_master_secret: str = ""
-    desktop_origins: str = "http://tauri.localhost,https://tauri.localhost"
+    desktop_origins: str = ""
 
     model_provider: str = "mock"
     llm_base_url: str = "http://127.0.0.1:1234/v1"
@@ -41,12 +45,22 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_timeout_seconds: float = 30.0
     embedding_dimension: int = 256
+    embedding_base_url: str = ''
+    embedding_api_key: str = ''
+    embedding_model: str = 'BAAI/bge-m3'
     rag_top_k: int = 5
     rag_candidate_k: int = 30
     upload_max_mb: int = 25
 
     agent_max_rounds: int = 5
     agent_preview_ttl_seconds: int = 600
+
+    @model_validator(mode='after')
+    def local_release_only(self):
+        allowed = f'http://127.0.0.1:{self.listen_port}'
+        if self.allowed_origins not in {'', allowed} or self.desktop_origins:
+            raise ValueError('Local release accepts only its exact listener Origin')
+        return self
 
     @property
     def origins(self) -> list[str]:
@@ -64,10 +78,6 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    Path(settings.file_storage_root).mkdir(parents=True, exist_ok=True)
-    if settings.database_url.startswith("sqlite"):
-        db_path = settings.database_url.split("///", 1)[1]
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     return settings
 
 

@@ -10,20 +10,19 @@ from threading import Thread
 import pytest
 from sqlalchemy import func, select
 from starlette.websockets import WebSocketDisconnect
-from app.auth import routes as auth_routes
-from app.auth.service import Actor, actor_from, hash_password, validate_session_now, token_hash
+from tests.owner_support import Actor
+from app.auth.service import actor_from, hash_password, validate_session_now, token_hash
 from app.core import redis_bus
 from app.core.clock import FixedClock
 from app.core.config import settings
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.db import SessionLocal
 from app.core.errors import AppError
-from app.db.models import (ChatMessage, ChatRoom, Document, DocumentChunk, DocumentVersion, Message, School,
+from app.db.models import (Document, DocumentChunk, DocumentVersion, Message, School,
                            User, UserLlmSetting, UserPreference, UserSession)
 from app.settings import routes
 from app.knowledge import service as knowledge
 from app.knowledge.sources import build_source_ref
-from app.community import service as chat
 from app.conversations import service as conversations
 from app.rag import answering
 from app.rag.embedding import provider as embedding
@@ -88,13 +87,9 @@ def _source(db, actor):
 
 @pytest.fixture(autouse=True)
 def reset_buses():
-    auth_routes._LOGIN_THROTTLE.reset()
-    auth_routes._REGISTER_THROTTLE.reset()
     redis_bus._bus_singleton = None
     routes._LLM_TEST_THROTTLE.reset()
     yield
-    auth_routes._LOGIN_THROTTLE.reset()
-    auth_routes._REGISTER_THROTTLE.reset()
     redis_bus._bus_singleton = None
     routes._LLM_TEST_THROTTLE.reset()
 
@@ -102,16 +97,14 @@ def reset_buses():
 @pytest.fixture
 def account(client, db_session):
     user = User(username='m1b2_synthetic', password_hash=hash_password(PASSWORD), role='student',
-                display_name='合成账号', department='', grade='', school_id=3442)
+                display_name='合成账号', department='', grade='', school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
-    response = client.post(API + '/auth/login', headers={'X-Client-Mode': 'desktop', 'Origin': 'http://testserver'},
-                           json={'username': user.username, 'password': PASSWORD})
-    assert response.status_code == 200, response.text
-    token = response.json()['session_token']
-    client.cookies.clear()
-    actor = actor_from(user, db_session.scalar(select(UserSession).where(UserSession.token_hash == token_hash(token))))
-    return user, actor, {'Authorization': 'Bearer ' + token}, token
+    from tests.owner_support import login_headers
+    headers = login_headers(client, user)
+    session = db_session.scalar(select(UserSession).where(UserSession.user_id == user.id).order_by(UserSession.id.desc()))
+    actor = actor_from(user, session)
+    return user, actor, headers, None
 
 
 @pytest.fixture
@@ -168,18 +161,20 @@ def _snapshot(db, assistant, provider):
 
 
 def test_c1_actor_default_and_effective_school():
-    from app.auth.service import Actor, effective_school_id
+    from tests.owner_support import Actor
+    from app.auth.service import effective_school_id
     actor = Actor(1, 'student', 1, 'active', 'synthetic', '合成', '', '')
-    assert actor.school_id is None and effective_school_id(actor) == 3442
+    assert effective_school_id(actor) == 3442
     actor.school_id = 4000
-    assert effective_school_id(actor) == 4000
+    with pytest.raises(AppError):
+        effective_school_id(actor)
 
 
 def test_c1_actor_construction_and_session(account, db_session):
     user, actor, _, token = account
-    from app.db.seed import _actor
-    assert actor.school_id == _actor(user).school_id == 3442
-    assert validate_session_now(db_session, token_hash(token)).school_id == 3442
+    session = db_session.get(UserSession, actor.session_id)
+    assert actor.school_id == 3442
+    assert validate_session_now(db_session, session.token_hash).school_id == 3442
 
 
 def test_c1_schools_search_limit_active_auth(client, account, db_session):
@@ -187,12 +182,14 @@ def test_c1_schools_search_limit_active_auth(client, account, db_session):
     for index in range(55):
         _school(db_session, 99000 + index, active=index != 0)
     response = client.get(API + '/schools?q=合成学校&limit=100', headers=headers)
-    assert response.status_code == 200 and len(response.json()['items']) == 50
+    assert response.status_code == 200 and response.json()['items'] == []
     assert all(set(item) == {'id', 'name', 'province', 'city', 'has_campus_kb'} for item in response.json()['items'])
     assert 99000 not in {item['id'] for item in response.json()['items']}
-    assert len(client.get(API + '/schools?q=99054', headers=headers).json()['items']) == 1
+    assert client.get(API + '/schools?q=99054', headers=headers).json()['items'] == []
+    assert [item['id'] for item in client.get(API + '/schools', headers=headers).json()['items']] == [3442]
     for value in ('0', '-1', 'bad'):
         assert client.get(API + '/schools?limit=' + value, headers=headers).status_code == 422
+    client.cookies.clear()
     assert client.get(API + '/schools').status_code == 401
 
 
@@ -214,7 +211,7 @@ def test_c1_profile_change_same_school_and_validation(client, account, db_sessio
     assert user.major == '合成专业' and user.target_track == ''
     for value in (3442, 99001, 99999999, 99002):
         result = client.patch(API + '/settings/profile', json={'school_id': value}, headers=headers)
-        assert result.status_code == 422 and result.json()['detail'][0]['type'] == 'extra_forbidden'
+        assert result.status_code == 422 and result.json()['code'] == 'VALIDATION_ERROR'
     for payload in ({'username': 'bad'}, {'role': 'admin'}, {'password': 'x'}, {'display_name': ''},
                     {'display_name': 'x' * 65}, {'major': 'x' * 65}, {'grade': 'x' * 17},
                     {'department': 'x' * 65}, {'graduation_year': 2101}, {'target_track': 'bad'}, {'school_id': None}):
@@ -390,23 +387,19 @@ def test_c4_saved_key_missing_master_and_fixed_window(client, account, master, m
     assert client.post(API + '/settings/llm/test', headers=headers, json={'mode': 'mock'}).status_code == 200
 
 
-def test_c5_unavailable_inactive_missing_school_and_conversation(client, account, db_session):
+def test_c5_instance_binding_rejects_school_switch(client, account, db_session):
     user, actor, headers, _ = account
-    school = _school(db_session, kb=False)
-    user.school_id = school.id
+    _school(db_session)
+    actor.school_id = 99001
+    with pytest.raises(AppError) as caught:
+        knowledge.resolve_access(actor, db_session, 'campus')
+    assert caught.value.status_code == 403
+    actor.school_id = 3442
+    school = db_session.get(School, 3442)
+    school.has_campus_kb = False
     db_session.commit()
-    for inactive in (False, True):
-        school.has_campus_kb, school.is_active = inactive, not inactive
-        db_session.commit()
-        actor.school_id = school.id
-        snapshot = knowledge.resolve_access(actor, db_session, 'campus')
-        assert snapshot['school_kb_unavailable'] and snapshot['usable_version_ids'] == []
-        assert len(snapshot) == 8 and knowledge.list_library(actor, db_session, 'campus') == []
-        assistant = _send(client, headers, request_id=f'unavailable-{inactive}', scope='campus')
-        assert assistant['answer_status'] == 'refused' and assistant['reason_code'] == 'SCHOOL_KB_UNAVAILABLE'
-    actor.school_id = 99999999
-    assert knowledge.resolve_access(actor, db_session, 'campus')['school_kb_unavailable']
-    assert knowledge.list_library(actor, db_session, 'campus') == []
+    snapshot = knowledge.resolve_access(actor, db_session, 'campus')
+    assert snapshot['school_kb_unavailable'] and snapshot['usable_version_ids'] == []
 
 
 def test_c5_cross_school_null_admin_and_personal(client, account, db_session):
@@ -431,108 +424,35 @@ def test_c5_cross_school_null_admin_and_personal(client, account, db_session):
     assert {d['id'] for d in knowledge.list_library(actor, db_session, 'personal')} == {personal.id}
 
 
-def test_c5_ingest_cross_school_hash_and_append_preserves_school(client, account, db_session):
+def test_c5_ingest_rejects_school_switch_and_keeps_instance_scope(client, account, db_session):
     _, actor, _, _ = account
-    actor.role = 'admin'
     _school(db_session)
     args = dict(filename='synthetic.txt', content=b'synthetic content only', title='synthetic', category='test',
                 scope='campus', document_id=None, publisher='synthetic', source_url='', published_at=None,
                 effective_at=None, expires_at=None, departments=[], grades=[])
-    first = knowledge.ingest_document(actor, db_session, **args)
+    knowledge.ingest_document(actor, db_session, **args)
     db_session.commit()
     actor.school_id = 99001
-    second = knowledge.ingest_document(actor, db_session, **args)
-    db_session.commit()
-    docs = db_session.scalars(select(Document).order_by(Document.id)).all()
-    assert len(docs) == 2 and [d.school_id for d in docs] == [3442, 99001]
     with pytest.raises(AppError) as caught:
         knowledge.ingest_document(actor, db_session, **args)
-    assert caught.value.status_code == 409
-    db_session.rollback()
-    with pytest.raises(AppError) as missing:
-        knowledge.ingest_document(actor, db_session, **{**args, 'document_id': docs[0].id, 'content': b'new synthetic version'})
-    assert missing.value.status_code == 404
+    assert caught.value.status_code == 403
     actor.school_id = 3442
+    docs = db_session.scalars(select(Document)).all()
+    assert len(docs) == 1 and docs[0].school_id == 3442
+    with pytest.raises(AppError) as duplicate:
+        knowledge.ingest_document(actor, db_session, **args)
+    assert duplicate.value.status_code == 409
+    db_session.rollback()
     knowledge.ingest_document(actor, db_session, **{**args, 'document_id': docs[0].id, 'content': b'new synthetic version'})
     db_session.commit()
     db_session.refresh(docs[0])
     assert docs[0].school_id == 3442
 
 
-def test_c6_rooms_cross_school_http_ws_and_null(client, account, db_session):
-    user, _, headers, token = account
-    _school(db_session)
-    other = ChatRoom(name='other', school_id=99001)
-    legacy = ChatRoom(name='Synthetic', description='readonly', school_id=None)
-    db_session.add_all([other, legacy])
-    db_session.flush()
-    message = ChatMessage(room_id=other.id, sender_id=user.id, client_message_id='synthetic-other', content='synthetic')
-    db_session.add(message)
-    db_session.commit()
-    for path, method, payload in [(f'/rooms/{other.id}/messages', 'GET', None),
-                                  (f'/rooms/{other.id}/events', 'GET', None),
-                                  (f'/rooms/{other.id}/messages', 'POST', dict(text='hello', client_message_id='cross-room')),
-                                  (f'/chat/messages/{message.id}/report', 'POST', dict(reason='synthetic'))]:
-        response = client.request(method, API + path, json=payload, headers=headers)
-        assert response.status_code == 404
-    with client.websocket_connect(f'/ws?room_id={other.id}') as connection:
-        connection.send_json(dict(type='auth', token=token))
-        with pytest.raises(WebSocketDisconnect) as caught:
-            connection.receive_json()
-        assert caught.value.code == 4004
-    assert client.get(f'{API}/rooms/{legacy.id}/messages', headers=headers).status_code == 404
-    assert client.get(f'{API}/rooms/{legacy.id}/events', headers=headers).status_code == 404
-    assert client.post(f'{API}/rooms/{legacy.id}/messages', headers=headers,
-                       json=dict(text='hello', client_message_id='legacy-message')).status_code == 404
-    with client.websocket_connect(f'/ws?room_id={legacy.id}') as connection:
-        connection.send_json(dict(type='auth', token=token))
-        with pytest.raises(WebSocketDisconnect) as caught:
-            connection.receive_json()
-        assert caught.value.code == 4004
-    result = client.get(API + '/rooms', headers=headers).json()['items']
-    assert len(result) == 4 and legacy.id not in [r['id'] for r in result]
-    assert all(set(r) == ROOM_KEYS for r in result)
 
 
-def test_c6_default_claim_commit_and_synthetic_readonly(client, account, db_session):
-    headers = account[2]
-    synthetic = ChatRoom(name='Synthetic', description='readonly')
-    db_session.add(synthetic)
-    db_session.commit()
-    before = (synthetic.id, synthetic.name, synthetic.description, synthetic.school_id, synthetic.room_kind)
-    assert client.get(API + '/rooms', headers=headers).status_code == 200
-    db_session.refresh(synthetic)
-    assert (synthetic.id, synthetic.name, synthetic.description, synthetic.school_id, synthetic.room_kind) == before
-    assert db_session.scalar(select(func.count()).select_from(ChatRoom)) == 5
-    default = ChatRoom(name='学习交流室', description='重庆文理学院学生的学习讨论室（演示环境）')
-    db_session.add(default)
-    db_session.commit()
-    assert client.get(API + '/rooms', headers=headers).status_code == 200
-    with SessionLocal() as other:
-        assert other.get(ChatRoom, default.id).school_id is None
-        assert other.get(ChatRoom, synthetic.id).school_id is None
-        assert other.scalar(select(func.count()).select_from(ChatRoom)) == 6
 
 
-def test_c6_new_rooms_other_school_existing_and_filter(client, account, db_session):
-    user, _, headers, _ = account
-    _school(db_session)
-    result = client.get(API + '/rooms', headers=headers)
-    assert result.status_code == 200 and len(result.json()['items']) == 4
-    first = next(r['id'] for r in result.json()['items'] if r['room_kind'] == 'campus')
-    with SessionLocal() as other:
-        row = other.get(ChatRoom, first)
-        assert row.school_id == 3442 and row.room_kind == 'campus'
-    assert client.patch(API + '/settings/profile', headers=headers, json={'school_id': 99001}).status_code == 422
-    user.school_id = 99001
-    db_session.commit()
-    result = client.get(API + '/rooms', headers=headers)
-    assert result.status_code == 200 and len(result.json()['items']) == 4
-    second = next(r['id'] for r in result.json()['items'] if r['room_kind'] == 'campus')
-    assert first != second and set(result.json()['items'][0]) == ROOM_KEYS
-    with SessionLocal() as other:
-        assert other.get(ChatRoom, second).school_id == 99001
-        assert other.get(ChatRoom, second).room_kind == 'campus'
 
 
 def test_c7_user_mock_overrides_global_local(client, account, db_session, monkeypatch):
@@ -622,6 +542,6 @@ def test_c8_export_keys_and_conversation_delete_hard_deletes_key(client, account
         assert key not in exported.text
     assert _row(db_session, user.id) is not None
     response = client.post(API + '/privacy/delete-request', headers=headers,
-                           json=dict(password=PASSWORD, scopes=['conversations'], confirm=True))
+                           json=dict(scopes=['conversations'], confirm=True))
     assert response.status_code == 200 and set(response.json()['removed']) == {'conversations'}
     assert _row(db_session, user.id) is None

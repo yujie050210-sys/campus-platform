@@ -33,6 +33,8 @@ import { getActiveLocalDb } from "../offline/db";
 import { attachNetworkListeners, isBrowserOnline, isNetworkError, isOnlineRef } from "../offline/network";
 import { createTaskLocal } from "../offline/repository";
 import { triggerPushDebounced } from "../offline/syncEngine";
+import { getActivePinia } from "pinia";
+import { useAuth } from "../stores/auth";
 import { renderBlocks } from "../utils/render";
 import { extractDeadlineClues, type ExtractedDeadlineClue } from "../utils/timeline";
 
@@ -42,8 +44,28 @@ const MAX_LOCAL_ANSWER_CHARS = 4000;
 const offline = computed(() => !isOnlineRef.value);
 const isDesktop = computed(() => isTauriRuntime());
 
+const auth = computed(() => (getActivePinia() ? useAuth() : null));
 const route = useRoute();
 const router = useRouter();
+
+const activeModelBadge = computed(() => {
+  const mode =
+    llmSettings.value?.mode ||
+    auth.value?.generationModel.provider ||
+    auth.value?.provider ||
+    "mock";
+  const modelName =
+    llmSettings.value?.model_name ||
+    auth.value?.generationModel.model ||
+    "mock-extractive-v1";
+  if (mode === "mock") {
+    return { label: `模拟模型 · ${modelName}`, isMock: true };
+  }
+  if (mode === "local_gateway") {
+    return { label: `本机模型 · ${modelName}`, isMock: false };
+  }
+  return { label: `实际模型 · ${modelName}`, isMock: false };
+});
 
 const scope = ref<Scope>("campus");
 const conversations = ref<Conversation[]>([]);
@@ -1124,9 +1146,20 @@ onMounted(async () => {
       <section class="workspace">
         <header class="workspace-head">
           <SlidingSegmented v-model="scopeModel" :options="scopeOptions" label="提问范围" />
-          <span class="tag" :class="scope === 'study' ? 'tag-warning' : 'tag-blue'">
-            {{ scope === "study" ? "草案需确认后写入" : "回答附已发布来源" }}
-          </span>
+          <div class="row wrap">
+            <RouterLink
+              to="/settings/ai"
+              class="tag"
+              :class="activeModelBadge.isMock ? 'tag-warning' : 'tag-blue'"
+              data-testid="assistant-model-badge"
+              title="点击前往模型与密钥设置"
+            >
+              {{ activeModelBadge.label }}
+            </RouterLink>
+            <span class="tag" :class="scope === 'study' ? 'tag-warning' : 'tag-blue'">
+              {{ scope === "study" ? "草案需确认后写入" : "回答附已发布来源" }}
+            </span>
+          </div>
         </header>
 
         <div v-if="offline" class="assistant-offline-banner" role="alert" data-testid="assistant-offline-banner">

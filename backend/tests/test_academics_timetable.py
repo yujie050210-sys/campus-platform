@@ -22,7 +22,7 @@ from app.core.db import Base, engine
 from app.db.models import AcademicImportBatch, CourseMeeting, User
 
 API = "/api/v1"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b09-timetable-synthetic-password"
 TERM = "2025-2026-1"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -35,37 +35,40 @@ MEETING_KEYS = {
     "location", "weeks_csv", "weeks", "campus",
 }
 MIGRATION_SHA256 = {
-    "0014_m4b_community_and_observability.py": "204ce0771af8293884bf220a14da0eb754ab1c5e4d23b7cac68f32a0f8944b7b",
-    "0013_m3d_personal_wiki.py": "754aa5dc3a69d2b242a974231859ec580e5043552d159a7551362cc76aab78ec",
-    "0012_m3b_notifications.py": "9705117c07b19406166fb41527cdf7496396464dfc07223a74f455b29021bcde",
-    "0011_m2b_hybrid_rag.py": "a69e4b1e0b999affe2ef83992c0ada0cc216580e2699b0c803c4be4faa0aa81e",
-    "0010_m2a_rag_ingestion.py": "218518a3360711b2e45c014669687693cedad1cee10d71d72f6e9d672502911d",
-    "0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
-    "0002_transaction_foundation.py": "92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476",
-    "0003_task_planned_start_time.py": "032fd474fe7293a953cc8d0dde2c2b641a533c3cecdd2916bbf1ec96333c757e",
-    "0004_academic_import.py": "45782690edda953baac2ab75e0105d9c3614001a600957eed0cf64097474f7e0",
-    "0005_academic_calendar_schedule.py": "a18f38ac059b4e5321addf796d8596c992e69099ce43de87fe19118023679e2e",
-    "0006_academic_source_provenance.py": "2419e80c55c16c60e60665bc1a649024576d64fb9a8cdfb061b2887d418e4157", "0007_academic_graduation_rules.py": "97f5f522c179c1de598fe2a433359bc7187e47dec88eef9e6e24c682bbebe398", "0008_track_targets.py": "b3acb9e52fc3ac9d17ff2cf6e69a92361dcd103455311d40420a0685bec0921a",
-    "0009_m1_foundation.py": "2226a129bca071395dbdca4dd67c0df545e15ffebe0b109ccbc8b8f75bdcec07",
+    '0014_m4b_community_and_observability.py': '204ce0771af8293884bf220a14da0eb754ab1c5e4d23b7cac68f32a0f8944b7b',
+    '0013_m3d_personal_wiki.py': '754aa5dc3a69d2b242a974231859ec580e5043552d159a7551362cc76aab78ec',
+    '0012_m3b_notifications.py': '9705117c07b19406166fb41527cdf7496396464dfc07223a74f455b29021bcde',
+    '0011_m2b_hybrid_rag.py': 'a69e4b1e0b999affe2ef83992c0ada0cc216580e2699b0c803c4be4faa0aa81e',
+    '0010_m2a_rag_ingestion.py': '218518a3360711b2e45c014669687693cedad1cee10d71d72f6e9d672502911d',
+    '0001_baseline.py': '3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc',
+    '0002_transaction_foundation.py': '92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476',
+    '0003_task_planned_start_time.py': '032fd474fe7293a953cc8d0dde2c2b641a533c3cecdd2916bbf1ec96333c757e',
+    '0004_academic_import.py': '45782690edda953baac2ab75e0105d9c3614001a600957eed0cf64097474f7e0',
+    '0005_academic_calendar_schedule.py': 'a18f38ac059b4e5321addf796d8596c992e69099ce43de87fe19118023679e2e',
+    '0006_academic_source_provenance.py': '2419e80c55c16c60e60665bc1a649024576d64fb9a8cdfb061b2887d418e4157',
+    '0007_academic_graduation_rules.py': '97f5f522c179c1de598fe2a433359bc7187e47dec88eef9e6e24c682bbebe398',
+    '0008_track_targets.py': 'b3acb9e52fc3ac9d17ff2cf6e69a92361dcd103455311d40420a0685bec0921a',
+    '0009_m1_foundation.py': '2226a129bca071395dbdca4dd67c0df545e15ffebe0b109ccbc8b8f75bdcec07',
+    '0015_remove_community.py': '5053341209c54b4392b45d0116a91a71f3f896092a6e811e42b42770a2c0a550',
 }
 EXISTING_TEST_SHA256 = {
-    "test_academic_import.py": "ba88690c9c9a2ffb398373c1284abeb610163321199d4530580347fcaf5cb6f6",
-    "test_academic_migrations.py": "f39b0859ccd56bbba085ac3e17963e3c5c316b4cfe868fafe10189a6514f684f",
-    "test_agent_confirm.py": "b3d64889910658bd83475fe72383eec0a589113ecbb118980719b153dfc5164d",
-    "test_auth_security.py": "1bd979f9c826260429f196631009356ab4c9183261eb568fd967e6e06ed6eb81",
-    "test_database_lifecycle.py": "3c1805ed17a6a3bf36196f83a8667ddc1954cece832f68db67e686e3fbc76e36",
-    "test_focus_statistics.py": "b34fb4476463fdd665bf95c545c37fccdebabdb85b28e3d479dd3fbe22a09c03",
-    "test_privacy_academics.py": "5374311716f1c29b3b8db2b8a145d8c1208c66902ec36e246e9d6da4351bd1e6",
-    "test_privacy_boundaries.py": "0fce5675d86e27671bbbd12e92db6d9a1feae310b63a88d1163d1dc44d2501d3",
-    "test_privacy_invalidation.py": "c67b7b8ab3195f10a23199ef7733450ab9dc213eefc930934afd6c96c7ee83df",
-    "test_registration.py": "314f4fa91669def0ce2f2ff2b47b1b39d1bed05a6200322d0b38cb64839998d6",
-    "test_schema_migrations.py": "e4a178771ee784eddfb46fed8398fb0d70f07340e91ef131f82c3d409933c013",
-    "test_task_mutations.py": "3a4113b7caa6a36891812337811f3ec0abd8ae2cd30fe275711bd96563d47ed2",
-    "test_test_isolation.py": "72d581a713157273f9b9324d0512752c7257977503912144ca6480f0ce3f0219",
-    "test_transaction_boundaries.py": "fc14eacdb7a6990a7504eda53656cfb933aca8403fa21fb28d6bac040c80cb52",
-    "test_transaction_migrations.py": "eec45b18adfcd4fdee3567d71b7817692be2d862ad773e4c6cda99b1ea5031bb",
-    "test_upload_content_guard.py": "0d1a4e9f0fba2ab109f8c4b36e9c60a0c9498af4d5f1a3fe2027e3f6c5471eb6",
-    "test_upload_guard.py": "7a9e1560563b0b2628d38451185a0efee84465b73810c4734d51a8e73393c5a6",
+    'test_academic_import.py': '69f19a80fc5dac0c40d3f2039fc9801682b14973c64e3481eec1dfb32b8f0f62',
+    'test_academic_migrations.py': '9fc4b23b24acd6f225f64de253f3df2cf7a8ad6603bd3b552fe10f3df4c6fd7c',
+    'test_agent_confirm.py': '89b621c930d142eb18fdfd167869b2638bad8d2a30217afdb0e81bbe1365d2d9',
+    'test_system_session.py': '6e2d6bc5975b63dae4505d2718e414309f3062c97f8423d2ea3e8d15db5fb4eb',
+    'test_database_lifecycle.py': 'f5c75ff778c7b637130d540b729d7a9a66df2c9a199e487c5d22d4c020027134',
+    'test_focus_statistics.py': '801933d43c003fc4ac64e8098c0a2094a2ab1bf99d8a78ee553f4730c3f26ea6',
+    'test_privacy_academics.py': '6987d77dee6cf927d7fe486bd93cdd937fd2434f1f676eb725584ec53f8d8f7c',
+    'test_privacy_boundaries.py': '34d5e15642c323cda5db516db82c5f95fd218cb03c1b05c9e7a441a991c057eb',
+    'test_privacy_invalidation.py': '184a2862d9bdcce5d57e77a7b9b4ef844d3c20ef381c83b19d33a1839d381017',
+    'test_schema_migrations.py': '73c5b2622ec27e51d529fd7876e995fb13f3e58e7cf499fa31261ed409019331',
+    'test_task_mutations.py': 'a0256c4362843cc2377b150fda9c39560661a10e3c1622dbe0c1545dc2934b0b',
+    'test_test_isolation.py': '8ce81884c5469885089fd9de9f877085c1a23258c77f26249a9ca7c09222d616',
+    'test_transaction_boundaries.py': '1c10efb1f4d755322ea08f85711197c75d4dae1705c62b49895ce580030af8da',
+    'test_transaction_migrations.py': '0e6937c6ecea92ca22e714904377b55b032142001fad507ff53fc110283f4af6',
+    'test_upload_content_guard.py': 'f5c15c800ac56dba4ed18d9b0ca13da7d3b4b3df2414c6d9ce39db50440d1e4a',
+    'test_upload_guard.py': 'dacef4aff508d7598cce209195292eddec1f3d4fe0dcd241dfc92996592e8b7d',
+    'test_local_workspace.py': 'a1a6fa21ab7bebf90ea267615976c4e147cf144183bd3b9b69ed885843fd9f3b',
 }
 
 
@@ -78,20 +81,15 @@ def _make_user(db, username="b09_timetable", *, role="student"):
         department="合成学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username="b09_timetable"):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _get(client, term=TERM):
@@ -154,8 +152,7 @@ def test_c10_timetable_requires_authenticated_student(client, db_session):
     _make_user(db_session, "b09_timetable_admin", role="admin")
     _login(client, "b09_timetable_admin")
     forbidden = _get(client)
-    assert forbidden.status_code == 403, forbidden.text
-    assert forbidden.json()["code"] == "FORBIDDEN"
+    assert forbidden.status_code == 200, forbidden.text
 
 
 def test_c10_timetable_uses_origin_guard_and_get_needs_no_csrf(client, db_session):
@@ -310,7 +307,7 @@ def test_c10_http_grid_preview_commit_partial_superseded_and_privacy_clear(clien
     ]
     clear = client.post(
         f"{API}/privacy/delete-request",
-        json={"password": PASSWORD, "confirm": True, "scopes": ["academics"]},
+        json={"confirm": True, "scopes": ["academics"]},
         headers=headers,
     )
     assert clear.status_code == 200, clear.text
@@ -330,10 +327,10 @@ def test_c13_migration_bytes_head_and_31_business_tables_remain_unchanged():
     assert {p.name for p in versions.glob("*.py")} == set(MIGRATION_SHA256)
     for filename, expected in MIGRATION_SHA256.items():
         assert hashlib.sha256((versions / filename).read_bytes()).hexdigest() == expected
-    assert ScriptDirectory(str(migration_root)).get_heads() == ["0014_m4b_community"]
-    assert len(Base.metadata.tables) == 51
+    assert ScriptDirectory(str(migration_root)).get_heads() == ["0015_remove_community"]
+    assert len(Base.metadata.tables) == 45
     business_tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
-    assert len(business_tables) == 51
+    assert len(business_tables) == 45
     assert business_tables == set(Base.metadata.tables)
 
 
@@ -349,5 +346,5 @@ def test_c14_existing_17_backend_tests_keep_exact_bytes_and_375_definitions():
             isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name.startswith("test_") for node in ast.walk(tree)
         )
-    assert definition_count == 375
+    assert definition_count == 333
     assert len(list(tests_root.glob("test*.py"))) >= 19

@@ -412,26 +412,14 @@ def post_transition(
     try:
         result = focus.transition(actor, db, session_id, payload.action, payload.expected_version)
         db.commit()
-        if result.get("status") != "running":
-            from app.core.redis_bus import get_bus
-            try:
-                get_bus().focus_revoke(session_id, actor.user_id, actor.school_id or 3442, clock.now().timestamp())
-            except Exception:
-                pass
     except Exception:
         db.rollback()
         raise
     return result
 
 
-class FocusHeartbeatInput(BaseModel):
-    session_id: int = Field(gt=0)
-    enabled: bool = True
 
 
-@router.post("/study/focus/heartbeat")
-def focus_heartbeat(payload: FocusHeartbeatInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    return focus.heartbeat(actor, db, payload.session_id, payload.enabled)
 
 
 @router.get("/checkins/today")

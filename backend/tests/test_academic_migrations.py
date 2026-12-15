@@ -34,8 +34,9 @@ from app.db import models  # noqa: F401 - 注册 Base.metadata
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_DIR.parent
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
+REMOVED_TABLES = {"feed_share", "chat_room", "chat_message", "chat_report", "chat_restriction", "room_event"}
 NEW_TABLES = {
-    "feed_share", "citation_click_log", "eval_candidate",
+    "citation_click_log", "eval_candidate",
     "user_notification",
     "retrieval_ticket_use",
     "document_section", "document_cross_ref",
@@ -51,15 +52,15 @@ NEW_TABLES = {
     "personal_wiki_page", "personal_wiki_source", "wiki_compile_task",
 }
 NINE_BASELINES = {
-    "backend/app/core/idempotency.py": "6f49f1dcd48e9aa340f6455eb9b46035a61f122c6723515de335090b7b3c8d05",
-    "backend/app/core/errors.py": "4eebba276415d3e50ffd719d6cd90037f9bdd66e7cc253c7a793247fd246f9e4",
-    "backend/app/core/db.py": "8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212",
-    "backend/app/core/database_lifecycle.py": "7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77",
-    "backend/tests/conftest.py": "41e628b1c64771b296e3035667c96d89035a61695c58af184257199d86582cc1",
-    "backend/migrations/versions/0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
-    "backend/migrations/versions/0002_transaction_foundation.py": "92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476",
-    "backend/migrations/versions/0003_task_planned_start_time.py": "032fd474fe7293a953cc8d0dde2c2b641a533c3cecdd2916bbf1ec96333c757e",
-    "backend/requirements.txt": "669aeef6c083367888aba25173b751eabef0e0b53c7431a15c029d90b401ee27",
+    'backend/app/core/idempotency.py': '6f49f1dcd48e9aa340f6455eb9b46035a61f122c6723515de335090b7b3c8d05',
+    'backend/app/core/errors.py': 'a619ece810f8d91ff018463c1afca2f6aa2fb3b3f93930a9b0db9ba1c7e9a143',
+    'backend/app/core/db.py': '8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212',
+    'backend/app/core/database_lifecycle.py': '7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77',
+    'backend/tests/conftest.py': '33308983edd1643d6ed37ff0601ef77c867defd93d6edc1e66118636923b1889',
+    'backend/migrations/versions/0001_baseline.py': '3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc',
+    'backend/migrations/versions/0002_transaction_foundation.py': '92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476',
+    'backend/migrations/versions/0003_task_planned_start_time.py': '032fd474fe7293a953cc8d0dde2c2b641a533c3cecdd2916bbf1ec96333c757e',
+    'backend/requirements.txt': '669aeef6c083367888aba25173b751eabef0e0b53c7431a15c029d90b401ee27',
 }
 
 
@@ -69,7 +70,7 @@ NINE_BASELINES = {
 _M1A_COLUMNS = {
     "document_version": {"parser_version", "embedding_model"},
     "document_chunk": {"section_id", "span_start", "span_end"},
-    "user": {"school_id", "major", "graduation_year", "school_verified_type", "school_changed_at", "target_track"},
+    "user": {"workspace_id", "workspace_generation", "workspace_is_demo", "school_id", "major", "graduation_year", "school_verified_type", "school_changed_at", "target_track"},
     "document": {"school_id"}, "chat_room": {"school_id", "room_kind"},
     "academic_graduation_rule": {"school_id"}, "academic_term_calendar": {"school_id"},
     "academic_bell_schedule": {"school_id"},
@@ -258,15 +259,15 @@ def _seed_0003(path: Path) -> None:
 def test_c5_empty_database_runs_0001_to_0004_and_integrity(tmp_path: Path) -> None:
     path = tmp_path / "empty.db"
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 51)
+    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 45)
     assert _version(path) == HEAD_REVISION
     names = _business_tables(path)
-    assert len(names) == 51
+    assert len(names) == 45
     assert set(names) == {table.name for table in Base.metadata.sorted_tables}
     assert _integrity(path) == ("ok", [])
 
     again = _ensure_current(path)
-    assert (again.action, again.revision, again.tables) == ("unchanged", HEAD_REVISION, 51)
+    assert (again.action, again.revision, again.tables) == ("unchanged", HEAD_REVISION, 45)
 
     script = ScriptDirectory.from_config(_config())
     assert script.get_heads() == [HEAD_REVISION]
@@ -275,7 +276,7 @@ def test_c5_empty_database_runs_0001_to_0004_and_integrity(tmp_path: Path) -> No
     while current is not None:
         chain.append(current.revision)
         current = script.get_revision(current.down_revision) if current.down_revision else None
-    assert chain == [HEAD_REVISION, "0013_m3d_personal_wiki", "0012_m3b_notifications", "0011_m2b_hybrid_rag", REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]
+    assert chain == [HEAD_REVISION, "0014_m4b_community", "0013_m3d_personal_wiki", "0012_m3b_notifications", "0011_m2b_hybrid_rag", REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]
 
     baseline_path = tmp_path / "baseline.db"
     baseline = _ensure_baseline(baseline_path)
@@ -302,8 +303,11 @@ def test_c5_seeded_0003_upgrades_to_0004_without_loss(tmp_path: Path) -> None:
     assert before_rows["user"] and before_rows["study_task"]
 
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 51)
+    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
     assert _version(path) == HEAD_REVISION
+    old_tables = [name for name in old_tables if name not in REMOVED_TABLES]
+    before_rows = {name: rows for name, rows in before_rows.items() if name not in REMOVED_TABLES}
+    before_rows["daily_checkin"] = [tuple(False if i == 4 else v for i, v in enumerate(row)) for row in before_rows["daily_checkin"]]
     after_tables = _business_tables(path)
     assert set(after_tables) == set(old_tables) | NEW_TABLES
     assert set(after_tables) - set(old_tables) == NEW_TABLES
@@ -314,7 +318,7 @@ def test_c5_seeded_0003_upgrades_to_0004_without_loss(tmp_path: Path) -> None:
         name: [row[:len(old_reference.tables[name].columns)] for row in rows]
         for name, rows in after_rows.items()
     } == before_rows
-    touched = set(_M1A_COLUMNS) | {"message", "chat_message", "room_event"}
+    touched = set(_M1A_COLUMNS) | REMOVED_TABLES | {"message"}
     assert [row for row in _master_rows(path, set(old_tables)) if row[2] not in touched] == [
         row for row in before_master if row[2] not in touched
     ]
@@ -435,7 +439,7 @@ def test_c5_old_26_models_match_0003_reference_and_head_adds_exactly_five(tmp_pa
     reference_0003 = M._reference_schema(REV_0003)
     reference_head = M._reference_schema(HEAD_REVISION)
     assert len(reference_0003.tables) == 26
-    assert len(reference_head.tables) == 51
+    assert len(reference_head.tables) == 45
     assert set(reference_head.tables) - set(reference_0003.tables) == NEW_TABLES
 
     engine = sa.create_engine("sqlite://", future=True)
@@ -446,8 +450,8 @@ def test_c5_old_26_models_match_0003_reference_and_head_adds_exactly_five(tmp_pa
     finally:
         engine.dispose()
 
-    old_names = set(reference_0003.tables)
-    assert {name: _project_to_reference(runtime.tables[name], reference_0003.tables[name]) for name in old_names} == reference_0003.tables
+    old_names = set(reference_0003.tables) - REMOVED_TABLES
+    assert {name: _project_to_reference(runtime.tables[name], reference_0003.tables[name]) for name in old_names} == {name: reference_0003.tables[name] for name in old_names}
     for name in old_names:
         _assert_m1a_additions(runtime.tables[name], reference_0003.tables[name])
     assert runtime.tables == reference_head.tables
@@ -458,7 +462,7 @@ def test_c5_old_26_models_match_0003_reference_and_head_adds_exactly_five(tmp_pa
 # ---------------------------------------------------------------------------
 def test_c5_new_table_constraints_foreign_keys_and_cascades(tmp_path: Path) -> None:
     path = tmp_path / "constraints.db"
-    assert _ensure_current(path).tables == 51
+    assert _ensure_current(path).tables == 45
 
     with closing(sqlite3.connect(path)) as raw:
         raw.execute("PRAGMA foreign_keys=ON")

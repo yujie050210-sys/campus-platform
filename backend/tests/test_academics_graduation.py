@@ -19,13 +19,13 @@ from app.core.migrations import ensure_current
 from app.db.models import AcademicImportBatch, Document, DocumentVersion, GradeAttempt, User
 
 API = "/api/v1"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b10-graduation-synthetic-password"
 DEPARTMENT = "合成规则学院"
 GRADE = "2022级"
 TERM = "2025-2026-1"
 PREVIOUS_REVISION = "0006_academic_source_provenance"
-HEAD_REVISION = "0014_m4b_community"
+HEAD_REVISION = "0015_remove_community"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 OLD_MIGRATION_SHA256 = {
     "0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
@@ -82,7 +82,7 @@ def test_c1_head_chain_and_six_old_migration_scripts_are_byte_identical():
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == "0013_m3d_personal_wiki"
+    assert scripts.get_revision(HEAD_REVISION).down_revision == "0014_m4b_community"
     for name, expected in OLD_MIGRATION_SHA256.items():
         actual = hashlib.sha256((MIGRATIONS_DIR / "versions" / name).read_bytes()).hexdigest()
         assert actual == expected, name
@@ -101,14 +101,14 @@ def test_c1_ensure_current_upgrades_real_0006_and_downgrade_restores_exact_schem
     try:
         with engine.connect() as connection:
             result = ensure_current(connection)
-        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 51)
+        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
     finally:
         engine.dispose()
 
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == (HEAD_REVISION,)
-        assert _business_tables(raw) == old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }
-        touched = {"chat_message", "room_event", "chat_message", "room_event", "academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "user", "document", "chat_room", "academic_term_calendar", "academic_bell_schedule", "study_plan", "study_task", "focus_session", "daily_checkin", "message", "document_section", "document_cross_ref", "document_version", "document_chunk", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }
+        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
+        touched = {"chat_report", "chat_restriction","chat_message", "room_event", "chat_message", "room_event", "academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "user", "document", "chat_room", "academic_term_calendar", "academic_bell_schedule", "study_plan", "study_task", "focus_session", "daily_checkin", "message", "document_section", "document_cross_ref", "document_version", "document_chunk", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }
         assert [entry for entry in _schema(raw) if entry[2] not in touched] == [entry for entry in old_schema if entry[2] not in touched]
         assert raw.execute("SELECT COUNT(*) FROM academic_graduation_rule").fetchone() == (0,)
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -117,7 +117,20 @@ def test_c1_ensure_current_upgrades_real_0006_and_downgrade_restores_exact_schem
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == (PREVIOUS_REVISION,)
         assert _business_tables(raw) == old_tables
-        assert _schema(raw) == old_schema
+        retired = {"feed_share", "chat_room", "chat_message", "chat_report", "chat_restriction", "room_event"}
+        restored = [r for r in _schema(raw) if r[2] not in retired and r[2] != "daily_checkin"]
+        original = [r for r in old_schema if r[2] not in retired and r[2] != "daily_checkin"]
+        assert restored == original
+        checkin_columns = raw.execute("PRAGMA table_info(daily_checkin)").fetchall()
+        assert [row[1] for row in checkin_columns] == ["id", "user_id", "local_date", "note", "share_note", "created_at"]
+        assert raw.execute("PRAGMA foreign_key_list(daily_checkin)").fetchall()[0][2:7] == ("user", "user_id", "id", "NO ACTION", "CASCADE")
+        checkin_indexes = raw.execute("PRAGMA index_list(daily_checkin)").fetchall()
+        index_shapes = {
+            (bool(index[2]), tuple(item[2] for item in raw.execute(f'PRAGMA index_info("{index[1]}")')))
+            for index in checkin_indexes
+        }
+        assert (True, ("user_id", "local_date")) in index_shapes
+        assert (False, ("user_id",)) in index_shapes and (False, ("local_date",)) in index_shapes
         assert raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -131,20 +144,15 @@ def _make_user(db, username="b102_graduation_student", *, role="student", depart
         department=department,
         grade=grade,
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, user):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": user.username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, user)
 
 
 @pytest.fixture
@@ -858,13 +866,13 @@ def test_c12_rule_source_must_be_existing_usable_campus_version(client, db_sessi
     assert db_session.scalar(sa.select(sa.func.count()).select_from(AcademicGraduationRule)) == 0
 
 
-def test_c12_student_cannot_publish_rules(client, db_session, graduation_actor):
+def test_c12_owner_can_publish_rules(client, db_session, graduation_actor):
     from app.db.models import AcademicGraduationRule
 
     user, headers = graduation_actor
     version = _make_version(db_session, user)
-    _assert_error(_put(client, headers, _body(version.id)), 403, "FORBIDDEN")
-    assert db_session.scalar(sa.select(sa.func.count()).select_from(AcademicGraduationRule)) == 0
+    assert _put(client, headers, _body(version.id)).status_code == 200
+    assert db_session.scalar(sa.select(sa.func.count()).select_from(AcademicGraduationRule)) == 1
 
 
 def test_c12_campus_source_effective_and_expiry_dates_are_inclusive(client, db_session):

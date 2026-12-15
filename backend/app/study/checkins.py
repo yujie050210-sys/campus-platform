@@ -32,7 +32,7 @@ def checkin_view(record: DailyCheckin) -> dict:
         "id": record.id,
         "local_date": record.local_date.isoformat(),
         "note": record.note,
-        "share_note": record.share_note,
+        "share_note": False,
         "created_at": iso(record.created_at),
     }
 
@@ -44,7 +44,8 @@ def today_checkin(actor: Actor, db: Session) -> dict | None:
 
 def check_in(actor: Actor, db: Session, note: str, share_note: bool, key: str | None) -> dict:
     _sync_write_guard(db, actor.user_id)
-    payload = {"note": note, "share_note": share_note}
+    share_note = False
+    payload = {"note": note, "share_note": False}
     # 每个自然日是一个独立的打卡资源：目标进幂等指纹（同 key 换日期 → 409）。
     today = clock.local_date()
     target = f"checkin:{today.isoformat()}"

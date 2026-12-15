@@ -14,7 +14,7 @@ from app.db.models import CourseMeeting, User
 
 
 API = "/api/v1"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b09-bell-synthetic-password"
 TERM = "2026-2027-1"
 TIMETABLE_KEYS = {
@@ -32,20 +32,15 @@ def _user(db, username, *, role="student"):
         username=username, password_hash=hash_password(PASSWORD), role=role,
         display_name=username, department="合成学院", grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _admin(client, db):
@@ -109,9 +104,8 @@ def test_c9_bell_put_requires_authenticated_admin(client, db_session):
     _user(db_session, "b09_bell_student")
     headers = _login(client, "b09_bell_student")
     student = _put(client, headers)
-    assert student.status_code == 403, student.text
-    assert student.json()["code"] == "FORBIDDEN"
-    assert _stored(db_session) == []
+    assert student.status_code == 200, student.text
+    assert len(_stored(db_session)) == 1
 
 
 @pytest.mark.parametrize("mode,code", [

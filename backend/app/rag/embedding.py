@@ -100,8 +100,8 @@ class OpenAICompatibleEmbeddingProvider:
 
 
 def get_embedding_provider() -> EmbeddingProvider:
-    url = os.getenv("EMBEDDING_BASE_URL", "").strip()
+    url = settings.embedding_base_url.strip()
     if settings.model_provider == "mock" or not url:
         return provider
-    return OpenAICompatibleEmbeddingProvider(url, os.getenv("EMBEDDING_API_KEY", ""),
-                                            os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"), settings.embedding_dimension)
+    return OpenAICompatibleEmbeddingProvider(url, settings.embedding_api_key,
+                                            settings.embedding_model, settings.embedding_dimension)

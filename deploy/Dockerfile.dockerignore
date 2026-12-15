@@ -20,3 +20,10 @@ docs
 .git
 .pytest_cache
 .mypy_cache
+
+backend/data/personal
+backend/data/demo
+backend/data/backups
+backend/data/eval
+backend/data/exports
+backend/data/keys

@@ -18,7 +18,7 @@ def audits(db, action):
 
 
 def purge(client):
-    return client.post(API + "/privacy/delete-request", json={"password": PASSWORD, "confirm": True,
+    return client.post(API + "/privacy/delete-request", json={"confirm": True,
                                                              "scopes": ["personal_documents"]})
 
 
@@ -102,7 +102,7 @@ def test_db_failure_does_not_unlink_any_file(signed, monkeypatch):
     from app.privacy import routes
     monkeypatch.setattr(routes, "_invalidate_mutations", lambda *a: (_ for _ in ()).throw(RuntimeError("synthetic failure")))
     with pytest.raises(RuntimeError, match="synthetic failure"):
-        routes.delete_request(routes.DeleteInput(password=PASSWORD, confirm=True, scopes=["personal_documents"]), actor, db)
+        routes.delete_request(routes.DeleteInput(confirm=True, scopes=["personal_documents"]), actor, db)
     assert calls == [] and path.exists()
     db.expire_all()
     assert db.get(DocumentVersion, version.id).status == "ready"

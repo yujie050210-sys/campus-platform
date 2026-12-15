@@ -16,7 +16,7 @@ from app.db.models import (AcademicBellSchedule, AcademicCalendarEvent, CourseMe
                            UserNotification, UserPreference)
 from app.knowledge.service import _version_applies
 
-KINDS = ("ddl_due", "class_soon", "community_reply", "campus_doc", "system")
+KINDS = ("ddl_due", "class_soon", "campus_doc", "system")
 SOURCE_LIMIT = 20
 
 
@@ -144,7 +144,7 @@ def _campus_candidates(actor: Actor, db: Session):
     today = clock.local_date()
     rows = db.execute(select(Document, DocumentVersion).join(DocumentVersion).where(
         Document.status == "active", Document.scope == "campus",
-        (Document.school_id == school_id) | Document.school_id.is_(None),
+        Document.school_id == school_id,
         DocumentVersion.status == "published", DocumentVersion.build_state.in_(("succeeded", "ready")),
         DocumentVersion.chunk_count > 0,
         DocumentVersion.effective_at.is_(None) | (DocumentVersion.effective_at <= today),
@@ -162,7 +162,7 @@ def _campus_candidates(actor: Actor, db: Session):
 
 def _admin_candidates(actor: Actor, db: Session):
     rows = db.execute(select(DocumentVersion.id, Document.title).join(Document).where(
-        Document.scope == "campus", Document.status == "active", DocumentVersion.status == "ready",
+        Document.scope == "campus", Document.status == "active", DocumentVersion.status == "ready", Document.school_id == effective_school_id(actor),
         _not_notified(actor.user_id, "system:admin_pending_ver:" + cast(DocumentVersion.id, String)),
     ).order_by(DocumentVersion.id.desc()).limit(SOURCE_LIMIT))
     count = 0
@@ -176,7 +176,7 @@ def _admin_candidates(actor: Actor, db: Session):
                       .select_from(IngestionTask)
                       .join(DocumentVersion, IngestionTask.version_id == DocumentVersion.id)
                       .join(Document, DocumentVersion.document_id == Document.id).where(
-        Document.scope == "campus", Document.status == "active",
+        Document.scope == "campus", Document.status == "active", Document.school_id == effective_school_id(actor),
         IngestionTask.status.in_(("failed", "dead_letter")),
         _not_notified(actor.user_id, "system:admin_failed_task:" + cast(IngestionTask.id, String)),
     ).order_by(IngestionTask.id.desc()).limit(SOURCE_LIMIT - count))
@@ -187,13 +187,9 @@ def _admin_candidates(actor: Actor, db: Session):
 
 def materialize(actor: Actor, db: Session) -> int:
     """Single-user lazy sources, at most twenty new candidates per source."""
-    if actor.is_admin:
-        sources = [_admin_candidates(actor, db)]
-    elif actor.role == "student":
-        prefs = db.scalar(select(UserPreference).where(UserPreference.user_id == actor.user_id))
-        sources = [_ddl_candidates(actor, db, prefs), _class_candidates(actor, db, prefs), _campus_candidates(actor, db)]
-    else:
-        return 0
+    prefs = db.scalar(select(UserPreference).where(UserPreference.user_id == actor.user_id))
+    sources = [_ddl_candidates(actor, db, prefs), _class_candidates(actor, db, prefs),
+               _campus_candidates(actor, db), _admin_candidates(actor, db)]
     inserted = 0
     for source in sources:
         attempted = 0

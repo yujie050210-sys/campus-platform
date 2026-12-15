@@ -33,7 +33,7 @@ from app.db.models import (
 )
 
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b08-b2-privacy-password-2026"
 T1 = "2026-2027-1"
 T2 = "2026-2027-2"
@@ -93,20 +93,15 @@ def _make_user(db, username: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(user)
     db.commit()
     return user
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _delete_request(
@@ -117,10 +112,16 @@ def _delete_request(
     password: str = PASSWORD,
     confirm: bool = True,
 ):
-    body = {"password": password, "confirm": confirm}
+    body = {"confirm": confirm, "scopes": ["academics", "conversations", "personal_documents", "study"]}
+    if password != PASSWORD:
+        body["password"] = password
     if scopes is not _MISSING:
         body["scopes"] = scopes
-    return client.post(f"{API}/privacy/delete-request", json=body, headers=headers)
+    response = client.post(f"{API}/privacy/delete-request", json=body, headers=headers)
+    if response.status_code == 200:
+        headers['X-Workspace-Generation'] = str(response.json()['generation'])
+        client.headers['X-Workspace-Generation'] = str(response.json()['generation'])
+    return response
 
 
 def _snapshot(db_path: Path) -> dict[str, list[tuple]]:
@@ -1110,16 +1111,16 @@ def test_c7_non_academics_scope_keeps_rows_and_invalidates_all_actions(
         (
             "wrong-password",
             {"password": "not-the-password", "scopes": ["academics"], "confirm": True},
-            "PASSWORD_INVALID",
+            "VALIDATION_ERROR",
         ),
         (
             "confirm-missing",
-            {"password": PASSWORD, "scopes": ["academics"]},
+            {"scopes": ["academics"]},
             "VALIDATION_ERROR",
         ),
         (
             "confirm-false",
-            {"password": PASSWORD, "scopes": ["academics"], "confirm": False},
+            {"scopes": ["academics"], "confirm": False},
             "VALIDATION_ERROR",
         ),
     ],

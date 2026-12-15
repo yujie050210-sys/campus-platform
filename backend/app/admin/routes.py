@@ -13,10 +13,10 @@ from sqlalchemy.orm import Session
 from app.academics import schemas as academic_schemas, service as academic_service
 from app.academics import rules as academic_rules
 from app.auth.service import Actor, effective_school_id, require_actor, require_admin
-from app.community import service as chat
 from app.conversations.service import message_view
 from app.core import db_locks
 from app.core.clock import clock, iso
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.core.upload_guard import read_json_body
@@ -31,15 +31,18 @@ from app.db.models import (
     IngestionTask,
     Message,
     RetrievalRecord,
-    TrackSchoolRule,
     User,
 )
 from app.knowledge import service as knowledge
 from app.knowledge.sources import build_source_ref, require_knowledge_boundary
-from app.study.summary import study_summary
-from app.tracks.service import school_item, replace_school_rules
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[])
+
+
+def _instance_school(school_id):
+    if school_id is not None and school_id != settings.school_id:
+        raise not_found('学校不属于当前工作区')
+    return settings.school_id
 
 
 def _admin(actor: Actor = Depends(require_actor)) -> Actor:
@@ -105,24 +108,17 @@ class FeedbackPatch(BaseModel):
     resolution: str = ""
 
 
-class ReportPatch(BaseModel):
-    action: str = "resolve"
-    resolution: str = ""
 
 
-class RestrictInput(BaseModel):
-    user_id: int
-    reason: str = ""
-    minutes: int | None = 60
 
 
 @router.get("/overview")
 def overview(actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    data = knowledge.admin_overview(db)
+    data = knowledge.admin_overview(db, school_id=effective_school_id(actor), owner_id=actor.user_id)
     pending_versions = db.execute(
         select(DocumentVersion, Document)
         .join(Document, Document.id == DocumentVersion.document_id)
-        .where(DocumentVersion.status == "ready", Document.scope == "campus")
+        .where(DocumentVersion.status == "ready", Document.scope == "campus", Document.school_id == effective_school_id(actor))
         .order_by(DocumentVersion.updated_at.desc())
         .limit(5)
     ).all()
@@ -130,7 +126,7 @@ def overview(actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
         select(IngestionTask, DocumentVersion, Document)
         .join(DocumentVersion, DocumentVersion.id == IngestionTask.version_id)
         .join(Document, Document.id == DocumentVersion.document_id)
-        .where(IngestionTask.status.in_(("failed", "dead_letter")), Document.scope == "campus")
+        .where(IngestionTask.status.in_(("failed", "dead_letter")), Document.scope == "campus", Document.school_id == effective_school_id(actor))
         .order_by(IngestionTask.updated_at.desc())
         .limit(5)
     ).all()
@@ -187,7 +183,7 @@ def knowledge_gaps(
     db: Session = Depends(get_db),
 ):
     """知识缺口：聚合校园问答中的拒答与澄清，作为补文档的依据。"""
-    return knowledge.knowledge_gaps(db, limit=min(max(limit, 1), 100), days=days, school_id=school_id)
+    return knowledge.knowledge_gaps(db, limit=min(max(limit, 1), 100), days=days, school_id=_instance_school(school_id))
 
 
 @router.get("/rag-metrics")
@@ -198,7 +194,7 @@ def rag_metrics(
     db: Session = Depends(get_db),
 ):
     from app.admin.rag_metrics import rag_metrics as aggregate
-    return aggregate(db, days=days, school_id=school_id)
+    return aggregate(db, days=days, school_id=_instance_school(school_id))
 
 
 @router.post("/eval-candidates/export")
@@ -236,7 +232,7 @@ def list_eval_candidates(
     db: Session = Depends(get_db),
 ):
     from app.admin.eval_candidates import list_candidates
-    return list_candidates(db, status=status, school_id=school_id, page=page, page_size=page_size)
+    return list_candidates(db, status=status, school_id=_instance_school(school_id), page=page, page_size=page_size)
 
 
 @router.patch("/eval-candidates/{candidate_id}")
@@ -552,7 +548,7 @@ def list_conversations(
     db: Session = Depends(get_db),
 ):
     stmt = select(Conversation).join(User, User.id == Conversation.user_id).where(
-        Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+        Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
         func.coalesce(User.school_id, 3442) == effective_school_id(actor),
     )
     if q:
@@ -594,7 +590,7 @@ def list_conversations(
 @router.get("/messages/{conversation_id}")
 def get_conversation(conversation_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
     conversation = db.scalar(select(Conversation).join(User, User.id == Conversation.user_id).where(
-        Conversation.id == conversation_id, Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+        Conversation.id == conversation_id, Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
         func.coalesce(User.school_id, 3442) == effective_school_id(actor),
     ))
     if conversation is None:
@@ -647,7 +643,7 @@ def list_feedback(
         .join(Message, Message.id == Feedback.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
         .join(User, User.id == Conversation.user_id)
-        .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+        .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
                func.coalesce(User.school_id, 3442) == effective_school_id(actor),
                Message.reason_code != "rag_pending", Message.role == "assistant")
     )
@@ -693,7 +689,7 @@ def patch_feedback(
     conversation = db.get(Conversation, message.conversation_id) if message is not None else None
     owner = db.get(User, conversation.user_id) if conversation is not None else None
     if (record is None or conversation is None or conversation.scope != "campus"
-            or owner is None or (owner.school_id or 3442) != effective_school_id(actor)
+            or owner is None or owner.id != actor.user_id or owner.school_id != effective_school_id(actor)
             or conversation.deleted_at is not None or message.reason_code == "rag_pending"
             or message.role != "assistant"):
         raise not_found("反馈不存在")
@@ -707,7 +703,7 @@ def patch_feedback(
     if payload.status == "resolved":
         from app.notifications.service import insert_notification
         recipient = db.get(User, record.user_id)
-        if recipient is not None and recipient.role == "student":
+        if recipient is not None and recipient.id == actor.user_id:
             insert_notification(db, record.user_id, "system", f"system:feedback:{record.id}:resolved",
                                 "反馈已处理", body=record.resolution, link_path="/assistant",
                                 meta={"feedback_id": record.id})
@@ -715,92 +711,22 @@ def patch_feedback(
     return {"ok": True, "status": record.status}
 
 
-@router.get("/chat-reports")
-def list_reports(actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    return {"items": chat.list_reports(db)}
 
 
-@router.patch("/chat-reports/{report_id}")
-def patch_report(
-    report_id: int, payload: ReportPatch, actor: Actor = Depends(_admin), db: Session = Depends(get_db)
-):
-    return chat.resolve_report(actor, db, report_id, payload.action, payload.resolution)
 
 
-@router.get("/chat-restrictions")
-def list_restrictions(actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    from app.db.models import ChatRestriction
-
-    rows = db.scalars(select(ChatRestriction).order_by(ChatRestriction.created_at.desc()).limit(50)).all()
-    return {"items": [chat.restriction_view(r, db.get(User, r.user_id)) for r in rows]}
 
 
-@router.post("/chat-restrictions")
-def create_restriction(payload: RestrictInput, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    result = chat.restrict_user(actor, db, payload.user_id, payload.reason, payload.minutes, notify=False)
-    from app.community.ws import close_user_connections
-    close_user_connections(payload.user_id, reason="restriction")
-    return result
 
 
-@router.post("/chat-restrictions/{restriction_id}/revoke")
-def revoke_restriction(restriction_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    return chat.revoke_restriction(actor, db, restriction_id)
 
 
-@router.get("/users")
-def list_users(actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    rows = db.scalars(select(User).where(User.role == "student").order_by(User.id)).all()
-    return {
-        "items": [
-            {"id": u.id, "name": u.display_name, "username": u.username, "department": u.department, "grade": u.grade}
-            for u in rows
-        ]
-    }
 
 
-class UserStatusPatch(BaseModel):
-    status: str
 
 
-@router.patch("/users/{user_id}")
-def patch_user_status(user_id: int, payload: UserStatusPatch, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    from app.auth.service import audit, revoke_sessions
-    from app.community.ws import close_user_connections
-    user=db.get(User,user_id)
-    if user is None or user.role != "student":
-        raise not_found("学生账号不存在")
-    if payload.status not in {"active","disabled"}:
-        raise invalid("未知账号状态")
-    user.status=payload.status
-    if payload.status=="disabled":
-        revoke_sessions(db,user.id)
-        from app.study.focus import revoke_user_focus
-        revoke_user_focus(db,user.id,user.school_id or 3442)
-    audit(db,actor.user_id,"admin.user_status","user",user.id,payload.status)
-    db.commit()
-    if payload.status=="disabled": close_user_connections(user.id)
-    return {"ok":True,"status":user.status}
 
 
-@router.get("/learners/{user_id}/summary")
-def learner_summary(
-    user_id: int,
-    start: str | None = None,
-    end: str | None = None,
-    actor: Actor = Depends(_admin),
-    db: Session = Depends(get_db),
-):
-    """仅返回聚合数字，不提供私人笔记与完整会话正文。"""
-    user = db.get(User, user_id)
-    if user is None:
-        raise not_found("用户不存在")
-    actor_like = type("A", (), {"user_id": user.id, "role": user.role})()  # type: ignore[arg-type]
-    today = date.today()
-    data = study_summary(
-        actor_like, db, date.fromisoformat(start) if start else today.replace(day=1), date.fromisoformat(end) if end else today
-    )
-    return {"user": {"id": user.id, "name": user.display_name}, "aggregate": data["totals"], "streak": data["streak"]}
 
 
 def _loads(raw: str) -> list[str]:
@@ -886,90 +812,3 @@ async def replace_academic_rule(
         db.rollback()
         raise
     return result
-
-
-@router.put("/tracks/schools")
-async def replace_track_schools(
-    request: Request,
-    actor: Actor = Depends(_admin),
-    db: Session = Depends(get_db),
-):
-    if db.get_bind().dialect.name not in ("sqlite", "postgresql"):
-        raise RuntimeError("B13-1b 的选校写事务原语仅实现 SQLite")
-    payload = await read_json_body(request)
-    if not isinstance(payload, dict) or set(payload) != {"items"}:
-        raise invalid("请求必须且仅包含 items")
-    if not isinstance(payload["items"], list) or len(payload["items"]) > 10:
-        raise invalid("items 必须是最多 10 条的数组")
-    expected = {"school_name", "major_name", "exam_subject", "retest_line", "admission_ratio", "source_version_id"}
-    drafts = []
-    for item in payload["items"]:
-        if not isinstance(item, dict) or set(item) != expected:
-            raise invalid("选校规则必须且仅包含规定的 6 个字段")
-        draft = dict(item)
-        for field in ("school_name", "major_name", "exam_subject"):
-            value = draft[field]
-            if not isinstance(value, str):
-                raise invalid(f"{field} 必须是字符串")
-            value = value.strip()
-            if len(value) > 120 or (field != "exam_subject" and not value):
-                raise invalid(f"{field} 长度不正确")
-            try:
-                value.encode("utf-8")
-            except UnicodeEncodeError:
-                raise invalid(f"{field} 含非法字符")
-            draft[field] = value
-        line = draft["retest_line"]
-        if line is not None and (isinstance(line, bool) or not isinstance(line, int) or not 0 < line <= 9223372036854775807):
-            raise invalid("retest_line 必须是范围内的正整数或 null")
-        ratio = draft["admission_ratio"]
-        if ratio is not None:
-            if not isinstance(ratio, str):
-                raise invalid("admission_ratio 必须是字符串或 null")
-            ratio = ratio.strip()
-            if len(ratio) > 32:
-                raise invalid("admission_ratio 最多 32 字")
-            try:
-                ratio.encode("utf-8")
-            except UnicodeEncodeError:
-                raise invalid("admission_ratio 含非法字符")
-            draft["admission_ratio"] = ratio or None
-        source_id = draft["source_version_id"]
-        if isinstance(source_id, bool) or not isinstance(source_id, int) or not 0 < source_id <= 9223372036854775807:
-            raise invalid("source_version_id 必须是范围内的正整数")
-        drafts.append(draft)
-    pairs = [(draft["school_name"], draft["major_name"]) for draft in drafts]
-    if len(set(pairs)) != len(pairs):
-        raise invalid("items 包含重复的学校专业组合")
-    refs: dict[tuple[str, str], dict] = {}
-    for draft in drafts:
-        source_ref = None
-        try:
-            source_ref = build_source_ref(actor, db, "knowledge_version", draft["source_version_id"])
-        except AppError as exc:
-            if exc.code != "NOT_FOUND":
-                raise
-        if source_ref is None or source_ref["scope"] != "campus" or not source_ref["usable"]:
-            raise invalid("选校规则必须绑定可用的校园来源", "RULE_SOURCE_UNUSABLE")
-        refs[(draft["school_name"], draft["major_name"])] = source_ref
-    try:
-        db.rollback()
-        db_locks.begin_write_tx(db)
-        if db.get_bind().dialect.name == "postgresql":
-            db.execute(sql_text("SELECT id FROM track_school_rule FOR UPDATE"))
-        replace_school_rules(db, drafts)
-        final_rows = db.scalars(select(TrackSchoolRule).order_by(TrackSchoolRule.id)).all()
-        items = [school_item(row, refs[(row.school_name, row.major_name)]) for row in final_rows]
-        db.commit()
-    except OperationalError as exc:
-        db.rollback()
-        if academic_service.is_lock_error(exc):
-            raise conflict("选校规则正在并发更新，请稍后重试")
-        raise
-    except IntegrityError:
-        db.rollback()
-        raise invalid("选校规则必须绑定可用的校园来源", "RULE_SOURCE_UNUSABLE")
-    except BaseException:
-        db.rollback()
-        raise
-    return {"items": items}

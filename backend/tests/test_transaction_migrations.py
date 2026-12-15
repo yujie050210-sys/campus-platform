@@ -30,12 +30,12 @@ PROJECT_DIR = BACKEND_DIR.parent
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 BASELINE = "0001_baseline"
 MID = "0002_transaction_foundation"
-HEAD = "0014_m4b_community"
-BUSINESS_TABLES = 51
+HEAD = "0015_remove_community"
+BUSINESS_TABLES = 45
 # 冻结历史 0001 的逐字节哈希（B03-01 不得回改）。
 FROZEN_0001_SHA256 = "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc"
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "transaction-probe-password-2026"
 
 
@@ -796,7 +796,7 @@ def _make_user(db_session, username: str):
     user = User(
         username=username, password_hash=hash_password(PASSWORD), role="student",
         display_name=username, department="d", grade="g", status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     return user
@@ -858,11 +858,7 @@ def test_remember_dedup_same_scope_and_new_column_defaults(db_session) -> None:
 
 def test_http_plan_create_idempotent_replay_at_head(client, db_session) -> None:
     user = _make_user(db_session, "idem-http")
-    login = client.post(
-        f"{API}/auth/login",
-        json={"username": user.username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert login.status_code == 200, login.text
     headers = {
         "Origin": BROWSER,

@@ -11,17 +11,13 @@ html {
 body {
   margin: 0;
   min-width: 320px;
-  background-color: var(--v4-stage);
-  background-image:
-    radial-gradient(115% 85% at 52% -18%, var(--v4-glow-core) 0%, var(--v4-glow-core-mid) 40%, rgba(215, 232, 247, 0) 72%),
-    radial-gradient(80% 80% at -8% 4%, var(--v4-glow-a), rgba(198, 219, 238, 0) 62%),
-    radial-gradient(85% 85% at 102% 98%, var(--v4-glow-b), rgba(198, 219, 238, 0) 64%),
-    linear-gradient(180deg, var(--v4-stage-top) 0%, var(--v4-stage-bottom) 100%);
+  background-color: var(--bg);
+  background-image: var(--paper-grain);
   background-attachment: fixed;
   color: var(--color-body);
   font-family: var(--font-text);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
   letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -69,7 +65,7 @@ button {
 }
 
 ::selection {
-  background: rgba(47, 114, 200, 0.18);
+  background: rgba(242, 100, 61, 0.22);
 }
 
 /* ---------- 排版 ---------- */

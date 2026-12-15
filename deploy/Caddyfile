@@ -7,11 +7,6 @@
         header X-Accel-Buffering "no"
     }
 
-    @ws path /ws
-    handle @ws {
-        reverse_proxy api:8000
-    }
-
     handle {
         encode zstd gzip
         reverse_proxy api:8000

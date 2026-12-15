@@ -24,7 +24,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 BASELINE = "0001_baseline"
 BUSINESS_TABLES = 26
-HEAD_TABLES = 51
+HEAD_TABLES = 45
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +220,7 @@ def test_frozen_revision_does_not_read_live_metadata() -> None:
     rev_0003_obj = script.get_revision(REV_0003)
     assert rev_0003_obj.down_revision == MID_REVISION
     head_obj = script.get_revision(HEAD_REVISION)
-    assert head_obj.down_revision == "0013_m3d_personal_wiki"
+    assert head_obj.down_revision == "0014_m4b_community"
     assert script.get_revision(REV_0008).down_revision == REV_0007
 
 

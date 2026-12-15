@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.auth.service import Actor, audit, effective_school_id
 from app.core import db_locks
 from app.core.clock import clock, iso
+from app.db.models import User
 from app.core.config import settings
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.core.storage import storage
@@ -440,7 +441,7 @@ def ingest_document(
             scope=scope,
             school_id=effective_school_id(actor) if scope == "campus" else None,
             owner_id=actor.user_id if scope == "personal" else None,
-            is_demo="演示" in title or "演示" in filename,
+            is_demo=bool(db.get(User, actor.user_id).workspace_is_demo),
         )
         db.add(document)
         db.flush()
@@ -450,14 +451,12 @@ def ingest_document(
     ) + 1
 
     key = storage.put_bytes(content, suffix=suffix)
-    storage_path = storage.root / key
-
     version = DocumentVersion(
         document_id=document.id,
         version_no=version_no,
         status="processing",
         file_name=filename[:255],
-        file_path=str(storage_path),
+        file_path=key,
         file_hash=file_hash,
         file_type=suffix.lstrip("."),
         publisher=publisher or ("本人上传" if scope == "personal" else "重庆文理学院"),
@@ -1214,16 +1213,17 @@ async def reap_deleted_document_files(ctx):
     return {"scanned": len(rows), "failed": failed}
 
 
-def admin_overview(db: Session) -> dict:
+def admin_overview(db: Session, *, school_id=None, owner_id=None) -> dict:
     today = clock.local_date()
     from app.db.models import Feedback, IngestionTask
 
-    documents = db.scalar(select(func.count(Document.id)).where(Document.scope == "campus")) or 0
+    school_id = settings.school_id if school_id is None else school_id
+    documents = db.scalar(select(func.count(Document.id)).where(Document.scope == "campus", Document.school_id == school_id)) or 0
     published = (
         db.scalar(
             select(func.count(DocumentVersion.id))
             .join(Document, Document.id == DocumentVersion.document_id)
-            .where(DocumentVersion.status == "published", Document.scope == "campus")
+            .where(DocumentVersion.status == "published", Document.scope == "campus", Document.school_id == school_id)
         )
         or 0
     )
@@ -1231,7 +1231,7 @@ def admin_overview(db: Session) -> dict:
         db.scalar(
             select(func.count(DocumentVersion.id))
             .join(Document, Document.id == DocumentVersion.document_id)
-            .where(DocumentVersion.status == "ready", Document.scope == "campus")
+            .where(DocumentVersion.status == "ready", Document.scope == "campus", Document.school_id == school_id)
         )
         or 0
     )
@@ -1240,7 +1240,7 @@ def admin_overview(db: Session) -> dict:
             select(func.count(IngestionTask.id))
             .join(DocumentVersion, DocumentVersion.id == IngestionTask.version_id)
             .join(Document, Document.id == DocumentVersion.document_id)
-            .where(IngestionTask.status.in_(("failed", "dead_letter")), Document.scope == "campus")
+            .where(IngestionTask.status.in_(("failed", "dead_letter")), Document.scope == "campus", Document.school_id == school_id)
         )
         or 0
     )
@@ -1249,12 +1249,12 @@ def admin_overview(db: Session) -> dict:
             select(func.count(Feedback.id))
             .join(Message, Message.id == Feedback.message_id)
             .join(Conversation, Conversation.id == Message.conversation_id)
-            .where(Feedback.status != "resolved", Conversation.scope == "campus")
+            .where(Feedback.status != "resolved", Conversation.scope == "campus", Conversation.user_id == owner_id, Conversation.deleted_at.is_(None))
         )
         or 0
     )
     conversations = (
-        db.scalar(select(func.count(Conversation.id)).where(Conversation.scope == "campus")) or 0
+        db.scalar(select(func.count(Conversation.id)).where(Conversation.scope == "campus", Conversation.user_id == owner_id, Conversation.deleted_at.is_(None))) or 0
     )
     return {
         "date": today.isoformat(),

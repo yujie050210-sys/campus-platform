@@ -21,7 +21,7 @@ vi.mock("../../api/client", () => {
 });
 
 import { api, ApiError } from "../../api/client";
-import OverviewPage from "./OverviewPage.vue";
+import LibraryQualityPage from "../library/LibraryQualityPage.vue";
 import RagMetricsPanel from "./RagMetricsPanel.vue";
 
 const mockedApi = vi.mocked(api);
@@ -137,7 +137,9 @@ function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: "/admin/overview", component: OverviewPage },
+      { path: "/library/quality", component: LibraryQualityPage },
+      { path: "/library/quality/eval-report", component: { template: "<div />" } },
+      { path: "/library/govern", component: { template: "<div />" } },
       { path: "/admin/knowledge-gaps", component: { template: "<div />" } },
       { path: "/admin/feedback", component: { template: "<div />" } },
       { path: "/admin/documents", component: { template: "<div />" } },
@@ -153,7 +155,7 @@ beforeEach(() => {
   mockedApi.mockReset();
 });
 
-describe("M4-B2 RagMetricsPanel & OverviewPage error isolation", () => {
+describe("M4-B2 RagMetricsPanel & LibraryQualityPage error isolation", () => {
   it("renders KPIs with proxy CTR label, breaks SVG lines across null days without faking 0%, and switches 7/14/30d", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/admin/rag-metrics?days=14") return makeMetrics(14);
@@ -163,7 +165,7 @@ describe("M4-B2 RagMetricsPanel & OverviewPage error isolation", () => {
     });
 
     const router = makeRouter();
-    await router.push("/admin/overview");
+    await router.push("/library/quality");
     await router.isReady();
 
     const wrapper = mount(RagMetricsPanel, { global: { plugins: [router] } });
@@ -196,7 +198,7 @@ describe("M4-B2 RagMetricsPanel & OverviewPage error isolation", () => {
     expect(mockedApi).toHaveBeenCalledWith("/admin/rag-metrics?days=30");
   });
 
-  it("shows error banner instead of fake 0 when /admin/rag-metrics fails, while OverviewPage keeps core metrics", async () => {
+  it("shows error banner instead of fake 0 when /admin/rag-metrics fails, while LibraryQualityPage keeps core metrics", async () => {
     const overview: AdminOverview = {
       date: "2026-12-01",
       documents: 12,
@@ -219,15 +221,15 @@ describe("M4-B2 RagMetricsPanel & OverviewPage error isolation", () => {
     });
 
     const router = makeRouter();
-    await router.push("/admin/overview");
+    await router.push("/library/quality");
     await router.isReady();
 
-    const wrapper = mount(OverviewPage, { global: { plugins: [router] } });
+    const wrapper = mount(LibraryQualityPage, { global: { plugins: [router] } });
     await flushPromises();
 
-    // Overview 核心 6 指标正常显示，不受 RAG 指标失败拖累
-    expect(wrapper.find(".metric-band").exists()).toBe(true);
-    expect(wrapper.find(".metric-band").text()).toContain("88");
+    // Quality 概览核心 6 指标正常显示，不受 RAG 指标失败拖累
+    expect(wrapper.find(".qual-kpi-grid").exists()).toBe(true);
+    expect(wrapper.find(".qual-kpi-grid").text()).toContain("88");
     // RAG 面板独立展示错误横幅且绝不伪造 0 KPI
     expect(wrapper.find('[data-testid="rag-metrics-error"]').text()).toContain("RAG 指标聚合暂时不可用");
     expect(wrapper.find('[data-testid="rag-kpi-grid"]').exists()).toBe(false);

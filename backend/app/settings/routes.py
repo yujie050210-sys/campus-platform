@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, require_actor
 from app.core.clock import clock
+from app.core.config import settings
 from app.core.crypto import decrypt_secret, encrypt_secret, mask_secret
 from app.core.db import get_db
 from app.core.errors import AppError, invalid
@@ -42,6 +43,8 @@ class Input(BaseModel):
 class ProfilePatch(Input):
     # Shared accounts use school, department and grade to authorize document reads.
     # Only a single-owner workspace can treat these as editable version filters.
+    department: str | None = Field(default=None, max_length=64)
+    grade: str | None = Field(default=None, max_length=16)
     display_name: str | None = Field(default=None, min_length=1, max_length=64)
     major: str | None = Field(default=None, max_length=64)
     graduation_year: StrictInt | None = Field(default=None, ge=1900, le=2100)
@@ -111,7 +114,7 @@ class LlmTestInput(Input):
 @router.get("/schools")
 def schools(q: str = "", limit: int = Query(default=20, gt=0),
             actor: Actor = Depends(require_actor), db: Session = Depends(get_db)):
-    rows = db.scalars(select(School).where(School.is_active.is_(True), School.name.contains(q))
+    rows = db.scalars(select(School).where(School.id == settings.school_id, School.is_active.is_(True), School.name.contains(q))
                       .order_by(School.id).limit(min(limit, 50))).all()
     return {"items": [{key: getattr(row, key) for key in ("id", "name", "province", "city", "has_campus_kb")}
                       for row in rows]}

@@ -242,7 +242,7 @@ def candidate_view(row) -> dict:
     return result
 
 
-def _source(db, payload):
+def _source(db, payload, actor):
     source_type = payload.get("source_type") or ("feedback" if payload.get("source_feedback_id", payload.get("feedback_id")) else "knowledge_gap" if payload.get("source_message_id", payload.get("message_id", payload.get("sample_message_id"))) else "manual")
     if source_type not in {"manual", "feedback", "knowledge_gap"}:
         raise invalid("候选来源无效")
@@ -250,7 +250,9 @@ def _source(db, payload):
     if source_type == "manual":
         if any(payload.get(key) for key in ("source_message_id", "message_id", "sample_message_id", "source_feedback_id", "feedback_id")):
             raise invalid("手工候选不能携带源指针")
-        school_id = payload.get("school_id")
+        school_id = payload.get("school_id", settings.school_id)
+        if school_id != settings.school_id:
+            raise not_found()
         if school_id is not None:
             from app.db.models import School
             if type(school_id) is not int or db.get(School, school_id) is None:
@@ -270,7 +272,7 @@ def _source(db, payload):
     if msg is None or conv is None or conv.deleted_at is not None or conv.scope != "campus" or msg.role != "assistant" or msg.answer_status == "rag_pending":
         raise not_found()
     user = db.scalar(select(User).where(User.id == conv.user_id).with_for_update())
-    if user is None or user.status != "active" or (feedback and feedback.user_id != user.id):
+    if user is None or user.id != actor.user_id or user.school_id != settings.school_id or user.status != "active" or (feedback and feedback.user_id != user.id):
         raise not_found()
     if msg.reason_code == "rag_pending" or ("school_id" in payload and payload["school_id"] != user.school_id):
         raise not_found()
@@ -304,7 +306,7 @@ def create_candidate(db, actor, payload: dict) -> dict:
 def _create_candidate(db, actor, payload: dict) -> dict:
     try:
         _start_tx(db)
-        source_type, msg, feedback, user, school_id, question, answer, reason, issue = _source(db, payload)
+        source_type, msg, feedback, user, school_id, question, answer, reason, issue = _source(db, payload, actor)
         redacted = redaction_v1(question, user)
         normalized = normalize_question(redacted)
         if not normalized or len(redacted) > 12000:
@@ -349,6 +351,9 @@ def _create_candidate(db, actor, payload: dict) -> dict:
 
 
 def list_candidates(db, *, status=None, school_id=None, page=1, page_size=50):
+    if school_id is not None and school_id != settings.school_id:
+        raise not_found()
+    school_id = settings.school_id
     if status is not None and (not isinstance(status, str) or status not in STATES):
         raise invalid("候选状态无效")
     if school_id is not None and (type(school_id) is not int or school_id < 0):
@@ -406,7 +411,7 @@ def patch_candidate(db, actor, candidate_id, payload: dict, *, export_dir=None):
     with export_lock(directory):
         try:
             _start_tx(db)
-            row = db.scalar(select(EvalCandidate).where(EvalCandidate.id == candidate_id).with_for_update())
+            row = db.scalar(select(EvalCandidate).where(EvalCandidate.id == candidate_id, EvalCandidate.school_scope_id == settings.school_id).with_for_update())
             if row is None:
                 raise not_found()
             if row.version != version:
@@ -475,7 +480,7 @@ def delete_candidate(db, actor, candidate_id):
     require_admin(actor)
     try:
         _start_tx(db)
-        row = db.scalar(select(EvalCandidate).where(EvalCandidate.id == candidate_id).with_for_update())
+        row = db.scalar(select(EvalCandidate).where(EvalCandidate.id == candidate_id, EvalCandidate.school_scope_id == settings.school_id).with_for_update())
         if row is None:
             raise not_found()
         if row.status not in UNEXPORTED_STATES:
@@ -573,6 +578,9 @@ def export_candidates(db, actor, payload=None, *, export_dir=None):
     payload = payload or {}
     if not isinstance(payload, dict) or set(payload) - {"school_id", "ids", "limit"}:
         raise invalid("未知导出参数")
+    if payload.get('school_id', settings.school_id) != settings.school_id:
+        raise not_found()
+    payload = {**payload, 'school_id': settings.school_id}
     if payload.get("school_id") is not None and (type(payload["school_id"]) is not int or payload["school_id"] < 0):
         raise invalid("学校编号无效")
     limit = payload.get("limit", 1000)
@@ -642,6 +650,9 @@ def download_export(db, batch_id, export_dir=None):
         if entry["status"] != "exported":
             raise conflict("批次尚未完成导出", "EXPORT_BATCH_NOT_READY")
         db.rollback()
+        if db.scalar(select(EvalCandidate.id).where(EvalCandidate.export_batch == batch_id,
+                EvalCandidate.school_scope_id != settings.school_id).limit(1)) is not None:
+            raise not_found()
         states = db.scalars(select(EvalCandidate.status).where(EvalCandidate.export_batch == batch_id)).all()
         if any(state in {"export_failed", "retracted"} for state in states):
             raise AppError("EXPORT_BATCH_QUARANTINED", "批次已隔离或撤回", 410)

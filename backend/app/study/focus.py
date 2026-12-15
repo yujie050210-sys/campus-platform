@@ -34,49 +34,10 @@ def _now() -> datetime:
     return clock.now().replace(tzinfo=None)
 
 
-def _revoke_focus(session, school_id):
-    from app.core.redis_bus import get_bus
-    try:
-        get_bus().focus_revoke(session.id, session.owner_id, school_id or 3442, clock.now().timestamp())
-    except Exception:
-        pass
 
 
-def revoke_user_focus(db, user_id, school_id):
-    rows=db.scalars(select(FocusSession).where(FocusSession.owner_id==user_id,
-        FocusSession.status=='running',FocusSession.deleted_at.is_(None))).all()
-    for row in rows:
-        _revoke_focus(row,school_id)
 
 
-def heartbeat(actor, db, session_id, enabled=False):
-    from app.auth.service import effective_school_id
-    from app.core.redis_bus import get_bus
-    from app.db.models import User
-    # Serialize DB validation with pause/finish/school update. The Redis Lua check
-    # also rejects in-flight heartbeats that were validated before revocation.
-    with _focus_guard:
-        if db.get_bind().dialect.name=='sqlite':
-            _sync_write_guard(db,actor.user_id)
-        user=db.scalar(select(User).where(User.id==actor.user_id).with_for_update().execution_options(populate_existing=True))
-        session=db.scalar(select(FocusSession).where(FocusSession.id==session_id,
-            FocusSession.owner_id==actor.user_id,FocusSession.deleted_at.is_(None)).with_for_update().execution_options(populate_existing=True))
-        if session is None: raise not_found("专注会话不存在")
-        school_id=(user.school_id or 3442) if user else effective_school_id(actor)
-        if user is None or user.status!='active' or school_id!=effective_school_id(actor):
-            _revoke_focus(session,effective_school_id(actor))
-            return {'ok':True,'active':False,'revoked':True,'degraded':False}
-        if not enabled or session.status!='running':
-            _revoke_focus(session,school_id)
-            return {'ok':True,'active':False,'degraded':False}
-        try:
-            from app.core.redis_bus import RedisBus
-            bus=get_bus()
-            active=bus.focus_touch(session.id,actor.user_id,school_id,clock.now().timestamp())
-            return {'ok':True,'active':active,'revoked':not active,
-                    'degraded':not isinstance(bus,RedisBus) or not bus.pubsub_healthy}
-        except Exception:
-            return {'ok':True,'active':False,'degraded':True}
 
 
 def _mark_stale(view: dict, stale_minutes: int | None = None) -> dict:
@@ -151,10 +112,6 @@ def _cas_update(db: Session, session: FocusSession, expected: int, values: dict)
         .execution_options(synchronize_session=False)
     )
     changed = db.execute(stmt).rowcount == 1
-    if changed and values.get("status") in {"paused", "completed", "cancelled"}:
-        from app.db.models import User
-        user=db.get(User, session.owner_id)
-        _revoke_focus(session, user.school_id if user else 3442)
     return changed
 
 

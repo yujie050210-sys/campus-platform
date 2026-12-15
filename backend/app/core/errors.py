@@ -25,7 +25,7 @@ def forbidden(message: str = "你没有权限查看此内容") -> AppError:
     return AppError("FORBIDDEN", message, 403)
 
 
-def unauthorized(message: str = "登录已过期，请重新登录") -> AppError:
+def unauthorized(message: str = "会话已失效，请从启动器重新连接") -> AppError:
     return AppError("UNAUTHORIZED", message, 401)
 
 

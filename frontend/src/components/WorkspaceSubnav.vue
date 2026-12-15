@@ -2,7 +2,12 @@
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import { useAuth } from "../stores/auth";
-import { matchesPathPrefix, WORKSPACE_SUBNAV_CLUSTERS, type SubnavTab } from "./nav";
+import {
+  isSubnavTabActive,
+  matchesPathPrefix,
+  WORKSPACE_SUBNAV_CLUSTERS,
+  type SubnavTab,
+} from "./nav";
 
 const route = useRoute();
 const auth = useAuth();
@@ -17,13 +22,12 @@ const activeCluster = computed(() => {
 });
 
 function isTabActive(tab: SubnavTab): boolean {
-  const prefixes = tab.matchPrefixes && tab.matchPrefixes.length > 0 ? tab.matchPrefixes : [tab.to];
-  return prefixes.some((prefix) => matchesPathPrefix(route.path, prefix));
+  return isSubnavTabActive(tab, route.path);
 }
 </script>
 
 <template>
-  <nav v-if="activeCluster" class="workspace-subnav" aria-label="二级导航">
+  <nav v-if="activeCluster" class="workspace-subnav" aria-label="二级导航" data-testid="workspace-subnav">
     <RouterLink
       v-for="tab in activeCluster.tabs"
       :key="tab.to"

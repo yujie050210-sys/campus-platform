@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { getActiveApiOrigin, getDesktopApiMismatchReason, getDesktopApiStatus } from "../../api/client";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { ApiError, getActiveApiOrigin, getDesktopApiMismatchReason, getDesktopApiStatus } from "../../api/client";
 import {
   getDesktopRuntimeConfig,
   getDesktopUpdateStatus,
@@ -14,6 +15,37 @@ const auth = useAuth();
 const isDesktop = computed(() => isTauriRuntime());
 const runtimeConfig = ref<DesktopRuntimeConfig | null>(auth.desktopRuntimeConfig);
 const updateStatus = ref<DesktopUpdateStatus | null>(null);
+const resettingDemo = ref(false);
+
+async function resetDemoWorkspace() {
+  if (!auth.canDemoReset || resettingDemo.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "重置示例库将清除当前示例修改并恢复初始合成语料（不会影响个人库）。确认继续？",
+      "重置示例工作区",
+      { confirmButtonText: "确认重置", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  resettingDemo.value = true;
+  try {
+    const res = await auth.resetDemoWorkspace();
+    ElMessage.success(
+      res.replayed
+        ? `示例库重置已完成（幂等回放 · 代次 v${res.generation}）`
+        : `示例库已重置（代次 v${res.generation}）`,
+    );
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "WORKSPACE_BUSY") {
+      ElMessage.warning("示例库正忙，请稍后重试（将自动沿用同幂等键）");
+    } else {
+      ElMessage.error(err instanceof Error ? err.message : "重置示例失败");
+    }
+  } finally {
+    resettingDemo.value = false;
+  }
+}
 
 const runtimeLabel = computed(() =>
   isDesktop.value
@@ -142,8 +174,18 @@ onMounted(async () => {
       <p class="caption">本页帮助内容保存在客户端，完全离线可读。云端同步与在线 AI 服务需要联网；如需清理本机数据，可在「隐私与数据」中按范围确认执行。</p>
     </section>
 
-    <div class="row">
-      <RouterLink to="/design" class="btn btn-secondary btn-sm">查看 V4 设计系统</RouterLink>
+    <div class="row wrap">
+      <RouterLink to="/onboarding" class="btn btn-secondary btn-sm">重新打开首启引导</RouterLink>
+      <button
+        v-if="auth.canDemoReset"
+        type="button"
+        class="btn btn-quiet btn-sm"
+        :disabled="resettingDemo"
+        data-testid="settings-demo-reset-btn"
+        @click="resetDemoWorkspace"
+      >
+        {{ resettingDemo ? "正在重置示例…" : "重置示例库" }}
+      </button>
     </div>
   </section>
 </template>

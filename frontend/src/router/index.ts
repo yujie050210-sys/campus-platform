@@ -49,7 +49,13 @@ const routes: RouteRecordRaw[] = [
         path: "today",
         name: "today",
         component: () => import("../views/TodayPage.vue"),
-        meta: { title: "今日学习", rail: true, offline: true },
+        meta: { title: "今日", rail: true, offline: true },
+      },
+      {
+        path: "onboarding",
+        name: "onboarding",
+        component: () => import("../views/OnboardingPage.vue"),
+        meta: { title: "首启引导", offline: true },
       },
       {
         path: "schedule",
@@ -85,7 +91,25 @@ const routes: RouteRecordRaw[] = [
         path: "library",
         name: "library",
         component: () => import("../views/LibraryPage.vue"),
-        meta: { title: "学习资料", offline: true },
+        meta: { title: "知识库", offline: true },
+      },
+      {
+        path: "library/govern",
+        name: "library-govern",
+        component: () => import("../views/library/LibraryGovernPage.vue"),
+        meta: { title: "知识库 · 治理" },
+      },
+      {
+        path: "library/quality",
+        name: "library-quality",
+        component: () => import("../views/library/LibraryQualityPage.vue"),
+        meta: { title: "知识库 · 质量" },
+      },
+      {
+        path: "library/quality/eval-report",
+        name: "library-eval-report",
+        component: () => import("../views/library/EvalReportPage.vue"),
+        meta: { title: "评测报告（只读）", offline: true },
       },
       {
         path: "library/:docId",
@@ -97,19 +121,19 @@ const routes: RouteRecordRaw[] = [
         path: "assistant",
         name: "assistant",
         component: () => import("../views/AssistantPage.vue"),
-        meta: { title: "AI 助手", offline: true },
+        meta: { title: "助手", offline: true },
       },
       {
         path: "assistant/:id",
         name: "assistant-detail",
         component: () => import("../views/AssistantPage.vue"),
-        meta: { title: "AI 助手", offline: true },
+        meta: { title: "助手", offline: true },
       },
       {
         path: "insights",
         name: "insights",
         component: () => import("../views/InsightsPage.vue"),
-        meta: { title: "学习记录", offline: true },
+        meta: { title: "记录", offline: true },
       },
       {
         path: "graduation",
@@ -117,7 +141,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import("../views/GraduationPage.vue"),
         meta: { title: "毕业自查", rail: true, offline: true },
       },
-      // 校园办事已并入 AI 助手；保留旧链接重定向，避免书签与旧演示脚本 404
+      // 校园办事已并入助手；保留旧链接重定向，避免书签与旧演示脚本 404
       { path: "services", redirect: "/assistant" },
       {
         path: "design",
@@ -128,50 +152,83 @@ const routes: RouteRecordRaw[] = [
       {
         path: "settings",
         name: "settings-root",
-        meta: { title: "设置中心", offline: true },
+        meta: { title: "设置", offline: true },
         redirect: (to) => normalizeSettingsRedirect(to),
       },
       {
         path: "settings/:tab",
         name: "settings",
         component: () => import("../views/settings/SettingsLayout.vue"),
-        meta: { title: "设置中心", rail: false, offline: true },
+        meta: { title: "设置", rail: false, offline: true },
       },
       {
         path: "account/privacy",
         name: "privacy",
         component: () => import("../views/PrivacyPage.vue"),
-        meta: { title: "隐私设置" },
+        meta: { title: "隐私与数据" },
         beforeEnter: (to) => ({
           path: "/settings/privacy",
           query: to.query,
           replace: true,
         }),
       },
-      // 治理与质量视图：所有者兼具学习与治理能力（无角色互斥）
+      // 原独立管理端全部并入「知识库 · 治理 / 质量」；旧 /admin/* 路径保留重定向（透传 query）或直达，不留死链
       {
         path: "admin/overview",
         name: "admin-overview",
-        component: () => import("../views/admin/OverviewPage.vue"),
-        meta: { title: "知识库质量" },
+        redirect: (to) => ({
+          path: "/library/quality",
+          query: { ...to.query },
+          replace: true,
+        }),
       },
       {
         path: "admin/knowledge-gaps",
         name: "admin-knowledge-gaps",
-        component: () => import("../views/admin/KnowledgeGapsPage.vue"),
-        meta: { title: "知识缺口" },
+        redirect: (to) => {
+          const { tab, ...rest } = to.query;
+          return {
+            path: "/library/quality",
+            query: { ...rest, section: tab === "eval" ? "candidates" : "gaps" },
+            replace: true,
+          };
+        },
       },
       {
-        path: "admin/academic-rules",
-        name: "admin-academic-rules",
-        component: () => import("../views/admin/AcademicRulesPage.vue"),
-        meta: { title: "学业规则" },
+        path: "admin/feedback",
+        name: "admin-feedback",
+        redirect: (to) => ({
+          path: "/library/quality",
+          query: { ...to.query, section: "feedback" },
+          replace: true,
+        }),
       },
       {
         path: "admin/documents",
         name: "admin-documents",
-        component: () => import("../views/admin/DocumentsPage.vue"),
-        meta: { title: "知识文档" },
+        redirect: (to) => ({
+          path: "/library/govern",
+          query: { ...to.query, section: "documents" },
+          replace: true,
+        }),
+      },
+      {
+        path: "admin/tasks",
+        name: "admin-tasks",
+        redirect: (to) => ({
+          path: "/library/govern",
+          query: { ...to.query, section: "tasks" },
+          replace: true,
+        }),
+      },
+      {
+        path: "admin/academic-rules",
+        name: "admin-academic-rules",
+        redirect: (to) => ({
+          path: "/library/govern",
+          query: { ...to.query, section: "rules" },
+          replace: true,
+        }),
       },
       {
         path: "admin/documents/new",
@@ -198,12 +255,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "版本审核" },
       },
       {
-        path: "admin/tasks",
-        name: "admin-tasks",
-        component: () => import("../views/admin/TasksPage.vue"),
-        meta: { title: "构建任务" },
-      },
-      {
         path: "admin/messages",
         name: "admin-messages",
         component: () => import("../views/admin/AdminMessagesPage.vue"),
@@ -214,12 +265,6 @@ const routes: RouteRecordRaw[] = [
         name: "admin-message-detail",
         component: () => import("../views/admin/AdminMessageDetailPage.vue"),
         meta: { title: "问答详情" },
-      },
-      {
-        path: "admin/feedback",
-        name: "admin-feedback",
-        component: () => import("../views/admin/FeedbackPage.vue"),
-        meta: { title: "用户反馈" },
       },
       {
         path: "403",

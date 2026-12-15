@@ -16,14 +16,9 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolated_buses():
     from app.core import redis_bus
-    from app.auth import routes
     redis_bus._bus_singleton = None
-    routes._LOGIN_THROTTLE.reset()
-    routes._REGISTER_THROTTLE.reset()
     yield
     redis_bus._bus_singleton = None
-    routes._LOGIN_THROTTLE.reset()
-    routes._REGISTER_THROTTLE.reset()
 
 
 class FakePubSub:
@@ -165,7 +160,7 @@ def test_config_desktop_defaults(monkeypatch):
     from app.core.config import Settings
     monkeypatch.delenv('DESKTOP_ORIGINS', raising=False)
     config = Settings(_env_file=None)
-    assert config.desktop_origins_list == ['http://tauri.localhost', 'https://tauri.localhost']
+    assert config.desktop_origins_list == []
 
 
 def test_crypto_rotation_random_nonce_and_base64_columns(monkeypatch):
@@ -432,55 +427,8 @@ def test_redis_pubsub_callback_isolation_and_close():
     assert all(not worker.is_alive() for _, worker in bus._subscriptions)
 
 
-def test_redis_connection_errors_propagate_and_facade_degrades(monkeypatch):
-    import redis
-    from app.core.redis_bus import RedisBus, MemoryBus
-    from app.core.config import settings
-    from app.auth.routes import LoginThrottle, LoginPolicy
-    class Broken(FakeRedis):
-        def hgetall(self, *args):
-            raise redis.RedisError('synthetic disconnect')
-    broken = Broken()
-    bus = RedisBus(broken, 'broken')
-    with pytest.raises(redis.RedisError):
-        bus.window_hit(('ip', 'u'), window_seconds=60, now=100)
-    monkeypatch.setattr(settings, 'redis_url', 'redis://synthetic.invalid/0')
-    monkeypatch.setattr(redis.Redis, 'from_url', lambda url: broken)
-    throttle = LoginThrottle(LoginPolicy(limit=1, window_seconds=60))
-    assert throttle.blocked_for('ip', 'u') == 0
-    assert throttle.degraded and isinstance(throttle._bus, MemoryBus)
-    throttle.register_failure('ip', 'u')
-    assert throttle.blocked_for('ip', 'u') > 0
-    second = LoginThrottle(LoginPolicy(limit=1, window_seconds=60))
-    second.register_failure('other', 'u')
-    assert second.degraded and second.blocked_for('other', 'u') > 0
 
 
-def test_throttle_facades_are_independent_fixed_windows_and_datetime_cleanup(monkeypatch):
-    from app.auth import routes
-    from app.core.clock import FixedClock
-    from app.core.config import settings
-    monkeypatch.setattr(settings, 'redis_url', '')
-    fixed = FixedClock(datetime(2026, 11, 22, tzinfo=timezone.utc))
-    monkeypatch.setattr(routes, 'clock', fixed)
-    success = routes.LoginThrottle(routes.LoginPolicy(limit=1, window_seconds=60))
-    failure = routes.LoginThrottle(routes.LoginPolicy(limit=1, window_seconds=10))
-    success.register_failure('::1', 'a:b')
-    failure.register_failure('::1', 'a:b')
-    assert success._bus is not failure._bus
-    fixed.advance(seconds=10)
-    assert failure.blocked_for('::1', 'a:b') == 0
-    assert success.blocked_for('::1', 'a:b') == 50
-    assert success.blocked_for('::1:a', 'b') == 0
-    failure.reset()
-    assert success.tracked_keys == 1
-    failure.cleanup_locked(fixed.now())
-    assert success.tracked_keys == 1
-    success.cleanup_locked(fixed.now() + timedelta(seconds=50))
-    assert success.tracked_keys == 0
-    register = routes.RegisterThrottle()
-    assert register.successes._bus is not register.failures._bus
-    assert register.successes is not routes._LOGIN_THROTTLE
 
 
 def test_get_bus_both_cached_branches_use_injected_fake(monkeypatch):
@@ -504,18 +452,3 @@ def test_get_bus_both_cached_branches_use_injected_fake(monkeypatch):
     assert calls == [('redis://synthetic.invalid/0', {
         'socket_connect_timeout': 2, 'socket_timeout': 2, 'health_check_interval': 10,
     })]
-
-
-def test_redis_facade_namespaces_and_reset_are_independent(monkeypatch):
-    import redis
-    from app.auth import routes
-    from app.core.config import settings
-    monkeypatch.setattr(settings, 'redis_url', 'redis://synthetic.invalid/0')
-    fake = FakeRedis()
-    monkeypatch.setattr(redis.Redis, 'from_url', lambda url: fake)
-    first, second = routes.LoginThrottle(), routes.LoginThrottle()
-    assert first._bus._ns != second._bus._ns
-    first.register_failure('ip', 'u')
-    second.register_failure('ip', 'u')
-    first.reset()
-    assert first.tracked_keys == 0 and second.tracked_keys == 1

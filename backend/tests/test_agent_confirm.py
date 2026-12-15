@@ -20,7 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as SASession
 
 from app.agent import runtime
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.core.clock import clock
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -41,7 +42,7 @@ from app.study import service as study
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PASSWORD = "agent-confirm-password-2026"
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +57,7 @@ def _make_user(db_session, username: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     return user
@@ -73,13 +74,8 @@ def _actor(db_session, username: str) -> Actor:
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _fresh():

@@ -6,7 +6,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select, update
 
-from app.auth.service import Actor, require_actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import require_actor, hash_password
 from app.core.config import settings
 from app.db.models import (Document, DocumentChunk, DocumentVersion, PersonalWikiPage,
                            User, UserLlmSetting, WikiCompileTask)
@@ -25,7 +26,7 @@ def signed(client, db_session, monkeypatch):
     from app.knowledge import service as knowledge
     knowledge._PDF_PAGE_CACHE.clear()
     user = User(username="m3d_student", password_hash=hash_password(PASSWORD), role="student",
-                display_name="synthetic", department="synthetic", grade="2026", school_id=3442)
+                display_name="synthetic", department="synthetic", grade="2026", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
     actor = Actor(user.id, user.role, 0, user.status, user.username, user.display_name,
@@ -129,28 +130,23 @@ def test_candidate_rejects_rebound_or_reparsed_source(signed, change):
 
 
 @pytest.mark.parametrize("role", ["admin", "school_admin"])
-def test_all_new_endpoints_admin_404_and_old_student_contract_403(signed, role):
+def test_owner_capabilities_do_not_depend_on_legacy_role(signed, role):
     client, db, actor = signed
     from app.main import app
     from dataclasses import replace
     app.dependency_overrides[require_actor] = lambda: replace(actor, role=role)
-    requests = [("get", "/personal-wiki", None), ("post", "/personal-wiki", {"slug": "a", "title": "A"}),
-                ("get", "/personal-wiki/1", None), ("patch", "/personal-wiki/1", {"expected_version": 1}),
-                ("delete", "/personal-wiki/1", None), ("post", "/personal-wiki/compile", {"document_ids": [1]}),
-                ("get", "/personal-wiki/compile-tasks/1", None),
-                ("post", "/personal-wiki/1/resolve-candidate", {"expected_version": 1, "decision": "keep_mine"}),
-                ("post", "/personal-wiki/1/plan-preview", {"exam_date": "2026-12-10", "daily_minutes": 30}),
-                ("get", "/library/1/file", None), ("head", "/library/1/file", None)]
-    for method, path, body in requests:
-        response = client.request(method, API + path, **({"json": body} if body is not None else {}))
-        assert response.status_code == 404, (method, path, response.text)
-    if role == "admin":
-        assert client.get(API + "/library").status_code == 403
+    assert client.get(API + '/personal-wiki').status_code == 200
+    created = client.post(API + '/personal-wiki', json={'slug': 'owner-page', 'title': 'Owner page'})
+    assert created.status_code == 200, created.text
+    assert client.get(API + '/personal-wiki/' + str(created.json()['id'])).status_code == 200
+    assert client.get(API + '/personal-wiki/999999').status_code == 404
+    assert client.get(API + '/personal-wiki/compile-tasks/999999').status_code == 404
+    assert client.get(API + '/library').status_code == 200
 
 
 def test_cross_owner_and_campus_compile_are_uniform_404(signed):
     client, db, actor = signed
-    other = User(username="m3d_other", password_hash="synthetic", role="student")
+    other = User(username="m3d_other", password_hash="synthetic", role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(other)
     db.commit()
     foreign, _ = source(db, other.id)
@@ -390,10 +386,9 @@ def test_cookie_write_auth_still_requires_origin_and_csrf(signed):
     client, db, actor = signed
     from app.main import app
     app.dependency_overrides.pop(require_actor)
-    login = client.post(API + "/auth/login", headers={"Origin": "http://testserver"},
-                        json={"username": "m3d_student", "password": PASSWORD})
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, "m3d_student")
     assert login.status_code == 200
-    response = client.post(API + "/personal-wiki", headers={"Origin": "http://testserver"},
+    response = client.post(API + "/personal-wiki", headers={"Origin": "http://127.0.0.1:8000"},
                            json={"slug": "csrf-required", "title": "Synthetic"})
     assert response.status_code == 403 and response.json()["code"] == "CSRF_INVALID"
     response = client.post(API + "/personal-wiki", headers={"Origin": "https://external.invalid"},
@@ -432,7 +427,7 @@ def test_other_student_cannot_read_or_mutate_wiki_task_plan_or_pdf(signed):
     client, db, actor = signed
     doc, version, page = compiled_page(client, db, actor)
     task = db.scalar(select(WikiCompileTask).where(WikiCompileTask.owner_id == actor.user_id))
-    other = User(username="m3d_idor_student", password_hash="synthetic", role="student")
+    other = User(username="m3d_idor_student", password_hash="synthetic", role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db.add(other)
     db.commit()
     app.dependency_overrides[require_actor] = lambda: replace(actor, user_id=other.id)

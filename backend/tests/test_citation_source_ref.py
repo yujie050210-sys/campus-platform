@@ -9,7 +9,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import make_transient_to_detached
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.conversations import service as conversations
 from app.core.clock import clock
 from app.db.models import (
@@ -86,16 +87,8 @@ def _actor(user):
 
 
 def _login(client, user):
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": user.username, "password": PASSWORD},
-        headers={"Origin": "http://testserver"},
-    )
-    assert response.status_code == 200, response.text
-    return {
-        "Origin": "http://testserver",
-        "X-CSRF-Token": response.json()["csrf_token"],
-    }
+    from tests.owner_support import login_headers
+    return login_headers(client, user)
 
 
 def _citation_values(message_id, version_id, chunk_id):
@@ -138,7 +131,7 @@ def citation_record(db_session, monkeypatch):
             department="合成学院",
             grade="2026级",
             status="active",
-        )
+         school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
         for username in ("b12-citation-owner", "b12-citation-other")
     ]
     db_session.add_all(users)

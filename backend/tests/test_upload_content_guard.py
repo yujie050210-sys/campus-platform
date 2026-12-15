@@ -18,7 +18,7 @@ from app.db.models import Document, DocumentChunk, DocumentVersion, IngestionTas
 from app.db.seed import seed_demo_data
 
 API = "/api/v1"
-BROWSER = "http://testserver"
+BROWSER = "http://127.0.0.1:8000"
 PASSWORD = "b08-general-upload-password-2026"
 
 HTML_DOC = b"<!DOCTYPE html>\n<html><head><title>school</title></head><body>secret</body></html>"
@@ -41,7 +41,7 @@ def _account(username: str, role: str) -> User:
         department="人工智能学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
 
 
 def _add_accounts(db, *users: User) -> None:
@@ -50,13 +50,8 @@ def _add_accounts(db, *users: User) -> None:
 
 
 def _login(client, username: str) -> dict[str, str]:
-    response = client.post(
-        f"{API}/auth/login",
-        json={"username": username, "password": PASSWORD},
-        headers={"Origin": BROWSER},
-    )
-    assert response.status_code == 200, response.text
-    return {"Origin": BROWSER, "X-CSRF-Token": response.json()["csrf_token"]}
+    from tests.owner_support import login_headers
+    return login_headers(client, username)
 
 
 def _upload(client, headers, filename: str, content: bytes, *, title: str = "通用资料") -> object:
@@ -485,23 +480,22 @@ def test_c8_guard_rejections_leave_zero_residue(
 # ---------------------------------------------------------------------------
 # c9：种子导入不受影响
 # ---------------------------------------------------------------------------
-def test_c9_seed_demo_data_imports_all_documents(db_session):
-    assert int(db_session.scalar(select(func.count()).select_from(User)) or 0) == 0
-    seed_demo_data()
+def test_c9_seed_demo_data_is_single_owner_and_idempotent(db_session):
+    from app.auth.workspace import initialize_owner
+    owner = initialize_owner(db_session, 'demo', allow_create=True)
+    seed_demo_data(db_session)
+    first = int(db_session.scalar(select(func.count()).select_from(Document)) or 0)
+    seed_demo_data(db_session)
     db_session.expire_all()
 
     documents = db_session.scalars(select(Document).order_by(Document.id)).all()
     versions = db_session.scalars(select(DocumentVersion).order_by(DocumentVersion.id)).all()
-    assert len(documents) == 7
-    assert len(versions) == 8
-    assert sum(1 for document in documents if document.scope == "campus") == 6
-    assert sum(1 for document in documents if document.scope == "personal") == 1
-    assert sum(1 for version in versions if version.document_id in {
-        document.id for document in documents if document.scope == "campus"
-    }) == 7
+    assert first == len(documents) == len(versions) == 3
+    assert all(document.scope == "campus" and document.is_demo for document in documents)
+    assert all(version.is_demo and version.uploaded_by == owner.owner_id for version in versions)
 
     for version in versions:
-        assert version.build_state == "succeeded", (version.id, version.error_message)
+        assert version.build_state == "ready", (version.id, version.error_message)
         assert version.chunk_count > 0, version.id
         actual_chunks = int(
             db_session.scalar(

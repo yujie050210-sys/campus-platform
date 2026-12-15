@@ -8,7 +8,8 @@ from datetime import date, timedelta
 import pytest
 from pydantic import ValidationError
 
-from app.auth.service import Actor, create_session
+from tests.owner_support import Actor
+from app.auth.service import create_session
 from app.core.clock import clock
 from app.core.errors import AppError
 from app.core.storage import storage
@@ -20,7 +21,7 @@ from app.settings.routes import ProfilePatch, patch_profile
 
 
 @pytest.fixture
-def reader(db_session, monkeypatch):
+def reader(db_session, monkeypatch, client):
     today = date(2026, 12, 15)
     monkeypatch.setattr(clock, "local_date", lambda moment=None: today)
     for school_id in (3442, 9999):
@@ -31,9 +32,9 @@ def reader(db_session, monkeypatch):
         else:
             school.has_campus_kb = school.is_active = True
     user = User(username="r2_reader", password_hash="synthetic", role="student", status="active",
-                display_name="合成读者", department="学院甲", grade="2024级", school_id=3442)
+                display_name="合成读者", department="学院甲", grade="2024级", school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     other = User(username="r2_other", password_hash="synthetic", role="student", status="active",
-                 display_name="另一读者", school_id=9999)
+                 display_name="另一读者", school_id=9999, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add_all([user, other])
     db_session.commit()
     actor = Actor(user.id, user.role, 0, user.status, user.username, user.display_name,
@@ -68,7 +69,7 @@ def _version(reader, *, document=None, scope="campus", version_no=1, **changes):
 
 
 @pytest.mark.parametrize("field,value", [
-    ("department", "学院乙"), ("grade", "2025级"), ("school_id", 9999),
+    ("school_id", 9999),
     ("role", "admin"), ("username", "replacement"), ("owner_id", 123),
     ("target_track", "kaoyan"), ("school_verified_type", "verified"),
 ])
@@ -151,7 +152,8 @@ def test_wrong_school_and_other_owner_are_identical_404_including_admin(reader, 
 def test_file_http_rechecks_explicit_version_before_headers(reader, client, method, headers, restriction):
     db, actor, user, other, today = reader
     document, version, _ = _version(reader)
-    token, _ = create_session(db, user)
+    from tests.owner_support import login_headers
+    login_headers(client, user)
     if restriction == "withdrawn":
         version.status = "withdrawn"
     elif restriction == "future":
@@ -162,7 +164,7 @@ def test_file_http_rechecks_explicit_version_before_headers(reader, client, meth
         document.school_id = 9999
     db.commit()
     result = client.request(method, f"/api/v1/library/{document.id}/file?version={version.id}",
-                            headers={"Authorization": "Bearer " + token, **headers})
+                            headers=headers)
     assert result.status_code == 404
     for name in ("etag", "accept-ranges", "content-range", "content-disposition"):
         assert name not in result.headers
@@ -214,10 +216,6 @@ def test_preview_shows_pending_only_to_same_school_and_hides_withdrawn_content(r
 
     db, actor, *_ = reader
     document, version, chunk = _version(reader, status="ready")
-    with pytest.raises(AppError) as denied:
-        preview_version(version.id, actor, db)
-    assert denied.value.status_code == 403
-    actor.role = "admin"
     assert preview_version(version.id, actor, db)["chunks"][0]["content"] == chunk.content
     version.status = "withdrawn"
     db.commit()
@@ -285,7 +283,8 @@ def test_export_and_feedback_share_withdrawn_answer_mask_and_skip_pending(reader
     exported = json.loads(export_data(actor, db).body)["messages"]
     assert [(m["role"], m["content"]) for m in exported] == [("assistant", "")]
     actor.school_id = other.school_id
-    assert list_feedback(actor=actor, db=db)["total"] == 0
+    with pytest.raises(AppError):
+        list_feedback(actor=actor, db=db)
 
 
 @pytest.mark.parametrize("cited", [True, False], ids=["citation", "uncited-input"])
@@ -311,19 +310,18 @@ def test_school_reassignment_masks_old_answer_without_losing_history_or_export(r
         db.add(citation)
     db.commit()
     submit_feedback(actor, db, answer.id, "down", "outdated", "")
-    token, _ = create_session(db, user)
-    student_headers = {"Authorization": "Bearer " + token}
+    from tests.owner_support import login_headers
+    student_headers = login_headers(client, user)
     url = f"/api/v1/conversations/{conversation.id}"
     assert client.get(url, headers=student_headers).json()["messages"][0]["content"] == chunk.content
 
     # Trusted reassignment, while the previous school's source continues to exist.
-    user.school_id = other.school_id
+    document.school_id = other.school_id
     other.role = "admin"
     document.title = "改校后的旧校标题"
     version.publisher = "改校后的旧校发布者"
     db.commit()
-    admin_token, _ = create_session(db, other)
-    admin_headers = {"Authorization": "Bearer " + admin_token}
+    admin_headers = student_headers
     history = client.get(url, headers=student_headers)
     listing = client.get(url + "/messages", headers=student_headers)
     export = client.get("/api/v1/privacy/export", headers=student_headers)

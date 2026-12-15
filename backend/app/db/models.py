@@ -55,6 +55,9 @@ class User(Base):
     school_verified_type: Mapped[str] = mapped_column(String(24), nullable=False, server_default="self_selected")
     school_changed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     target_track: Mapped[str] = mapped_column(String(24), nullable=False, server_default="")
+    workspace_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    workspace_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
+    workspace_is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
 
 
 class UserSession(Base):
@@ -185,7 +188,7 @@ class FocusInterval(Base):
 
 class DailyCheckin(Base):
     __tablename__ = "daily_checkin"
-    __table_args__ = (UniqueConstraint("user_id", "local_date", name="uq_checkin_user_day"),)
+    __table_args__ = (UniqueConstraint("user_id", "local_date", name="uq_checkin_user_day"), CheckConstraint("share_note = false", name="ck_daily_checkin_private"))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
@@ -394,71 +397,14 @@ class AgentAction(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
-class ChatRoom(Base):
-    __tablename__ = "chat_room"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(80), default="学习交流室")
-    description: Mapped[str] = mapped_column(String(200), default="")
-    is_open: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_seq: Mapped[int] = mapped_column(Integer, default=0)
-
-    school_id: Mapped[int | None] = mapped_column(ForeignKey("school.id", ondelete="SET NULL"), nullable=True, index=True)
-    room_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="campus")
 
 
-class ChatMessage(Base):
-    __tablename__ = "chat_message"
-    __table_args__ = (
-        UniqueConstraint("sender_id", "room_id", "client_message_id", name="uq_chat_client_msg"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    room_id: Mapped[int] = mapped_column(ForeignKey("chat_room.id", ondelete="CASCADE"), index=True)
-    sender_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
-    client_message_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    content: Mapped[str] = mapped_column(String(2000), nullable=False)
-    reply_to_id: Mapped[int | None] = mapped_column(ForeignKey("chat_message.id", ondelete="SET NULL"))
-    room_seq: Mapped[int] = mapped_column(Integer, default=0)
-    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
-    hidden_reason: Mapped[str] = mapped_column(String(200), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
-class RoomEvent(Base):
-    __tablename__ = "room_event"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    room_id: Mapped[int] = mapped_column(ForeignKey("chat_room.id", ondelete="CASCADE"), index=True)
-    seq: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    message_id: Mapped[int | None] = mapped_column(ForeignKey("chat_message.id", ondelete="SET NULL"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
-class ChatReport(Base):
-    __tablename__ = "chat_report"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    message_id: Mapped[int] = mapped_column(ForeignKey("chat_message.id", ondelete="CASCADE"), index=True)
-    reporter_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"))
-    reason: Mapped[str] = mapped_column(String(300), default="")
-    status: Mapped[str] = mapped_column(String(16), default="pending")
-    handler_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
-    resolution: Mapped[str] = mapped_column(String(300), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
-class ChatRestriction(Base):
-    __tablename__ = "chat_restriction"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
-    reason: Mapped[str] = mapped_column(String(300), default="")
-    until: Mapped[datetime | None] = mapped_column(DateTime)
-    created_by: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditLog(Base):
@@ -837,7 +783,7 @@ class RetrievalTicketUse(Base):
 class UserNotification(Base):
     __tablename__ = "user_notification"
     __table_args__ = (
-        CheckConstraint("kind IN ('ddl_due','class_soon','community_reply','campus_doc','system')",
+        CheckConstraint("kind IN ('ddl_due','class_soon','campus_doc','system')",
                         name="ck_user_notification_kind"),
         UniqueConstraint("user_id", "dedup_key", name="uq_user_notification_dedup"),
         Index("ix_user_notification_user_read_id", "user_id", "is_read", "id"),
@@ -939,27 +885,6 @@ class WikiCompileTask(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
 
 
-class FeedShare(Base):
-    __tablename__ = "feed_share"
-    __table_args__ = (
-        CheckConstraint("scope IN ('campus','national')", name="ck_feed_share_scope"),
-        UniqueConstraint("message_id", name="uq_feed_share_message"),
-        UniqueConstraint("owner_id", "checkin_id", "scope", "share_version", name="uq_feed_share_owner_checkin_ver"),
-        Index("ix_feed_share_active_unique", "owner_id", "checkin_id", "scope", unique=True,
-              sqlite_where=text("retracted_at IS NULL AND hidden_at IS NULL AND checkin_id IS NOT NULL"),
-              postgresql_where=text("retracted_at IS NULL AND hidden_at IS NULL AND checkin_id IS NOT NULL")),
-        Index("ix_feed_share_owner_active", "owner_id", "retracted_at", "hidden_at"),
-    )
-    id: Mapped[int] = mapped_column(Integer, Identity(always=False), primary_key=True)
-    message_id: Mapped[int] = mapped_column(ForeignKey("chat_message.id", ondelete="CASCADE"), nullable=False)
-    checkin_id: Mapped[int | None] = mapped_column(ForeignKey("daily_checkin.id", ondelete="SET NULL"), nullable=True)
-    owner_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), nullable=False)
-    scope: Mapped[str] = mapped_column(String(16), nullable=False)
-    share_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
-    anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
-    retracted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    hidden_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, server_default=text("CURRENT_TIMESTAMP"))
 
 
 class CitationClickLog(Base):
@@ -1030,10 +955,3 @@ class EvalCandidate(Base):
 
 
 # Module-level registration preserves every approved existing ORM class AST.
-Index("uq_chat_message_room_seq", ChatMessage.room_id, ChatMessage.room_seq, unique=True)
-Index("uq_room_event_room_seq", RoomEvent.room_id, RoomEvent.seq, unique=True)
-Index("uq_chat_room_school_kind", ChatRoom.school_id, ChatRoom.room_kind, unique=True,
-      sqlite_where=text("school_id IS NOT NULL"), postgresql_where=text("school_id IS NOT NULL"))
-Index("uq_chat_room_national_kind", ChatRoom.room_kind, unique=True,
-      sqlite_where=text("school_id IS NULL AND room_kind IN ('national','national_feed')"),
-      postgresql_where=text("school_id IS NULL AND room_kind IN ('national','national_feed')"))

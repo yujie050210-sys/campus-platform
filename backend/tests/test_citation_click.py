@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
-from app.auth.service import Actor, hash_password
+from tests.owner_support import Actor
+from app.auth.service import hash_password
 from app.conversations import service as conversations
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -27,7 +28,7 @@ PASSWORD = "m4b2-synthetic-citation-password"
 @pytest.fixture
 def scene(db_session):
     users = [User(username=f"m4b2-click-{name}", password_hash=hash_password(PASSWORD),
-                  role="student", school_id=3442) for name in ("owner", "other")]
+                  role="student", school_id=3442, workspace_id=str(__import__('uuid').uuid4())) for name in ("owner", "other")]
     db_session.add_all(users)
     db_session.flush()
     owner, other = users
@@ -71,8 +72,7 @@ def _assert_metrics(metrics, *, executed, count, reason=None):
 
 
 def test_http_source_open_is_deduplicated_and_listing_does_not_count(client, db_session, scene):
-    login = client.post("/api/v1/auth/login", json={"username": scene.owner.username, "password": PASSWORD},
-                        headers={"Origin": "http://testserver"})
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, scene.owner.username)
     assert login.status_code == 200
     for _ in range(2):
         assert client.get(f"/api/v1/conversations/{scene.conversation.id}/messages").status_code == 200
@@ -97,7 +97,9 @@ def test_inaccessible_source_has_no_click_or_quote(db_session, scene, blocked):
     elif blocked == "pending":
         db_session.get(Message, scene.citation.message_id).role = "rag_pending"
     else:
-        actor.school_id = 1
+        db_session.add(School(id=999999, code="SYNTHETIC-OTHER", name="Other synthetic school"))
+        db_session.flush()
+        scene.document.school_id = 999999
     db_session.commit()
     with pytest.raises(AppError) as error:
         knowledge.get_source(actor, db_session, scene.citation.id)

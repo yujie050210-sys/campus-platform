@@ -26,7 +26,7 @@ from app.db.models import (
 )
 
 API = "/api/v1/academics/imports"
-ORIGIN = "http://testserver"
+ORIGIN = "http://127.0.0.1:8000"
 TERM = "2025-2026-1"
 PASSWORD = "b09-grid-synthetic-password"
 GRID_HEADER = ["节次", "周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -53,14 +53,10 @@ def grid_actor(client, db_session):
         department="测试学院",
         grade="2023级",
         status="active",
-    )
+     school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
     db_session.add(user)
     db_session.commit()
-    login = client.post(
-        "/api/v1/auth/login",
-        json={"username": user.username, "password": PASSWORD},
-        headers={"Origin": ORIGIN},
-    )
+    login = __import__('tests.owner_support', fromlist=['launch_response']).launch_response(client, user.username)
     assert login.status_code == 200, login.text
     return user, {"Origin": ORIGIN, "X-CSRF-Token": login.json()["csrf_token"]}
 

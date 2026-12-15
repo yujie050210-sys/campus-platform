@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal
 from app.core.config import settings
 from app.core.errors import AppError
-from app.auth.service import Actor
+from tests.owner_support import Actor
 from app.db.models import User, Conversation, UserLlmSetting, Message, MessageCitation, RetrievalTicketUse, RetrievalRecord
 from app.conversations import service as S
 from app.rag import tickets
@@ -19,7 +19,7 @@ from tests.test_m2b_retrieval import corpus
 def scene(monkeypatch):
     monkeypatch.setattr(settings,"llm_key_master_secret","v1:"+base64.b64encode(b"m"*32).decode())
     with SessionLocal() as db:
-        u=User(username="m2b",password_hash="unused",role="student",school_id=3442)
+        u=User(username="m2b",password_hash="unused",role="student",school_id=3442, workspace_id=str(__import__('uuid').uuid4()))
         db.add(u);db.flush()
         conv=Conversation(user_id=u.id,scope="campus")
         db.add(conv);db.add(UserLlmSetting(user_id=u.id,mode="local_gateway"));db.commit()

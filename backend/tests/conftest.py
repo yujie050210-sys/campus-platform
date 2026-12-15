@@ -112,7 +112,7 @@ def _bootstrap() -> None:
         DEMO_MODE="false",
         MODEL_PROVIDER="mock",
         FRONTEND_DIST=str(_paths["frontend"]),
-        ALLOWED_ORIGINS="http://testserver",
+        ALLOWED_ORIGINS="http://127.0.0.1:8000",
     )
     if BACKEND_DIR.as_posix() not in sys.path:
         sys.path.insert(0, BACKEND_DIR.as_posix())
@@ -142,6 +142,8 @@ def _bootstrap() -> None:
     from app.core.db import engine  # noqa: F401
 
     _db_imported = True
+    from app import main as app_main
+    app_main.app = app_main.create_app(startup_context={'port': 8000, 'testing': True, 'allow_create': True, 'demo': False})
     _bootstrapped = True
 
 
@@ -283,11 +285,49 @@ def client():
     from fastapi.testclient import TestClient
 
     from app.main import app
-
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url='http://127.0.0.1:8000', headers={'Origin': 'http://127.0.0.1:8000'}) as test_client:
         _clients.append(test_client)
         yield test_client
     test_client.close()
+
+
+def owner_session(client):
+    """Test-only launcher: exercise the real ticket exchange and bind request context."""
+    from app.core.db import SessionLocal
+    from app.auth.workspace import verify_binding
+    with SessionLocal() as db:
+        owner = verify_binding(db, client.app.state.binding)
+        generation = owner.workspace_generation
+    ticket = client.app.state.tickets.issue(client.app.state.binding.workspace_id, generation)
+    response = client.post('/api/v1/system/session', json={'ticket': ticket})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    client.headers.update({'X-CSRF-Token': body['csrf_token'], 'X-Workspace-Id': body['workspace_id'],
+                           'X-Workspace-Generation': str(body['generation'])})
+    return body
+
+
+@pytest.fixture
+def owner_headers(client):
+    body = owner_session(client)
+    return {'X-CSRF-Token': body['csrf_token'], 'X-Workspace-Id': body['workspace_id'],
+            'X-Workspace-Generation': str(body['generation'])}
+
+
+@pytest.fixture
+def demo_client():
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    app = create_app(startup_context={'port': 8001, 'testing': True, 'allow_create': True, 'demo': True})
+    with TestClient(app, base_url='http://127.0.0.1:8001', headers={'Origin': 'http://127.0.0.1:8001'}) as test_client:
+        _clients.append(test_client)
+        yield test_client
+
+
+@pytest.fixture(autouse=True)
+def reset_local_request_quotas():
+    from app.system.routes import ticket_limiter
+    ticket_limiter.reset()
 
 
 @pytest.fixture(autouse=True)
