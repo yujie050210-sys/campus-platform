@@ -19,6 +19,21 @@ import { uuidv7 } from "./uuidv7";
 import { bumpAuthSessionGen, getAuthSessionGen, installAuthFetchGuard } from "./network";
 
 export const DB_NAME_PREFIX = "campus_local_u";
+export const WORKSPACE_DB_NAME_PREFIX = "campus_local_w_";
+
+export interface WorkspaceDbScope {
+  workspaceId?: string;
+  generation?: number;
+}
+
+export function buildLocalDbName(userId: number, scope?: WorkspaceDbScope): string {
+  const wsId = scope?.workspaceId?.trim() || "";
+  const gen = scope?.generation;
+  if (wsId && typeof gen === "number" && Number.isInteger(gen) && gen > 0) {
+    return `${WORKSPACE_DB_NAME_PREFIX}${wsId}_g${gen}_u${userId}`;
+  }
+  return `${DB_NAME_PREFIX}${userId}`;
+}
 
 export class CampusLocalDB extends Dexie {
   study_plans!: Table<LocalStudyPlan, string>;
@@ -35,10 +50,17 @@ export class CampusLocalDB extends Dexie {
   offline_pdf_blobs!: Table<OfflinePdfBlob, string>;
 
   readonly ownerUserId: number;
+  readonly workspaceId: string;
+  readonly workspaceGeneration: number;
 
-  constructor(userId: number) {
-    super(`${DB_NAME_PREFIX}${userId}`);
+  constructor(userId: number, scope?: WorkspaceDbScope) {
+    super(buildLocalDbName(userId, scope));
     this.ownerUserId = userId;
+    this.workspaceId = scope?.workspaceId?.trim() || "";
+    this.workspaceGeneration =
+      typeof scope?.generation === "number" && Number.isInteger(scope.generation) && scope.generation > 0
+        ? scope.generation
+        : 0;
     // Exact frozen v5 §2.2 stores() definition — do not alter table names, keys, or indexes.
     this.version(1).stores({
       // 1–5：对应后端 /sync/push & /sync/pull 五类可写实体
@@ -98,6 +120,7 @@ class StaleOpenAbortError extends Error {
 let activeDb: CampusLocalDB | null = null;
 let activeUserId: number | null = null;
 let lastOpenedUserId: number | null = null;
+let lastOpenedDbName: string | null = null;
 let runtimeAuthEpoch = 1;
 const inFlightOpens = new Map<string, InFlightOpenEntry>();
 const dbCacheInvalidators = new Set<() => void>();
@@ -225,7 +248,12 @@ async function ensureMetaDefaultsInTx(
 
 export async function openUserDb(
   userId: number,
-  options: { bumpPersistedEpoch?: boolean; expectedAuthSessionGen?: number } = {},
+  options: {
+    bumpPersistedEpoch?: boolean;
+    expectedAuthSessionGen?: number;
+    workspaceId?: string;
+    generation?: number;
+  } = {},
 ): Promise<CampusLocalDB | null> {
   installAuthFetchGuard();
   if (!hasIndexedDB()) return null;
@@ -233,13 +261,23 @@ export async function openUserDb(
   if (explicitGen !== undefined && getAuthSessionGen() !== explicitGen) {
     return null;
   }
+  const scope: WorkspaceDbScope = {
+    workspaceId: options.workspaceId,
+    generation: options.generation,
+  };
+  const targetDbName = buildLocalDbName(userId, scope);
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
     if (explicitGen !== undefined && getAuthSessionGen() !== explicitGen) {
       return null;
     }
 
-    if (activeDb && activeDb.ownerUserId === userId && activeDb.isOpen()) {
+    if (
+      activeDb &&
+      activeDb.ownerUserId === userId &&
+      activeDb.name === targetDbName &&
+      activeDb.isOpen()
+    ) {
       const targetDb = activeDb;
       const checkGen = explicitGen ?? getAuthSessionGen();
       if (options.bumpPersistedEpoch) {
@@ -273,19 +311,21 @@ export async function openUserDb(
       }
       activeUserId = userId;
       lastOpenedUserId = userId;
+      lastOpenedDbName = targetDbName;
       return targetDb;
     }
 
     const prevUserId = activeUserId;
     const switchedUser = Boolean(
-      (activeDb && activeDb.ownerUserId !== userId) ||
-        (lastOpenedUserId !== null && lastOpenedUserId !== userId),
+      (activeDb && (activeDb.ownerUserId !== userId || activeDb.name !== targetDbName)) ||
+        (lastOpenedUserId !== null && lastOpenedUserId !== userId) ||
+        (lastOpenedDbName !== null && lastOpenedDbName !== targetDbName),
     );
     if (attempt === 0 && switchedUser && explicitGen === undefined) {
       bumpAuthSessionGen();
     }
     const guardGen = explicitGen ?? getAuthSessionGen();
-    const openKey = `${userId}:${guardGen}`;
+    const openKey = `${targetDbName}:${guardGen}`;
 
     const existing = inFlightOpens.get(openKey);
     if (existing) {
@@ -305,7 +345,7 @@ export async function openUserDb(
       return opened;
     }
 
-    if (activeDb && activeDb.ownerUserId !== userId) {
+    if (activeDb && (activeDb.ownerUserId !== userId || activeDb.name !== targetDbName)) {
       await closeActiveUserDb({
         bumpEpoch: true,
         clearReadOnlyCachesIfOutboxEmpty: false,
@@ -319,7 +359,7 @@ export async function openUserDb(
 
     const shouldBumpPersisted = Boolean(options.bumpPersistedEpoch || switchedUser);
     const run = (async () => {
-      const db = new CampusLocalDB(userId);
+      const db = new CampusLocalDB(userId, scope);
       await db.open();
       if (getAuthSessionGen() !== guardGen) {
         try {
@@ -363,6 +403,7 @@ export async function openUserDb(
       activeDb = db;
       activeUserId = userId;
       lastOpenedUserId = userId;
+      lastOpenedDbName = targetDbName;
       runtimeAuthEpoch = Math.max(runtimeAuthEpoch, persistedEpoch);
       return db;
     })();
@@ -526,13 +567,22 @@ export async function getConflicts(db: CampusLocalDB): Promise<ConflictRecord[]>
   return Array.isArray(row?.value) ? (row.value as ConflictRecord[]) : [];
 }
 
-/** Count pending/reconciling ops for a specific user DB without mutating activeDb if unopened. */
-export async function countPendingOpsForUser(userId: number): Promise<number> {
+/** Count pending/reconciling ops for a specific user/workspace DB without mutating activeDb if unopened. */
+export async function countPendingOpsForUser(
+  userId: number,
+  scope?: WorkspaceDbScope,
+): Promise<number> {
   if (!hasIndexedDB()) return 0;
-  if (activeDb && activeDb.ownerUserId === userId && activeDb.isOpen()) {
+  const targetDbName = buildLocalDbName(userId, scope);
+  if (
+    activeDb &&
+    activeDb.ownerUserId === userId &&
+    activeDb.name === targetDbName &&
+    activeDb.isOpen()
+  ) {
     return activeDb.sync_outbox.where("status").anyOf(["pending", "reconciling"]).count();
   }
-  const temp = new CampusLocalDB(userId);
+  const temp = new CampusLocalDB(userId, scope);
   try {
     await temp.open();
     return await temp.sync_outbox.where("status").anyOf(["pending", "reconciling"]).count();

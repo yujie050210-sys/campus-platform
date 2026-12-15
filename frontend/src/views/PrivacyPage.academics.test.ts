@@ -20,7 +20,6 @@ import PrivacyPage from "./PrivacyPage.vue";
 import { api, setCsrf } from "../api/client";
 import { useAuth } from "../stores/auth";
 
-const PASSWORD = "synthetic-privacy-password-2026";
 const TERM = "2026-2027-1";
 
 interface SimulatedBatch {
@@ -44,6 +43,7 @@ interface RecordedRequest {
 class StatefulPrivacyAcademicsBackend {
   nextBatchId = 100;
   revision = 0;
+  generation = 1;
   batches = new Map<number, SimulatedBatch>();
   courseMeetings: Record<string, unknown>[] = [];
   gradeAttempts: Record<string, unknown>[] = [];
@@ -71,14 +71,33 @@ class StatefulPrivacyAcademicsBackend {
       });
     };
 
-    if (method === "GET" && path === "/api/v1/auth/me") {
+    if (method === "GET" && path === "/api/v1/system/bootstrap") {
       return respond(200, {
-        id: 1,
-        username: "synthetic-student",
-        display_name: "合成学生",
-        department: "计算机学院",
-        grade: "2023",
-        role: "student",
+        auth_mode: "local",
+        workspace_id: "ws-privacy-test",
+        generation: this.generation,
+        owner_id: 1,
+        is_demo: false,
+        profile: {
+          display_name: "合成学生",
+          department: "计算机学院",
+          grade: "2023级",
+          major: "",
+          graduation_year: null,
+          school_id: 3442,
+          school_name: "重庆文理学院",
+        },
+        capabilities: {
+          study: true,
+          govern: true,
+          sync: false,
+          demo_reset: false,
+          desktop_gateway: false,
+        },
+        generation_model: { provider: "mock", model: "mock-extractive-v1" },
+        embedding_model: { provider: "hash", model: "mock-hash-bigram-v1", dimension: 256 },
+        csrf_token: "csrf-synthetic-token",
+        expires_at: "2026-12-16T04:00:00Z",
       });
     }
 
@@ -196,11 +215,19 @@ class StatefulPrivacyAcademicsBackend {
     }
 
     if (method === "POST" && path === "/api/v1/privacy/delete-request") {
-      if (body?.password !== PASSWORD) {
+      if ("password" in (body || {}) || "delete_account" in (body || {})) {
         return respond(422, {
-          code: "PASSWORD_INVALID",
-          message: "密码不正确，未执行任何清理",
-          request_id: "req-pwd-invalid",
+          code: "VALIDATION_ERROR",
+          message: "不允许传入 password 或 delete_account",
+          request_id: "req-extra-field",
+          detail: {},
+        });
+      }
+      if (body?.confirm !== true) {
+        return respond(422, {
+          code: "CONFIRM_REQUIRED",
+          message: "必须显式确认清理",
+          request_id: "req-confirm",
           detail: {},
         });
       }
@@ -218,12 +245,14 @@ class StatefulPrivacyAcademicsBackend {
         this.gradeAttempts = [];
         this.batches.clear();
       }
+      this.generation += 1;
       return respond(200, {
         ok: true,
         scopes: [...scopes].sort(),
         removed,
         failed_files: 0,
-        note: "聊天室内已发送给其他人的消息按治理规则保留，不在本次清理范围内。",
+        generation: this.generation,
+        note: "已保留本机所有者绑定；软删及历史备份副本不被物理擦除。",
       });
     }
 
@@ -244,13 +273,12 @@ async function mountPrivacyPage() {
   const pinia = createPinia();
   setActivePinia(pinia);
   const auth = useAuth(pinia);
-  await auth.fetchMe();
+  await auth.bootstrap();
 
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: "/", component: PrivacyPage },
-      { path: "/account/password", component: { template: "<div />" } },
     ],
   });
   await router.push("/");
@@ -343,8 +371,12 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     for (const check of scopeChecks) {
       expect((check.element as HTMLInputElement).checked).toBe(true);
     }
-    expect(page.text()).toContain("我的课表、成绩与学业导入暂存记录");
+    expect(page.find('input[type="password"]').exists()).toBe(false);
+    expect(page.text()).toContain("学业与课表数据（academics）");
     expect(page.text()).toContain("课表与成绩事实记录");
+    expect(page.text()).toContain("个人 Wiki");
+    expect(page.text()).toContain("个人模型配置");
+    expect(page.text()).toContain("历史兼容目标");
   });
 
   it("leaves academic facts, batches, payloads, export, and pending batches intact when 'academics' is unchecked", async () => {
@@ -357,7 +389,6 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     await academicsCheck.setValue(false);
     expect((academicsCheck.element as HTMLInputElement).checked).toBe(false);
 
-    await page.find('input[type="password"]').setValue(PASSWORD);
     await page.findAll('input[type="checkbox"]')[4].setValue(true);
 
     const beforeReqCount = backend.requests.length;
@@ -368,15 +399,14 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     expect(delReq).toBeDefined();
     expect(delReq!.status).toBe(200);
     expect(delReq!.body).toEqual({
-      password: PASSWORD,
       confirm: true,
       scopes: ["personal_documents", "conversations", "study"],
     });
 
     // 页面回显三范围计数与 academics 本次未选择
     const resultText = page.find(".delete-result").text();
-    expect(resultText).toContain("个人资料文件与检索片段（personal_documents）");
-    expect(resultText).toContain("问答会话与消息（conversations）");
+    expect(resultText).toContain("个人资料与 Wiki（personal_documents）");
+    expect(resultText).toContain("问答会话与模型配置（conversations）");
     expect(resultText).toContain("学习计划、任务、专注与打卡（study）");
     expect(resultText).toContain("学业数据（academics）");
     expect(resultText).toContain("本次未选择（未清理）");
@@ -407,9 +437,8 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     const beforeExport = await api<{ grade_attempts: { course_name: string }[] }>("/privacy/export");
     expect(beforeExport.grade_attempts.map((g) => g.course_name)).toEqual(["高等代数-闭环清理"]);
 
-    // 2. 通过真实 PrivacyPage 默认全选（含 academics）执行清理
+    // 2. 通过真实 PrivacyPage 默认全选（含 academics）执行清理（无口令）
     const page = await mountPrivacyPage();
-    await page.find('input[type="password"]').setValue(PASSWORD);
     await page.findAll('input[type="checkbox"]')[4].setValue(true);
 
     const beforeReqCount = backend.requests.length;
@@ -420,7 +449,6 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     expect(delReq).toBeDefined();
     expect(delReq!.status).toBe(200);
     expect(delReq!.body).toEqual({
-      password: PASSWORD,
       confirm: true,
       scopes: ["personal_documents", "conversations", "study", "academics"],
     });

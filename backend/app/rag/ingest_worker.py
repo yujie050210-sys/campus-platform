@@ -41,7 +41,9 @@ async def ingest_document_version(ctx: dict, task_id: int) -> dict:
         except Exception as exc:
             db.rollback()
             permanent = isinstance(exc, FileNotFoundError) or isinstance(exc, AppError) and exc.code in (
-                "OCR_REQUIRED", "EMPTY_DOCUMENT", "UNSUPPORTED_TYPE", "INVALID_VERSION_STATE")
+                "OCR_REQUIRED", "EMPTY_DOCUMENT", "UNSUPPORTED_TYPE", "INVALID_VERSION_STATE",
+                "DOCUMENT_INCOMPLETE", "PDF_PAGE_LIMIT_EXCEEDED", "DOCX_ZIP_BUDGET_EXCEEDED",
+                "DOCUMENT_TEXT_BUDGET_EXCEEDED", "DOCUMENT_PARSE_TIMEOUT", "DOCUMENT_PARSE_FAILED")
             code = exc.code if isinstance(exc, AppError) else type(exc).__name__
             stage = getattr(exc, "ingest_stage", "parse")
             status = "dead_letter" if permanent or attempt >= MAX_ATTEMPTS else "queued"

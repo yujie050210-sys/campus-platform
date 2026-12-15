@@ -104,12 +104,16 @@ onMounted(async () => {
         <dd>{{ auth.school }}</dd>
       </div>
       <div class="about-row">
-        <dt>当前账号角色</dt>
-        <dd>{{ auth.isAdmin ? "系统管理员" : "学生" }}</dd>
+        <dt>当前工作区模式</dt>
+        <dd>{{ auth.isDemo ? "本机示例工作区（学习 + 治理）" : "本机个人工作区（学习 + 治理）" }}</dd>
       </div>
       <div class="about-row">
         <dt>默认后端模型模式</dt>
-        <dd>{{ auth.provider }}</dd>
+        <dd>{{ auth.provider }}（{{ auth.generationModel.model }}）</dd>
+      </div>
+      <div class="about-row">
+        <dt>检索嵌入模型</dt>
+        <dd>{{ auth.embeddingModel.model }} · {{ auth.embeddingModel.dimension }} 维</dd>
       </div>
       <div class="about-row">
         <dt>全局命令面板</dt>
@@ -135,7 +139,7 @@ onMounted(async () => {
       <p class="caption">Mock：内置确定性演示回答，不调用商业模型。离线资料检索仍受本地缓存范围限制。</p>
       <p class="caption">BYOK：使用你提供的服务商密钥，由服务端加密保存；请求会将所需问题与上下文发送给所选服务商，请先确认其隐私政策。密钥明文不会写入本地缓存。</p>
       <p class="caption">本机网关（local_gateway）：桌面端经由 Rust 受限环回网关连接固定预设（Magpie / Ollama / LM Studio）；在线校园问答走分体检索票据核验，离线仅在内存展示临时回答且不入同步队列。</p>
-      <p class="caption">本页帮助内容保存在客户端，完全离线可读。账号、云端同步与在线 AI 服务需要联网；共享设备使用后请退出账号，并在设置中检查本地缓存与隐私选项。</p>
+      <p class="caption">本页帮助内容保存在客户端，完全离线可读。云端同步与在线 AI 服务需要联网；如需清理本机数据，可在「隐私与数据」中按范围确认执行。</p>
     </section>
 
     <div class="row">

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
-import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Download } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
-import { api, apiBlob, ApiError, isDesktopTransportActive } from "../api/client";
+import { api, apiBlob, ApiError, isDesktopTransportActive, setWorkspaceContext } from "../api/client";
 import { useAuth } from "../stores/auth";
 import {
   clearPrivacyScopesLocal,
+  closeActiveUserDb,
   getActiveLocalDb,
   getActiveOfflineUserId,
   getRuntimeAuthEpoch,
@@ -22,9 +22,7 @@ import {
 
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 const auth = useAuth();
-const router = useRouter();
 const scopes = ref<string[]>(["personal_documents", "conversations", "study", "academics"]);
-const password = ref("");
 const confirmed = ref(false);
 const busy = ref(false);
 const exporting = ref(false);
@@ -83,6 +81,7 @@ interface PrivacyDeleteResponse {
   scopes?: string[];
   removed: Record<string, number>;
   failed_files?: number;
+  generation?: number;
   note?: string;
 }
 
@@ -121,7 +120,7 @@ async function exportData() {
     });
     if (unmounted) return;
     if (hasSessionContextChanged(ctx)) {
-      ElMessage.warning("检测到登录账号或会话已切换，已丢弃旧会话导出文件以避免跨账号泄漏");
+      ElMessage.warning("检测到工作区或会话已切换，已丢弃旧会话导出文件以避免跨库泄漏");
       return;
     }
     const url = URL.createObjectURL(blob);
@@ -134,7 +133,7 @@ async function exportData() {
   } catch (err) {
     if (unmounted) return;
     if (isSessionStaleError(err) || hasSessionContextChanged(ctx)) {
-      ElMessage.warning("检测到登录账号或会话已切换，已取消导出以避免跨账号泄漏");
+      ElMessage.warning("检测到工作区或会话已切换，已取消导出以避免跨库泄漏");
       return;
     }
     ElMessage.error((err as Error).message);
@@ -153,10 +152,6 @@ async function remove() {
     ElMessage.warning("请先勾选确认清理范围");
     return;
   }
-  if (!password.value) {
-    ElMessage.warning("请输入登录密码");
-    return;
-  }
   if (scopes.value.length === 0) {
     ElMessage.warning("请至少选择一个清理范围");
     return;
@@ -169,11 +164,10 @@ async function remove() {
     const selectedScopes = [...scopes.value];
     const result = await api<PrivacyDeleteResponse>("/privacy/delete-request", {
       method: "POST",
-      body: { password: password.value, scopes: selectedScopes, confirm: true },
+      body: { scopes: selectedScopes, confirm: true },
     });
     if (hasSessionContextChanged(ctx)) {
-      ElMessage.warning("检测到登录账号或会话已切换，已跳过当前本地缓存清理以避免影响当前账号");
-      password.value = "";
+      ElMessage.warning("检测到工作区或会话已切换，已跳过当前本地缓存清理以避免影响当前工作区");
       confirmed.value = false;
       return;
     }
@@ -182,27 +176,51 @@ async function remove() {
         await clearPrivacyScopesLocal(ctx.db, selectedScopes, ctx.offlineUserId, ctx.epoch);
       } catch (localErr) {
         if (localErr instanceof WriteGateError) {
-          ElMessage.warning("检测到登录账号或会话已切换，已跳过当前本地缓存清理以避免影响当前账号");
-          password.value = "";
+          ElMessage.warning("检测到工作区或会话已切换，已跳过当前本地缓存清理以避免影响当前工作区");
           confirmed.value = false;
           return;
         }
         throw localErr;
       }
     }
-    // M4-A §4.2：桌面端隐私清理确认后，按崩溃一致顺序先 clearLastUser() 再 CAS clear_token（Web 语义不变）
-    if (isDesktopTransportActive() && !hasSessionContextChanged(ctx)) {
+    const nextGeneration =
+      typeof result.generation === "number" && result.generation > 0 ? result.generation : 0;
+    if (isDesktopTransportActive()) {
+      if (nextGeneration > 0) {
+        auth.generation = nextGeneration;
+        if (auth.workspaceId) {
+          setWorkspaceContext(auth.workspaceId, nextGeneration);
+        }
+      }
+      if (getActiveLocalDb()) {
+        await closeActiveUserDb({ bumpEpoch: true }).catch(() => {});
+      }
+      await auth.bootstrap();
+      // 桌面端隐私清理确认后清理本地离线缓存标记，避免旧离线缓存复活
       clearLastUser();
       await auth.clearDesktopCredentialCas();
+    } else {
+      // Web 端通过 bootstrap 触发代次/库名变化 -> switchWorkspaceIsolation 切到新代次分库并更新 last_user
+      const bootstrapped = await auth.bootstrap();
+      if (!bootstrapped && nextGeneration > 0) {
+        auth.generation = nextGeneration;
+        if (auth.workspaceId) {
+          setWorkspaceContext(auth.workspaceId, nextGeneration);
+        }
+        if (getActiveLocalDb() && getActiveLocalDb()!.workspaceGeneration !== nextGeneration) {
+          await closeActiveUserDb({ bumpEpoch: true }).catch(() => {});
+        }
+        auth.handleWorkspaceStale("隐私清理已推进工作区代次，请刷新工作区以同步最新状态");
+      }
     }
-    deleteSummary.value = result;
+    if (!unmounted) {
+      deleteSummary.value = result;
+      confirmed.value = false;
+    }
     ElMessage.success(`已清理：${JSON.stringify(result.removed)}`);
-    password.value = "";
-    confirmed.value = false;
   } catch (err) {
     if (isSessionStaleError(err) || hasSessionContextChanged(ctx)) {
-      ElMessage.warning("检测到登录账号或会话已切换，已跳过当前本地缓存清理以避免影响当前账号");
-      password.value = "";
+      ElMessage.warning("检测到工作区或会话已切换，已跳过当前本地缓存清理以避免影响当前工作区");
       confirmed.value = false;
       return;
     }
@@ -220,17 +238,16 @@ async function remove() {
     <div :class="props.embedded ? '' : 'container-narrow container'">
       <PageHeader
         v-if="!props.embedded"
-        title="隐私设置"
-        subtitle="这里说明数据如何被使用，并提供本人导出与清理。"
+        title="隐私与数据"
+        subtitle="这里说明数据如何在本机使用，并提供工作区数据导出与按范围清理。"
       />
 
       <section class="card block">
         <h2 class="tagline">AI 数据说明</h2>
         <ul>
-          <li>校园问答只会检索管理员已发布的公开资料；个人资料问答只会检索你上传的文件。</li>
-          <li>当前为演示环境，模型为本地确定性实现，回答由检索片段抽取生成，不调用外部模型接口。</li>
-          <li>接入真实模型前，需要明确告知发送范围、限制最小必要内容，并允许不启用相关 AI 功能。</li>
-          <li>管理员默认没有私人笔记与私人会话的全文入口；排障使用脱敏元数据。</li>
+          <li>校园问答只检索已发布的适用资料版本；个人资料问答只检索你上传的文件与个人 Wiki。</li>
+          <li>默认内置模型为本地确定性抽取实现，不向外部模型接口发送正文内容。</li>
+          <li>接入自定义远程模型（BYOK）前，请确认对应服务商隐私政策；密钥仅加密保存于本机后端。</li>
         </ul>
       </section>
 
@@ -239,7 +256,7 @@ async function remove() {
           <div>
             <h2 class="tagline">导出我的数据</h2>
             <p class="caption">
-              包含个人资料清单、计划、任务、专注、打卡、会话、消息及已导入的课表与成绩事实记录，不包含密码哈希、令牌与导入暂存原稿。
+              包含个人资料清单、个人 Wiki、计划、任务、专注、打卡、会话、消息、历史兼容目标及已导入的课表与成绩事实记录，不包含会话凭据、模型密钥与导入暂存原稿。
             </p>
           </div>
           <button class="btn btn-secondary btn-sm" type="button" :disabled="exporting" @click="exportData">
@@ -249,71 +266,70 @@ async function remove() {
       </section>
 
       <section class="card block danger-block">
-        <h2 class="tagline">清理我的数据</h2>
+        <h2 class="tagline">按范围清理数据</h2>
         <p class="caption">
-          清理会立即撤销或硬删所选范围内的本人数据（若选中「学业数据」，将同时清除课表、成绩、导入批次与暂存记录并作废已有幂等键）；讨论室中已发送给其他人的消息及脱敏审计元数据按治理规则保留，不属于本次清理范围。
+          清理会立即删除所选范围内的工作区数据并推进工作区代次，同时保留本机工作区所有者绑定与学校基础配置；请逐项核对下述附带影响。软删记录与既有历史备份副本不会被物理擦除。
         </p>
 
         <div class="scope-list">
-          <label class="checkline">
+          <label class="checkline scope-option">
             <input
               type="checkbox"
               value="personal_documents"
               :checked="scopes.includes('personal_documents')"
               @change="toggle('personal_documents')"
             />
-            个人资料文件与检索片段
+            <span>
+              <strong>个人资料与 Wiki（personal_documents）</strong>
+              <small class="scope-impact">附带影响：同时删除个人上传原件、检索切片、离线 PDF 缓存以及全部个人 Wiki 页面与编译候选。</small>
+            </span>
           </label>
-          <label class="checkline">
+          <label class="checkline scope-option">
             <input
               type="checkbox"
               value="conversations"
               :checked="scopes.includes('conversations')"
               @change="toggle('conversations')"
             />
-            我的问答会话与消息
+            <span>
+              <strong>问答会话与模型配置（conversations）</strong>
+              <small class="scope-impact">附带影响：同时删除全部会话与消息、引用点击记录、关联评测候选，并清除当前保存的个人模型配置（含 BYOK 密钥）。</small>
+            </span>
           </label>
-          <label class="checkline">
+          <label class="checkline scope-option">
             <input
               type="checkbox"
               value="study"
               :checked="scopes.includes('study')"
               @change="toggle('study')"
             />
-            我的计划、任务、专注记录与打卡
+            <span>
+              <strong>学习与打卡记录（study）</strong>
+              <small class="scope-impact">附带影响：同时删除学习计划、任务、专注记录、每日打卡、对应离线待传队列以及历史兼容目标记录。</small>
+            </span>
           </label>
-          <label class="checkline">
+          <label class="checkline scope-option">
             <input
               type="checkbox"
               value="academics"
               :checked="scopes.includes('academics')"
               @change="toggle('academics')"
             />
-            我的课表、成绩与学业导入暂存记录
+            <span>
+              <strong>学业与课表数据（academics）</strong>
+              <small class="scope-impact">附带影响：同时删除课表、成绩记录、学业导入批次与暂存原稿，并作废已有学业导入幂等键与离线快照。</small>
+            </span>
           </label>
         </div>
 
-        <label class="field">
-          <span>登录密码（二次确认）</span>
-          <input v-model="password" class="input" type="password" autocomplete="current-password" />
-        </label>
-
         <label class="checkline">
           <input v-model="confirmed" type="checkbox" />
-          我已了解清理不可撤销，并确认上述范围
+          我已阅读上述各范围的附带影响，确认清理不可撤销
         </label>
 
         <div class="row">
           <button class="btn btn-danger btn-sm" type="button" :disabled="busy" @click="remove">
             {{ busy ? "清理中…" : "执行清理" }}
-          </button>
-          <button
-            v-if="!props.embedded"
-            class="btn btn-sm"
-            type="button"
-            @click="router.push('/account/password')"
-          >
-            修改密码
           </button>
         </div>
 
@@ -321,7 +337,7 @@ async function remove() {
           <h3 class="tagline">本次清理结果</h3>
           <dl class="delete-result-list">
             <div class="delete-result-row">
-              <dt>个人资料文件与检索片段（personal_documents）</dt>
+              <dt>个人资料与 Wiki（personal_documents）</dt>
               <dd>
                 {{
                   wasScopeExecuted(deleteSummary, "personal_documents")
@@ -331,7 +347,7 @@ async function remove() {
               </dd>
             </div>
             <div class="delete-result-row">
-              <dt>问答会话与消息（conversations）</dt>
+              <dt>问答会话与模型配置（conversations）</dt>
               <dd>
                 {{
                   wasScopeExecuted(deleteSummary, "conversations")
@@ -368,7 +384,7 @@ async function remove() {
         </section>
       </section>
 
-      <p class="fine-print foot">账号：{{ auth.user?.username }} · 导出与清理仅作用于本人数据。</p>
+      <p class="fine-print foot">本机工作区：{{ auth.workspaceId || auth.user?.username || "local-owner" }} · 导出与清理仅作用于当前工作区，保留所有者绑定。</p>
     </div>
   </div>
 </template>
@@ -392,10 +408,22 @@ async function remove() {
 .scope-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding: 12px 0;
   border-top: 1px solid var(--color-divider);
   border-bottom: 1px solid var(--color-divider);
+}
+
+.scope-option {
+  align-items: flex-start;
+}
+
+.scope-impact {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.5;
 }
 
 .danger-block {

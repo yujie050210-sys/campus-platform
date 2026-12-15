@@ -144,7 +144,6 @@ function makeRouter() {
       { path: "/admin/documents/new", component: { template: "<div />" } },
       { path: "/admin/tasks", component: { template: "<div />" } },
       { path: "/admin/messages", component: { template: "<div />" } },
-      { path: "/admin/chat-reports", component: { template: "<div />" } },
       { path: "/admin/versions/:id", component: { template: "<div />" } },
     ],
   });

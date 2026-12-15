@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { ElMessage } from "element-plus";
-import { api, ApiError } from "../api/client";
+import { api } from "../api/client";
 import { syncDesktopTrayFocus } from "../api/desktop";
-import type { FocusHeartbeatResponse, FocusSession } from "../api/types";
+import type { FocusSession } from "../api/types";
 import {
   getActiveLocalDb,
   getActiveOfflineUserId,
@@ -31,9 +31,6 @@ import { usePreferences } from "./preferences";
  * stale_minutes，因此这里保留同值兜底；start/transition 的视图若带分钟数则优先用。
  */
 export const FOCUS_STALE_MINUTES = 60;
-
-/** M4-B1 专注在线心跳周期（60s，与后端 Redis ZSET TTL 120s 配套）。 */
-export const FOCUS_HEARTBEAT_INTERVAL_MS = 60_000;
 
 /** 使用浏览器原生 Web Audio API 播放柔和提示音，headless 或自动播放策略拒绝时静默降级。 */
 export function playFocusChime(): void {
@@ -115,13 +112,6 @@ export const useFocus = defineStore("focus", {
     breakDurationSec: 0,
     breakTimer: 0 as number | ReturnType<typeof setInterval>,
     breakTick: 0,
-    /** M4-B1 显式在线专注人数上报开关：严格默认 false，纯内存态，绝不写 Dexie/outbox。 */
-    shareFocusPresence: false,
-    heartbeatTimer: 0 as number | ReturnType<typeof setInterval>,
-    heartbeatInFlight: false,
-    heartbeatSessionId: null as number | null,
-    heartbeatAuthGen: 0,
-    heartbeatSchool: "",
   }),
   getters: {
     isActive: (state) => state.session?.status === "running" || state.session?.status === "paused",
@@ -200,11 +190,7 @@ export const useFocus = defineStore("focus", {
     },
     reset() {
       this.stopTicking();
-      this.stopHeartbeat();
       this.skipBreak();
-      this.shareFocusPresence = false;
-      this.heartbeatAuthGen = 0;
-      this.heartbeatSchool = "";
       this.session = null;
       this.fetchedAt = 0;
       this.tick = 0;
@@ -214,118 +200,6 @@ export const useFocus = defineStore("focus", {
       this.staleMinutes = null;
       this.autoFinishing = false;
       this.syncDesktopTrayState();
-    },
-    /** M4-B1：停止专注在线心跳定时器与在途状态（登出/暂停/完成/换校/卸载均调用）。 */
-    stopHeartbeat() {
-      if (this.heartbeatTimer) {
-        window.clearInterval(this.heartbeatTimer);
-        this.heartbeatTimer = 0;
-      }
-      this.heartbeatSessionId = null;
-      this.heartbeatInFlight = false;
-    },
-    /** M4-B1：换校时立刻清理心跳定时器并关闭显式上报，避免跨校残留。 */
-    handleSchoolChange() {
-      this.stopHeartbeat();
-      this.shareFocusPresence = false;
-      this.heartbeatSchool = "";
-    },
-    /** M4-B1：切换是否参与在线专注人数统计（显式用户动作，默认 false）。 */
-    setShareFocusPresence(enabled: boolean, school?: string) {
-      this.shareFocusPresence = Boolean(enabled);
-      if (typeof school === "string") {
-        this.heartbeatSchool = school;
-      }
-      if (!this.shareFocusPresence) {
-        this.stopHeartbeat();
-        return;
-      }
-      this.syncHeartbeatLoop(school);
-    },
-    /** M4-B1：单次专注在线心跳上报（仅运行中 + 在线 + 服务端正整数 ID + 开关开启）。 */
-    async sendFocusHeartbeat(): Promise<void> {
-      if (
-        !this.shareFocusPresence ||
-        !this.session ||
-        this.session.status !== "running" ||
-        this.session.id <= 0 ||
-        !isBrowserOnline()
-      ) {
-        this.stopHeartbeat();
-        return;
-      }
-      if (this.heartbeatInFlight) return;
-      const ctx = captureFocusAuthContext();
-      const targetSessionId = this.session.id;
-      const capturedSchool = this.heartbeatSchool;
-      this.heartbeatInFlight = true;
-      try {
-        const res = await api<FocusHeartbeatResponse>("/study/focus/heartbeat", {
-          method: "POST",
-          body: { session_id: targetSessionId },
-        });
-        if (
-          !isSameFocusAuthContext(ctx) ||
-          this.heartbeatSchool !== capturedSchool ||
-          !this.shareFocusPresence ||
-          this.session?.id !== targetSessionId ||
-          this.session?.status !== "running"
-        ) {
-          this.stopHeartbeat();
-          return;
-        }
-        if (res?.revoked) {
-          this.stopHeartbeat();
-        }
-      } catch (err) {
-        if (
-          isSessionStaleError(err) ||
-          !isSameFocusAuthContext(ctx) ||
-          this.heartbeatSchool !== capturedSchool
-        ) {
-          this.stopHeartbeat();
-          return;
-        }
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404 || err.status === 409)) {
-          this.stopHeartbeat();
-        }
-        /* 网络波动静默跳过本拍，由下一 60s 周期重试，不打断专注 */
-      } finally {
-        if (isSameFocusAuthContext(ctx)) {
-          this.heartbeatInFlight = false;
-        }
-      }
-    },
-    /** M4-B1：按当前会话状态同步 60s 心跳循环。 */
-    syncHeartbeatLoop(school?: string) {
-      if (typeof school === "string") {
-        this.heartbeatSchool = school;
-      }
-      if (
-        !this.shareFocusPresence ||
-        !this.session ||
-        this.session.status !== "running" ||
-        this.session.id <= 0 ||
-        !isBrowserOnline()
-      ) {
-        this.stopHeartbeat();
-        return;
-      }
-      const currentGen = getAuthSessionGen();
-      if (
-        this.heartbeatTimer &&
-        this.heartbeatSessionId === this.session.id &&
-        this.heartbeatAuthGen === currentGen
-      ) {
-        return;
-      }
-      this.stopHeartbeat();
-      this.heartbeatSessionId = this.session.id;
-      this.heartbeatAuthGen = currentGen;
-      void this.sendFocusHeartbeat();
-      this.heartbeatTimer = window.setInterval(() => {
-        void this.sendFocusHeartbeat();
-      }, FOCUS_HEARTBEAT_INTERVAL_MS);
     },
     startBreak(kind: "short" | "long" = "short", customMinutes?: number) {
       this.skipBreak();
@@ -366,11 +240,6 @@ export const useFocus = defineStore("focus", {
       this.session = session;
       this.fetchedAt = Date.now();
       this.syncDesktopTrayState();
-      if (!session || session.status !== "running" || session.id <= 0) {
-        this.stopHeartbeat();
-      } else if (this.shareFocusPresence) {
-        this.syncHeartbeatLoop();
-      }
     },
     /** 只增不减：本次响应没有 flag 时保留尚未消费的待提示。 */
     rememberStale(data: StaleCapable) {
@@ -616,10 +485,6 @@ export const useFocus = defineStore("focus", {
     },
     async transition(action: "pause" | "resume" | "finish", options?: { natural?: boolean }) {
       if (!this.session) return null;
-      if (action === "pause" || action === "finish") {
-        // 暂停/结束前立即停掉 60s 心跳，避免在途定时器晚到续租
-        this.stopHeartbeat();
-      }
       installAuthFetchGuard();
       const ctx = captureFocusAuthContext();
       const targetKey =

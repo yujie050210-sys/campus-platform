@@ -160,7 +160,11 @@ def _send(client, headers, request_id='m1b2-send', scope='personal'):
 def _snapshot(db, assistant, provider):
     db.expire_all()
     snapshot = json.loads(db.get(Message, assistant['id']).config_snapshot_json)
-    assert snapshot == dict(provider=provider, top_k=5, chunk_target=600, scope='personal')
+    assert snapshot['provider'] == provider and snapshot['scope'] == 'personal'
+    assert snapshot['top_k'] == (settings.rag_top_k if provider else None)
+    assert snapshot['candidate_k'] == (settings.rag_candidate_k if provider else None)
+    assert 'chunk_target' not in snapshot and 'base_url' not in snapshot
+    assert assistant['config_summary'] == {k: v for k, v in snapshot.items() if k != 'snapshot_version'}
 
 
 def test_c1_actor_default_and_effective_school():
@@ -199,17 +203,18 @@ def test_c1_profile_change_same_school_and_validation(client, account, db_sessio
     user.school_verified_type = 'verified'
     db_session.commit()
     assert set(client.get(API + '/settings/profile', headers=headers).json()) == PROFILE_KEYS
-    result = client.patch(API + '/settings/profile', json={'school_id': 3442, 'major': '合成专业'}, headers=headers)
+    result = client.patch(API + '/settings/profile', json={'major': '合成专业', 'graduation_year': None}, headers=headers)
     assert result.status_code == 200 and result.json()['school_verified_type'] == 'verified'
     db_session.refresh(user)
     assert user.school_changed_at is None
     result = client.patch(API + '/settings/profile', json={'school_id': 99001, 'graduation_year': None, 'target_track': 'cert'}, headers=headers)
-    assert result.status_code == 200 and set(result.json()) == PROFILE_KEYS
+    assert result.status_code == 422
     db_session.refresh(user)
-    assert user.school_changed_at is not None and user.school_verified_type == 'self_selected'
-    for value in (99999999, 99002):
+    assert user.school_id == 3442 and user.school_changed_at is None and user.school_verified_type == 'verified'
+    assert user.major == '合成专业' and user.target_track == ''
+    for value in (3442, 99001, 99999999, 99002):
         result = client.patch(API + '/settings/profile', json={'school_id': value}, headers=headers)
-        assert result.status_code == 422 and result.json()['code'] == 'SCHOOL_NOT_FOUND'
+        assert result.status_code == 422 and result.json()['detail'][0]['type'] == 'extra_forbidden'
     for payload in ({'username': 'bad'}, {'role': 'admin'}, {'password': 'x'}, {'display_name': ''},
                     {'display_name': 'x' * 65}, {'major': 'x' * 65}, {'grade': 'x' * 17},
                     {'department': 'x' * 65}, {'graduation_year': 2101}, {'target_track': 'bad'}, {'school_id': None}):
@@ -388,7 +393,8 @@ def test_c4_saved_key_missing_master_and_fixed_window(client, account, master, m
 def test_c5_unavailable_inactive_missing_school_and_conversation(client, account, db_session):
     user, actor, headers, _ = account
     school = _school(db_session, kb=False)
-    assert client.patch(API + '/settings/profile', json={'school_id': school.id}, headers=headers).status_code == 200
+    user.school_id = school.id
+    db_session.commit()
     for inactive in (False, True):
         school.has_campus_kb, school.is_active = inactive, not inactive
         db_session.commit()
@@ -410,19 +416,17 @@ def test_c5_cross_school_null_admin_and_personal(client, account, db_session):
     other, other_v = _document(db_session, actor, 99001)
     legacy, legacy_v = _document(db_session, actor, None)
     personal, personal_v = _document(db_session, actor, None, personal=True)
-    assert set(knowledge.resolve_access(actor, db_session, 'campus')['usable_version_ids']) == {own_v.id, legacy_v.id}
-    assert {d['id'] for d in knowledge.list_library(actor, db_session, 'campus')} == {own.id, legacy.id}
-    for operation in (lambda: knowledge.get_reader_document(actor, db_session, other.id),
-                      lambda: build_source_ref(actor, db_session, 'knowledge_version', other_v.id)):
-        with pytest.raises(AppError) as caught:
-            operation()
-        assert caught.value.status_code == 404
-    assert knowledge.get_reader_document(actor, db_session, legacy.id)
-    assert build_source_ref(actor, db_session, 'knowledge_version', legacy_v.id)['usable']
-    actor.role = 'admin'
-    assert knowledge.get_reader_document(actor, db_session, other.id)
-    assert build_source_ref(actor, db_session, 'knowledge_version', other_v.id)['usable']
-    assert {d['id'] for d in knowledge.list_library(actor, db_session, 'campus')} == {own.id, legacy.id}
+    for role in ('student', 'admin'):
+        actor.role = role
+        assert knowledge.resolve_access(actor, db_session, 'campus')['usable_version_ids'] == [own_v.id]
+        assert [d['id'] for d in knowledge.list_library(actor, db_session, 'campus')] == [own.id]
+        for doc, version in ((other, other_v), (legacy, legacy_v)):
+            with pytest.raises(AppError) as missing:
+                knowledge.get_reader_document(actor, db_session, doc.id)
+            assert missing.value.status_code == 404
+            with pytest.raises(AppError) as missing:
+                build_source_ref(actor, db_session, 'knowledge_version', version.id)
+            assert missing.value.status_code == 404
     assert knowledge.resolve_access(actor, db_session, 'personal')['usable_version_ids'] == [personal_v.id]
     assert {d['id'] for d in knowledge.list_library(actor, db_session, 'personal')} == {personal.id}
 
@@ -445,6 +449,10 @@ def test_c5_ingest_cross_school_hash_and_append_preserves_school(client, account
         knowledge.ingest_document(actor, db_session, **args)
     assert caught.value.status_code == 409
     db_session.rollback()
+    with pytest.raises(AppError) as missing:
+        knowledge.ingest_document(actor, db_session, **{**args, 'document_id': docs[0].id, 'content': b'new synthetic version'})
+    assert missing.value.status_code == 404
+    actor.school_id = 3442
     knowledge.ingest_document(actor, db_session, **{**args, 'document_id': docs[0].id, 'content': b'new synthetic version'})
     db_session.commit()
     db_session.refresh(docs[0])
@@ -507,7 +515,7 @@ def test_c6_default_claim_commit_and_synthetic_readonly(client, account, db_sess
 
 
 def test_c6_new_rooms_other_school_existing_and_filter(client, account, db_session):
-    _, _, headers, _ = account
+    user, _, headers, _ = account
     _school(db_session)
     result = client.get(API + '/rooms', headers=headers)
     assert result.status_code == 200 and len(result.json()['items']) == 4
@@ -515,7 +523,9 @@ def test_c6_new_rooms_other_school_existing_and_filter(client, account, db_sessi
     with SessionLocal() as other:
         row = other.get(ChatRoom, first)
         assert row.school_id == 3442 and row.room_kind == 'campus'
-    assert client.patch(API + '/settings/profile', headers=headers, json={'school_id': 99001}).status_code == 200
+    assert client.patch(API + '/settings/profile', headers=headers, json={'school_id': 99001}).status_code == 422
+    user.school_id = 99001
+    db_session.commit()
     result = client.get(API + '/rooms', headers=headers)
     assert result.status_code == 200 and len(result.json()['items']) == 4
     second = next(r['id'] for r in result.json()['items'] if r['room_kind'] == 'campus')
@@ -569,7 +579,7 @@ def test_c7_no_row_global_fallback_and_cancel_snapshot(client, account, db_sessi
     created = client.post(API + '/conversations', headers=headers, json={'scope': 'personal'}).json()
     result = client.post(f'{API}/conversations/{created["id"]}/messages/cancel', headers=headers, json={'request_id': 'cancel-synthetic'})
     assert result.status_code == 200
-    _snapshot(db_session, result.json()['assistant'], 'local_gateway')
+    _snapshot(db_session, result.json()['assistant'], None)
 
 
 def test_c7_local_gateway_refused_study_early_and_snapshot(client, account, db_session):
@@ -577,7 +587,7 @@ def test_c7_local_gateway_refused_study_early_and_snapshot(client, account, db_s
     assert _put(client, headers, mode='local_gateway', provider_preset='ollama', base_url='http://localhost:11434').status_code == 200
     assistant = _send(client, headers)
     assert assistant['answer_status'] == 'refused' and assistant['reason_code'] == 'LOCAL_GATEWAY_REQUIRES_DESKTOP'
-    _snapshot(db_session, assistant, 'local_gateway')
+    _snapshot(db_session, assistant, None)
     db_session.expire_all()
     assert json.loads(db_session.get(Message, assistant['id']).query_snapshot_json) == {}
     assistant = _send(client, headers, scope='study', request_id='study-synthetic')

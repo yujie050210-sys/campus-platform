@@ -103,7 +103,7 @@ services:
     volumes:
       - files_data:/data/files
       - eval_data:/data/eval
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips=*"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--no-proxy-headers"]
     depends_on:
       postgres:
         condition: service_healthy

@@ -838,8 +838,8 @@ export async function checkinTodayLocal(
     const existing = await db.daily_checkins.get(localDate);
     const clientUuid = existing?.client_uuid || uuidv7();
     const note = input.note ?? existing?.note ?? "";
-    const shareNote =
-      input.share_note !== undefined ? Boolean(input.share_note) : (existing?.share_note ?? false);
+    // Golf §3：打卡一律私有，忽略/归零旧 share_note 标记
+    const shareNote = false;
 
     const row: LocalDailyCheckin = {
       local_date: localDate,

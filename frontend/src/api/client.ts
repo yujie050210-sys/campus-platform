@@ -1,4 +1,10 @@
-import { isTauriRuntime, type DesktopRuntimeConfig } from "./desktop";
+import {
+  DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED,
+  isTauriRuntime,
+  type DesktopRuntimeConfig,
+} from "./desktop";
+
+export { DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED };
 
 const BASE = "/api/v1";
 const DEFAULT_HYDRATION_TIMEOUT_MS = 2_000;
@@ -10,17 +16,12 @@ export const API_STREAM_DEFAULT_TIMEOUT_MS = 180_000; // 180s
 
 export type DesktopApiStatus = "web" | "online" | "unconfigured" | "origin_mismatch";
 
-export interface DesktopAuthCredential {
-  token: string;
-  tokenSha256: string;
-  gen: number;
-}
-
 let csrfToken = "";
-let desktopBearerToken = "";
-let desktopTokenSha256 = "";
-let desktopCredentialGen = 0;
+let activeWorkspaceId = "";
+let activeWorkspaceGeneration = 0;
 let unauthorizedHandler: (() => void) | null = null;
+let workspaceStaleHandler: ((detail?: Record<string, unknown>) => void) | null = null;
+let csrfRefreshHandler: ((token: string) => void) | null = null;
 
 let desktopApiStatus: DesktopApiStatus = "web";
 let activeDesktopApiOrigin = "";
@@ -323,25 +324,6 @@ export function apiUrl(path: string): string {
   return `${activeDesktopApiOrigin}${BASE}${normalizedPath}`;
 }
 
-/** 统一派生 WebSocket 基础地址（不含路径与 Token）：Web 用当前 `location.host`，桌面用 `apiOrigin`。 */
-export function wsBaseUrl(): string {
-  if (!isDesktopTransportActive()) {
-    const proto = typeof location !== "undefined" && location.protocol === "https:" ? "wss" : "ws";
-    const host = typeof location !== "undefined" ? location.host : "localhost";
-    return `${proto}://${host}`;
-  }
-  if (!isDesktopApiConfigured()) {
-    throw new ApiError(
-      desktopApiStatus === "origin_mismatch" ? "API_ORIGIN_MISMATCH" : "DESKTOP_API_UNCONFIGURED",
-      desktopApiMismatchReason || "桌面端尚未配置服务器地址，无法连接实时讨论室",
-      0,
-    );
-  }
-  const parsed = new URL(activeDesktopApiOrigin);
-  const wsProto = parsed.protocol === "https:" ? "wss:" : "ws:";
-  return `${wsProto}//${parsed.host}`;
-}
-
 export function libraryFileUrl(docId: number, versionId?: number | null): string {
   const prefix = isDesktopTransportActive() && activeDesktopApiOrigin ? `${activeDesktopApiOrigin}${BASE}` : BASE;
   const base = `${prefix}/library/${encodeURIComponent(String(docId))}/file`;
@@ -351,50 +333,62 @@ export function libraryFileUrl(docId: number, versionId?: number | null): string
   return base;
 }
 
-/* ==================== 凭据内存与水合门控 ==================== */
+/* ==================== 凭据内存、工作区上下文与水合门控 ==================== */
 
 export function setCsrf(token: string) {
   csrfToken = token;
 }
 
-export function setDesktopBearerToken(token: string) {
-  desktopBearerToken = token.trim();
-  if (!desktopBearerToken) {
-    desktopTokenSha256 = "";
+export function getCsrf(): string {
+  return csrfToken;
+}
+
+export function onCsrfRefreshed(handler: ((token: string) => void) | null): void {
+  csrfRefreshHandler = handler;
+}
+
+export function setWorkspaceContext(workspaceId: string, generation: number): void {
+  activeWorkspaceId = typeof workspaceId === "string" ? workspaceId.trim() : "";
+  activeWorkspaceGeneration =
+    typeof generation === "number" && Number.isInteger(generation) && generation > 0 ? generation : 0;
+}
+
+export function getWorkspaceContext(): { workspaceId: string; generation: number } {
+  return {
+    workspaceId: activeWorkspaceId,
+    generation: activeWorkspaceGeneration,
+  };
+}
+
+export function clearWorkspaceContext(): void {
+  activeWorkspaceId = "";
+  activeWorkspaceGeneration = 0;
+}
+
+export function onWorkspaceStale(handler: ((detail?: Record<string, unknown>) => void) | null): void {
+  workspaceStaleHandler = handler;
+}
+
+export function triggerWorkspaceStale(detail?: Record<string, unknown>): void {
+  workspaceStaleHandler?.(detail);
+}
+
+/** 首版桌面原生认证桥关闭，JS 层禁止持有明文 Bearer 令牌。 */
+export function setDesktopBearerToken(_token: string) {
+  if (!DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED) {
+    return;
   }
 }
 
 export function getDesktopBearerToken(): string {
-  return desktopBearerToken;
-}
-
-export function setDesktopAuthCredential(cred: DesktopAuthCredential): void {
-  desktopBearerToken = cred.token.trim();
-  desktopTokenSha256 = cred.tokenSha256.trim();
-  desktopCredentialGen = cred.gen;
-}
-
-export function setDesktopCredentialGen(gen: number): void {
-  if (Number.isFinite(gen) && gen >= 0) {
-    desktopCredentialGen = gen;
+  if (!DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED) {
+    return "";
   }
-}
-
-export function getDesktopAuthCredential(): {
-  token: string;
-  tokenSha256: string;
-  gen: number;
-} {
-  return {
-    token: desktopBearerToken,
-    tokenSha256: desktopTokenSha256,
-    gen: desktopCredentialGen,
-  };
+  return "";
 }
 
 export function clearDesktopAuthCredentialMemory(): void {
-  desktopBearerToken = "";
-  desktopTokenSha256 = "";
+  // Plaintext token is never retained in JS memory.
 }
 
 export function onUnauthorized(handler: () => void) {
@@ -510,69 +504,158 @@ type Options = {
   timeoutMs?: number;
   skipHydrationGate?: boolean;
   omitAuth?: boolean;
+  omitCsrf?: boolean;
+  omitWorkspaceHeaders?: boolean;
+  workspaceId?: string;
+  workspaceGeneration?: number;
 };
+
+function needsWorkspacePreconditionHeaders(normalizedPath: string, isGetOrHead: boolean): boolean {
+  const cleanPath = normalizedPath.split("?")[0].split("#")[0];
+  if (cleanPath === "/system/session" || cleanPath === "/system/bootstrap") {
+    return false;
+  }
+  if (!isGetOrHead) return true;
+  return cleanPath === "/sync/pull";
+}
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const desktop = isDesktopTransportActive();
   if (desktop && !options.skipHydrationGate) {
     await waitForSessionHydration(options.signal);
   }
-  const url = apiUrl(path);
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const cleanPath = normalizedPath.split("?")[0].split("#")[0];
+  const url = apiUrl(normalizedPath);
   const method = (options.method || "GET").toUpperCase();
-  const headers: Record<string, string> = { ...(options.headers || {}) };
-
   const isGetOrHead = method === "GET" || method === "HEAD";
-  if (!options.form && !isGetOrHead && options.body !== undefined && !headers["Content-Type"]) {
-    headers["Content-Type"] = "application/json";
-  }
-  if (!desktop && !isGetOrHead && csrfToken && !headers["X-CSRF-Token"]) {
-    headers["X-CSRF-Token"] = csrfToken;
-  }
-  if (!options.omitAuth && desktopBearerToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${desktopBearerToken}`;
-  }
 
-  const effectiveTimeout = options.timeoutMs ?? (desktop ? DEFAULT_DESKTOP_TIMEOUT_MS : undefined);
-  const timeoutGuard = combineTimeoutAndSignal(options.signal, effectiveTimeout);
+  const wsId = options.workspaceId ?? activeWorkspaceId;
+  const wsGen = options.workspaceGeneration ?? activeWorkspaceGeneration;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method,
-      credentials: desktop ? "omit" : "include",
-      ...(desktop ? { redirect: "error" as RequestRedirect } : {}),
-      headers,
-      body: options.form
-        ? options.form
-        : options.body !== undefined
-          ? JSON.stringify(options.body)
-          : undefined,
-      signal: timeoutGuard.signal,
-    });
-  } catch (err) {
-    if (timeoutGuard.didTimeout()) {
-      throw new ApiError("REQUEST_TIMEOUT", "请求超时，请检查网络连接", 0);
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = { ...(options.headers || {}) };
+    if (!options.form && !isGetOrHead && options.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
     }
-    throw err;
-  } finally {
-    timeoutGuard.cleanup();
+    if (
+      !desktop &&
+      !isGetOrHead &&
+      !options.omitCsrf &&
+      cleanPath !== "/system/session" &&
+      csrfToken &&
+      !headers["X-CSRF-Token"]
+    ) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+    if (
+      !options.omitWorkspaceHeaders &&
+      needsWorkspacePreconditionHeaders(cleanPath, isGetOrHead)
+    ) {
+      if (wsId && !headers["X-Workspace-Id"]) {
+        headers["X-Workspace-Id"] = wsId;
+      }
+      if (wsGen > 0 && !headers["X-Workspace-Generation"]) {
+        headers["X-Workspace-Generation"] = String(wsGen);
+      }
+    }
+    return headers;
+  };
+
+  const executeFetch = async (headers: Record<string, string>): Promise<Response> => {
+    const effectiveTimeout = options.timeoutMs ?? (desktop ? DEFAULT_DESKTOP_TIMEOUT_MS : undefined);
+    const timeoutGuard = combineTimeoutAndSignal(options.signal, effectiveTimeout);
+    try {
+      return await fetch(url, {
+        method,
+        credentials: desktop ? "omit" : "include",
+        ...(desktop ? { redirect: "error" as RequestRedirect } : {}),
+        headers,
+        body: options.form
+          ? options.form
+          : options.body !== undefined
+            ? JSON.stringify(options.body)
+            : undefined,
+        signal: timeoutGuard.signal,
+      });
+    } catch (err) {
+      if (timeoutGuard.didTimeout()) {
+        throw new ApiError("REQUEST_TIMEOUT", "请求超时，请检查网络连接", 0);
+      }
+      throw err;
+    } finally {
+      timeoutGuard.cleanup();
+    }
+  };
+
+  let response = await executeFetch(buildHeaders());
+  let text = await response.text();
+  let data = text ? safeJson(text) : null;
+
+  // Web 写请求遇明确 403 CSRF_INVALID：同库同代通过 GET /system/bootstrap 刷新一次 CSRF 并重试
+  if (
+    !desktop &&
+    !isGetOrHead &&
+    !options.omitCsrf &&
+    cleanPath !== "/system/session" &&
+    response.status === 403 &&
+    data &&
+    typeof data === "object" &&
+    (data as Record<string, unknown>).code === "CSRF_INVALID"
+  ) {
+    const bootRes = await fetch(apiUrl("/system/bootstrap"), {
+      method: "GET",
+      credentials: "include",
+      signal: options.signal,
+    });
+    if (bootRes.status === 401) {
+      unauthorizedHandler?.();
+    } else if (bootRes.ok) {
+      const bootText = await bootRes.text();
+      const bootData = (bootText ? safeJson(bootText) : null) as Record<string, unknown> | null;
+      if (bootData && typeof bootData === "object") {
+        const bootWsId = typeof bootData.workspace_id === "string" ? bootData.workspace_id : "";
+        const bootGen = typeof bootData.generation === "number" ? bootData.generation : 0;
+        const sameWorkspace = (!wsId || bootWsId === wsId) && (!wsGen || bootGen === wsGen);
+        if (!sameWorkspace) {
+          workspaceStaleHandler?.({
+            expected_workspace_id: wsId,
+            actual_workspace_id: bootWsId,
+            expected_generation: wsGen,
+            actual_generation: bootGen,
+          });
+          throw new ApiError("WORKSPACE_STALE", "工作区状态已变更，请刷新工作区后重试", 409);
+        }
+        if (typeof bootData.csrf_token === "string" && bootData.csrf_token) {
+          setCsrf(bootData.csrf_token);
+          csrfRefreshHandler?.(bootData.csrf_token);
+          const retryHeaders = buildHeaders();
+          retryHeaders["X-CSRF-Token"] = bootData.csrf_token;
+          response = await executeFetch(retryHeaders);
+          text = await response.text();
+          data = text ? safeJson(text) : null;
+        }
+      }
+    }
   }
 
-  if (response.status === 401) {
+  if (response.status === 401 && cleanPath !== "/system/session") {
     unauthorizedHandler?.();
   }
 
-  const text = await response.text();
-  const data = text ? safeJson(text) : null;
-
   if (!response.ok) {
     const payload = (data || {}) as Record<string, unknown>;
+    const code = String(payload.code || "REQUEST_FAILED");
+    const detail = (payload.detail as Record<string, unknown>) || {};
+    if (response.status === 409 && code === "WORKSPACE_STALE") {
+      workspaceStaleHandler?.(detail);
+    }
     throw new ApiError(
-      String(payload.code || "REQUEST_FAILED"),
+      code,
       String(payload.message || `请求失败（${response.status}）`),
       response.status,
       String(payload.request_id || ""),
-      (payload.detail as Record<string, unknown>) || {},
+      detail,
     );
   }
   return data as T;
@@ -593,9 +676,6 @@ export async function apiBlob(
   }
   const url = apiUrl(path);
   const headers: Record<string, string> = { ...(options.headers || {}) };
-  if (desktopBearerToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${desktopBearerToken}`;
-  }
 
   const timeoutGuard = combineTimeoutAndSignal(options.signal, options.timeoutMs);
   let response: Response;
@@ -679,8 +759,11 @@ export async function apiStream(path: string, options: ApiStreamOptions): Promis
   if (!desktop && csrfToken && !headers["X-CSRF-Token"]) {
     headers["X-CSRF-Token"] = csrfToken;
   }
-  if (desktopBearerToken && !headers.Authorization) {
-    headers.Authorization = `Bearer ${desktopBearerToken}`;
+  if (activeWorkspaceId && !headers["X-Workspace-Id"]) {
+    headers["X-Workspace-Id"] = activeWorkspaceId;
+  }
+  if (activeWorkspaceGeneration > 0 && !headers["X-Workspace-Generation"]) {
+    headers["X-Workspace-Generation"] = String(activeWorkspaceGeneration);
   }
 
   const timeoutGuard = combineTimeoutAndSignal(options.signal, timeoutMs);
@@ -847,10 +930,9 @@ export function resetDesktopClientStateForTests(overrides?: {
   desktopApiStatus = overrides?.apiStatus ?? (overrides?.desktopMode ? "unconfigured" : "web");
   activeDesktopApiOrigin = overrides?.activeApiOrigin ?? "";
   desktopApiMismatchReason = "";
-  desktopBearerToken = "";
-  desktopTokenSha256 = "";
-  desktopCredentialGen = 0;
   csrfToken = "";
+  activeWorkspaceId = "";
+  activeWorkspaceGeneration = 0;
   completeDesktopHydration();
 }
 

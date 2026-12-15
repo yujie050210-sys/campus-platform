@@ -8,6 +8,9 @@
  */
 import type { LlmLocalPreset } from "./types";
 
+/** 首版原生认证桥关闭：JS 禁止调用明文令牌 IPC 或持有/注入明文桌面 Bearer Token（Golf §2）。 */
+export const DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED = false;
+
 export type DesktopLoopbackHost = "ipv4" | "localhost" | "ipv6";
 
 export interface DesktopRuntimeConfig {
@@ -20,23 +23,6 @@ export interface DesktopRuntimeConfig {
   global_shortcut: string;
   shortcut_registered: boolean;
   app_version: string;
-}
-
-export interface DesktopLoadTokenResult {
-  token: string | null;
-  token_sha256: string | null;
-  gen: number;
-}
-
-export interface DesktopSaveTokenResult {
-  saved: boolean;
-  token_sha256: string | null;
-  gen: number;
-}
-
-export interface DesktopClearTokenResult {
-  cleared: boolean;
-  gen: number;
 }
 
 export interface DesktopListModelsRequest {
@@ -224,7 +210,13 @@ function normalizeInvokeError(err: unknown): DesktopBridgeError {
   return new DesktopBridgeError("DESKTOP_IPC_ERROR", "桌面原生调用失败");
 }
 
-async function invokeDesktop<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function invokeDesktop<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED && cmd.startsWith("desktop_auth_")) {
+    throw new DesktopBridgeError(
+      "DESKTOP_NATIVE_AUTH_DISABLED",
+      "首版桌面原生认证桥已关闭，禁止前端调用明文凭据 IPC",
+    );
+  }
   const bridge = getTauriBridge();
   if (!bridge) {
     throw new DesktopBridgeError("DESKTOP_BRIDGE_UNAVAILABLE", "当前环境不支持桌面原生桥接");
@@ -236,68 +228,10 @@ async function invokeDesktop<T>(cmd: string, args?: Record<string, unknown>): Pr
   }
 }
 
-/**
- * Per-origin 凭据串行辅助队列（§4.1）：
- * 作为前端顺序优化，真正并发安全由 Rust per-origin Mutex + save/clear 双侧 CAS 兜底。
- */
-const credentialOriginQueues = new Map<string, Promise<unknown>>();
-
-function enqueueOriginCredentialOp<T>(origin: string, task: () => Promise<T>): Promise<T> {
-  const key = origin || "__default__";
-  const prev = credentialOriginQueues.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(task);
-  const tail = next.finally(() => {
-    if (credentialOriginQueues.get(key) === tail) {
-      credentialOriginQueues.delete(key);
-    }
-  });
-  credentialOriginQueues.set(key, tail);
-  return next;
-}
-
-/* ==================== 10 个自定义命令封装（§7.2 #8–#17） ==================== */
+/* ==================== 桌面自定义命令封装（明文凭据 IPC 已按 Golf §2 禁用） ==================== */
 
 export function getDesktopRuntimeConfig(): Promise<DesktopRuntimeConfig> {
   return invokeDesktop<DesktopRuntimeConfig>("desktop_get_runtime_config");
-}
-
-export function saveDesktopToken(params: {
-  origin: string;
-  token: string;
-  expectedGen: number;
-}): Promise<DesktopSaveTokenResult> {
-  return enqueueOriginCredentialOp(params.origin, () =>
-    invokeDesktop<DesktopSaveTokenResult>("desktop_auth_save_token", {
-      origin: params.origin,
-      token: params.token,
-      expectedGen: params.expectedGen,
-    }),
-  );
-}
-
-export function loadDesktopToken(origin: string): Promise<DesktopLoadTokenResult> {
-  return enqueueOriginCredentialOp(origin, () =>
-    invokeDesktop<DesktopLoadTokenResult>("desktop_auth_load_token", {
-      origin,
-    }),
-  );
-}
-
-/**
- * CAS 删除凭据（P1-02 / P2-10）：严禁暴露 force:true，必须传入 expectedTokenSha256 与 expectedGen。
- */
-export function clearDesktopToken(params: {
-  origin: string;
-  expectedTokenSha256: string;
-  expectedGen: number;
-}): Promise<DesktopClearTokenResult> {
-  return enqueueOriginCredentialOp(params.origin, () =>
-    invokeDesktop<DesktopClearTokenResult>("desktop_auth_clear_token", {
-      origin: params.origin,
-      expectedTokenSha256: params.expectedTokenSha256,
-      expectedGen: params.expectedGen,
-    }),
-  );
 }
 
 export function listLocalGatewayModels(

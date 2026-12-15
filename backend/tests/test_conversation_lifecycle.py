@@ -94,6 +94,9 @@ def _source(db, owner_id, *, title="生命周期合成资料", content=SOURCE_TE
 def _evidence(source, number=1):
     document, version, chunk = source
     return {
+        "_fingerprint": service.inputs.evidence_fingerprint(inspect(chunk).session, {
+            "chunk_id": chunk.id, "version_id": version.id,
+        }),
         "source_id": f"S{number}",
         "chunk_id": chunk.id,
         "version_id": version.id,
@@ -280,11 +283,11 @@ def test_c3_revalidation_expires_cached_source_and_preserves_retrieval(
         assert records[0].build_id == version_id
 
 
-def test_c4_withdrawing_uncited_evidence_does_not_refuse_valid_citation(db_session, lifecycle, monkeypatch):
+def test_c4_withdrawing_uncited_evidence_refuses_the_whole_answer(db_session, lifecycle, monkeypatch):
     actor, conversation = lifecycle
     selected = _source(db_session, actor.user_id, title="被引用资料")
     unused = _source(db_session, actor.user_id, title="未引用资料")
-    selected_id, unused_id = selected[1].id, unused[1].id
+    unused_id = unused[1].id
     evidence = [_evidence(selected), _evidence(unused, 2)]
     monkeypatch.setattr(service, "_answer", lambda *args: _generated(evidence))
     setter = _setter()
@@ -300,15 +303,15 @@ def test_c4_withdrawing_uncited_evidence_does_not_refuse_valid_citation(db_sessi
     finally:
         setter(None)
 
-    assert payload["assistant"]["answer_status"] == "answered"
-    assert payload["assistant"]["reason_code"] == "OK"
-    assert len(payload["assistant"]["citations"]) == 1
+    assert payload["assistant"]["answer_status"] == "refused"
+    assert payload["assistant"]["reason_code"] == "SOURCE_UNAVAILABLE"
+    assert payload["assistant"]["content"] == "" and payload["assistant"]["citations"] == []
     with SessionLocal() as other:
         citation = other.scalar(select(MessageCitation).where(MessageCitation.message_id == payload["assistant"]["id"]))
-        assert citation.version_id == selected_id
+        assert citation is None
         records = other.scalars(select(RetrievalRecord).where(RetrievalRecord.message_id == payload["assistant"]["id"])).all()
         assert len(records) == 2
-        assert sorted(record.selected for record in records) == [False, True]
+        assert not any(record.selected for record in records)
 
 
 def test_c5_cancel_during_generation_wins_and_send_replays_one_terminal(db_session, lifecycle):
@@ -836,7 +839,7 @@ def test_c11_deleted_cited_chunk_refuses_and_keeps_only_live_retrieval(
     _c11_assert_persisted(conversation_id, request_id, payload, live_chunk_ids, set(), generated[1])
 
 
-def test_c11_deleted_uncited_chunk_preserves_answer_and_two_live_retrievals(
+def test_c11_deleted_uncited_chunk_refuses_and_preserves_two_live_retrievals(
     db_session, c11_sources, monkeypatch
 ):
     actor, conversation_id, sources = c11_sources
@@ -850,11 +853,10 @@ def test_c11_deleted_uncited_chunk_preserves_answer_and_two_live_retrievals(
     request_id = "b12-c11-uncited-deleted"
     payload = _c11_send_with_real_delete(actor, db_session, conversation_id, request_id, deleted)
     assert payload["replayed"] is False
-    assert payload["assistant"]["answer_status"] == "answered"
-    assert payload["assistant"]["reason_code"] == "OK"
-    assert payload["assistant"]["content"] == generated[0]["answer"]
-    assert len(payload["assistant"]["citations"]) == 1
-    _c11_assert_persisted(conversation_id, request_id, payload, live_chunk_ids, {cited_chunk_id}, generated[1])
+    assert payload["assistant"]["answer_status"] == "refused"
+    assert payload["assistant"]["reason_code"] == "SOURCE_UNAVAILABLE"
+    assert payload["assistant"]["content"] == "" and payload["assistant"]["citations"] == []
+    _c11_assert_persisted(conversation_id, request_id, payload, live_chunk_ids, set(), generated[1])
     with SessionLocal() as verifying:
         assert verifying.scalar(select(func.count()).select_from(RetrievalRecord).where(
             RetrievalRecord.chunk_id == deleted_chunk_id
@@ -876,9 +878,9 @@ def test_c11_empty_citations_still_filter_deleted_evidence(db_session, c11_sourc
     live_chunk_ids = {surviving[2].id}
     request_id = f"b12-c11-empty-citations-{answer_status}"
     payload = _c11_send_with_real_delete(actor, db_session, conversation_id, request_id, deleted)
-    assert payload["assistant"]["answer_status"] == answer_status
-    assert payload["assistant"]["reason_code"] == "ORIGINAL"
-    assert payload["assistant"]["content"] == "保留原终态正文"
+    assert payload["assistant"]["answer_status"] == "refused"
+    assert payload["assistant"]["reason_code"] == "SOURCE_UNAVAILABLE"
+    assert payload["assistant"]["content"] == "" and payload["assistant"]["citations"] == []
     _c11_assert_persisted(conversation_id, request_id, payload, live_chunk_ids, set(), snapshot)
 
 

@@ -2,19 +2,53 @@ import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import {
+  clearWorkspaceContext,
+  DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED,
+  getCsrf,
   getDesktopBearerToken,
+  getWorkspaceContext,
   resetDesktopClientStateForTests,
 } from "../../api/client";
 import {
   registerActiveGatewayRequest,
   registerSessionCleanupHook,
 } from "../../api/desktop";
-import { closeActiveUserDb, getActiveLocalDb } from "../../offline/db";
-import { bumpAuthSessionGen, clearLastUser, readLastUser, saveLastUser } from "../../offline/network";
-import { useAuth } from "../auth";
+import { CampusLocalDB, closeActiveUserDb, getActiveLocalDb } from "../../offline/db";
+import { clearLastUser, readLastUser, saveLastUser, uninstallAuthFetchGuard } from "../../offline/network";
+import { createTaskLocal } from "../../offline/repository";
+import { getSyncSnapshot, stopSync } from "../../offline/syncEngine";
+import { extractAndClearTicketFromHash, useAuth } from "../auth";
 
-const SHA_A = "a".repeat(64);
-const SHA_B = "b".repeat(64);
+function makeBootstrapPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    auth_mode: "local",
+    workspace_id: "81fd84f4-9863-49b1-9378-c3ef782fd735",
+    generation: 1,
+    owner_id: 7,
+    is_demo: true,
+    profile: {
+      display_name: "同学",
+      department: "人工智能学院",
+      grade: "2023级",
+      major: "软件工程",
+      graduation_year: 2027,
+      school_id: 3442,
+      school_name: "重庆文理学院",
+    },
+    capabilities: {
+      study: true,
+      govern: true,
+      sync: true,
+      demo_reset: true,
+      desktop_gateway: false,
+    },
+    generation_model: { provider: "mock", model: "mock-extractive-v1" },
+    embedding_model: { provider: "hash", model: "mock-hash-bigram-v1", dimension: 256 },
+    csrf_token: "csrf-boot-1",
+    expires_at: "2026-12-16T04:00:00Z",
+    ...overrides,
+  };
+}
 
 function setupMockTauri(invokeImpl: (cmd: string, args?: any) => Promise<any>) {
   const invoke = vi.fn(invokeImpl);
@@ -34,198 +68,287 @@ function setupMockTauri(invokeImpl: (cmd: string, args?: any) => Promise<any>) {
   return invoke;
 }
 
-describe("M4-A auth-desktop (V4 fingerprint hydration, crash-consistent order, dual CAS & A->B isolation)", () => {
+describe("System session contract, launcher ticket exchange, demo reset idempotency & desktop native-bridge-closed policy", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(async () => {
-    globalThis.fetch = originalFetch;
+    await stopSync({ bumpEpoch: true }).catch(() => {});
     await closeActiveUserDb().catch(() => {});
+    uninstallAuthFetchGuard();
+    globalThis.fetch = originalFetch;
     clearLastUser();
+    clearWorkspaceContext();
     delete window.__TAURI__;
     resetDesktopClientStateForTests();
+    window.history.replaceState(null, "", "/");
+    for (const name of [
+      "campus_local_w_81fd84f4-9863-49b1-9378-c3ef782fd735_g1_u7",
+      "campus_local_w_81fd84f4-9863-49b1-9378-c3ef782fd735_g2_u7",
+    ]) {
+      await CampusLocalDB.delete(name).catch(() => {});
+    }
     vi.restoreAllMocks();
   });
 
-  it("NEVER opens User A Dexie when Token B mismatches last_user A fingerprint (P1-01)", async () => {
+  it("extracts #ticket from URL hash, immediately clears URL hash via replaceState, exchanges POST /system/session, and bootstraps workspace", async () => {
     setActivePinia(createPinia());
-    resetDesktopClientStateForTests({
-      desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
-    });
+    window.history.replaceState(null, "", "/today?view=1#ticket=one-time-secret-ticket&keep=yes");
 
-    // Stale last_user A on disk with SHA_A, while Credential Manager holds Token B (SHA_B)
-    saveLastUser(
-      { id: 1, username: "stuA", role: "student", display_name: "A", department: "CS", grade: "2023" },
-      false,
-      SHA_A,
-    );
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
 
-    setupMockTauri(async (cmd) => {
-      if (cmd === "desktop_get_runtime_config") {
-        return {
-          api_origin: "https://api.campus.edu",
-          mode: "production",
-          acceptance_build: false,
-          desktop_origin: "http://tauri.localhost",
-          realm_changed: false,
-          previous_api_origin: null,
-          global_shortcut: "Alt+Space",
-          shortcut_registered: true,
-          app_version: "0.1.0",
-        };
-      }
-      if (cmd === "desktop_auth_load_token") {
-        return { token: "token-B", token_sha256: SHA_B, gen: 3 };
-      }
-      return { updated: true, accepted: 0, rejected: 0 };
-    });
-
-    const auth = useAuth();
-    await auth.hydrateDesktopSession({ backgroundVerify: false });
-
-    expect(auth.user).toBeNull();
-    expect(getActiveLocalDb()).toBeNull();
-    // Token B is staged in memory for background /auth/me verification only
-    expect(getDesktopBearerToken()).toBe("token-B");
-  });
-
-  it("opens User A Dexie offline ONLY when token_sha256 matches last_user.token_fingerprint", async () => {
-    setActivePinia(createPinia());
-    resetDesktopClientStateForTests({
-      desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
-    });
-
-    saveLastUser(
-      { id: 1, username: "stuA", role: "student", display_name: "A", department: "CS", grade: "2023" },
-      false,
-      SHA_A,
-    );
-
-    setupMockTauri(async (cmd) => {
-      if (cmd === "desktop_get_runtime_config") {
-        return {
-          api_origin: "https://api.campus.edu",
-          mode: "production",
-          acceptance_build: false,
-          desktop_origin: "http://tauri.localhost",
-          realm_changed: false,
-          previous_api_origin: null,
-          global_shortcut: "Alt+Space",
-          shortcut_registered: true,
-          app_version: "0.1.0",
-        };
-      }
-      if (cmd === "desktop_auth_load_token") {
-        return { token: "token-A", token_sha256: SHA_A, gen: 1 };
-      }
-      return { updated: true, accepted: 0, rejected: 0 };
-    });
-
-    const auth = useAuth();
-    await auth.hydrateDesktopSession({ backgroundVerify: false });
-
-    expect(auth.user?.id).toBe(1);
-    expect(auth.offlineSession).toBe(true);
-    expect(getActiveLocalDb()?.ownerUserId).toBe(1);
-  });
-
-  it("enforces crash-consistent login (save CM first -> last_user second) & logout (clearLastUser first -> CAS clear second) and rejects save CAS conflict", async () => {
-    setActivePinia(createPinia());
-    resetDesktopClientStateForTests({
-      desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
-    });
-
-    const events: string[] = [];
-    const invoke = setupMockTauri(async (cmd, args) => {
-      if (cmd === "desktop_get_runtime_config") {
-        return {
-          api_origin: "https://api.campus.edu",
-          mode: "production",
-          acceptance_build: false,
-          desktop_origin: "http://tauri.localhost",
-          realm_changed: false,
-          previous_api_origin: null,
-          global_shortcut: "Alt+Space",
-          shortcut_registered: true,
-          app_version: "0.1.0",
-        };
-      }
-      if (cmd === "desktop_auth_load_token") {
-        return { token: null, token_sha256: null, gen: 0 };
-      }
-      if (cmd === "desktop_auth_save_token") {
-        events.push(`save:lastUserExists=${Boolean(readLastUser())}:expectedGen=${args.expectedGen}`);
-        return { saved: true, token_sha256: SHA_A, gen: 1 };
-      }
-      if (cmd === "desktop_auth_clear_token") {
-        events.push(`clear:lastUserExists=${Boolean(readLastUser())}:expectedGen=${args.expectedGen}`);
-        return { cleared: true, gen: 2 };
-      }
-      return { updated: true, accepted: 0, rejected: 0 };
-    });
-
-    const auth = useAuth();
-    await auth.hydrateDesktopSession({ backgroundVerify: false });
-
-    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/auth/login")) {
-        expect((init?.headers as Record<string, string>)["X-Client-Mode"]).toBe("desktop");
-        expect(init?.credentials).toBe("omit");
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      calls.push({
+        url,
+        method,
+        headers: { ...((init?.headers as Record<string, string>) || {}) },
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      if (url.endsWith("/api/v1/system/session") && method === "POST") {
+        // Ticket must ALREADY be cleared from window.location.hash before network request runs
+        expect(window.location.hash).not.toContain("one-time-secret-ticket");
         return new Response(
           JSON.stringify({
-            user: { id: 1, username: "stuA", role: "student", display_name: "A", department: "CS", grade: "2023" },
-            csrf_token: "csrf-unused",
-            session_token: "raw-desktop-token",
-            demo_mode: false,
-            model_provider: "mock",
-            app_name: "校园知识",
-            school: "重庆文理学院",
+            workspace_id: "81fd84f4-9863-49b1-9378-c3ef782fd735",
+            generation: 1,
+            csrf_token: "csrf-from-session",
+            expires_at: "2026-12-16T04:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/system/bootstrap")) {
+        return new Response(JSON.stringify(makeBootstrapPayload()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/sync/pull")) {
+        return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), {
+          status: 200,
+        });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const auth = useAuth();
+    const ok = await auth.bootstrap();
+    expect(ok).toBe(true);
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(window.location.hash).toBe("#keep=yes");
+    expect(extractAndClearTicketFromHash()).toBeNull();
+
+    const sessionCall = calls.find((c) => c.url.endsWith("/api/v1/system/session"));
+    expect(sessionCall).toBeDefined();
+    expect(sessionCall!.body).toBe(JSON.stringify({ ticket: "one-time-secret-ticket" }));
+    expect(sessionCall!.headers["X-CSRF-Token"]).toBeUndefined();
+    expect(sessionCall!.headers["X-Workspace-Id"]).toBeUndefined();
+
+    expect(auth.workspaceId).toBe("81fd84f4-9863-49b1-9378-c3ef782fd735");
+    expect(auth.generation).toBe(1);
+    expect(auth.ownerId).toBe(7);
+    expect(auth.isDemo).toBe(true);
+    expect(auth.capabilities.govern).toBe(true);
+    expect(auth.capabilities.study).toBe(true);
+    expect(getCsrf()).toBe("csrf-boot-1");
+    expect(getWorkspaceContext()).toEqual({
+      workspaceId: "81fd84f4-9863-49b1-9378-c3ef782fd735",
+      generation: 1,
+    });
+    expect(getActiveLocalDb()?.name).toBe(
+      "campus_local_w_81fd84f4-9863-49b1-9378-c3ef782fd735_g1_u7",
+    );
+    expect(readLastUser()?.workspace_id).toBe("81fd84f4-9863-49b1-9378-c3ef782fd735");
+    expect(readLastUser()?.generation).toBe(1);
+  });
+
+  it("clears empty #ticket= from URL hash via replaceState and returns null", () => {
+    window.history.replaceState(null, "", "/today#ticket=&tab=plans");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    expect(extractAndClearTicketFromHash()).toBeNull();
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(window.location.hash).toBe("#tab=plans");
+
+    window.history.replaceState(null, "", "/today#ticket=");
+    expect(extractAndClearTicketFromHash()).toBeNull();
+    expect(window.location.hash).toBe("");
+  });
+
+  it("falls back to restoreOfflineWorkspace when #ticket exchange encounters a network error", async () => {
+    setActivePinia(createPinia());
+    const wsId = "81fd84f4-9863-49b1-9378-c3ef782fd735";
+    saveLastUser(
+      {
+        id: 7,
+        username: "local-owner",
+        role: "student",
+        display_name: "离线同学",
+        department: "人工智能学院",
+        grade: "2023级",
+      },
+      false,
+      { workspace_id: wsId, generation: 1, is_demo: true },
+    );
+
+    window.history.replaceState(null, "", "/today#ticket=offline-launcher-ticket");
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) as unknown as typeof fetch;
+
+    const auth = useAuth();
+    const ok = await auth.bootstrap();
+    expect(ok).toBe(true);
+    expect(window.location.hash).toBe("");
+    expect(auth.offlineSession).toBe(true);
+    expect(auth.sessionExpired).toBe(false);
+    expect(auth.workspaceId).toBe(wsId);
+    expect(auth.generation).toBe(1);
+    expect(auth.user?.id).toBe(7);
+    expect(getActiveLocalDb()?.name).toBe(`campus_local_w_${wsId}_g1_u7`);
+  });
+
+  it("handles 401 on refresh GET /system/bootstrap by pausing sync, keeping pending outbox intact, and showing launcher reopen state", async () => {
+    setActivePinia(createPinia());
+
+    let bootStatus = 200;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/system/bootstrap")) {
+        if (bootStatus === 401) {
+          return new Response(
+            JSON.stringify({ code: "UNAUTHORIZED", message: "会话已过期" }),
+            { status: 401 },
+          );
+        }
+        return new Response(JSON.stringify(makeBootstrapPayload()), { status: 200 });
+      }
+      if (url.includes("/api/v1/sync/pull")) {
+        return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), {
+          status: 200,
+        });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const auth = useAuth();
+    expect(await auth.bootstrap()).toBe(true);
+
+    const db = getActiveLocalDb()!;
+    await createTaskLocal(db, {
+      title: "Pending before 401",
+      scheduled_date: "2026-12-15",
+      estimated_minutes: 30,
+    });
+    expect(await db.sync_outbox.count()).toBe(1);
+
+    // Refresh returns 401 -> sync paused, pending outbox preserved, launcher reopen prompt set
+    bootStatus = 401;
+    expect(await auth.bootstrap()).toBe(false);
+    expect(auth.sessionExpired).toBe(true);
+    expect(auth.error).toContain("启动器");
+    expect(auth.user).toBeNull();
+    expect(getCsrf()).toBe("");
+    expect((await getSyncSnapshot()).status).toBe("paused_auth");
+    // Outbox is preserved in Dexie
+    expect(await db.sync_outbox.count()).toBe(1);
+  });
+
+  it("supports idempotent POST /system/demo/reset with X-Idempotency-Key + workspace preconditions and switches Dexie generation on success", async () => {
+    setActivePinia(createPinia());
+    const invoke = setupMockTauri(async () => ({ updated: true, accepted: 0, rejected: 0, cancelled: true }));
+    // Keep Web transport mode while mocking Tauri teardown hooks
+    resetDesktopClientStateForTests({ desktopMode: false });
+
+    let currentGen = 1;
+    let resetAttempt = 0;
+    const resetHeaders: Array<Record<string, string>> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/v1/system/bootstrap")) {
+        return new Response(
+          JSON.stringify(makeBootstrapPayload({ generation: currentGen, csrf_token: `csrf-g${currentGen}` })),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/v1/system/demo/reset") && method === "POST") {
+        resetAttempt += 1;
+        resetHeaders.push({ ...((init?.headers as Record<string, string>) || {}) });
+        if (resetAttempt === 1) {
+          return new Response(
+            JSON.stringify({ code: "WORKSPACE_BUSY", message: "维护进行中，请重试" }),
+            { status: 409 },
+          );
+        }
+        currentGen = 2;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            workspace_id: "81fd84f4-9863-49b1-9378-c3ef782fd735",
+            generation: 2,
+            is_demo: true,
+            replayed: false,
           }),
           { status: 200 },
         );
       }
-      if (url.endsWith("/auth/logout")) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      if (url.includes("/api/v1/sync/pull")) {
+        return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), {
+          status: 200,
+        });
       }
-      return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), { status: 200 });
+      return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
 
-    await auth.login("stuA", "pass1234");
-    expect(events[0]).toBe("save:lastUserExists=false:expectedGen=0");
-    expect(readLastUser()?.token_fingerprint).toBe(SHA_A);
-    // Raw token NEVER enters localStorage
-    expect(JSON.stringify(localStorage)).not.toContain("raw-desktop-token");
+    const auth = useAuth();
+    await auth.bootstrap();
+    expect(auth.generation).toBe(1);
+    const prevSessionGen = auth.sessionGen;
 
-    await auth.logout();
-    expect(events[1]).toBe("clear:lastUserExists=false:expectedGen=1");
-    expect(readLastUser()).toBeNull();
-    expect(getDesktopBearerToken()).toBe("");
-    expect(invoke).toHaveBeenCalledWith("desktop_auth_clear_token", {
-      origin: "https://api.campus.edu",
-      expectedTokenSha256: SHA_A,
-      expectedGen: 1,
-    });
+    const cleanupHook = vi.fn();
+    const unreg = registerSessionCleanupHook(cleanupHook);
+    registerActiveGatewayRequest("lgw_demo_g1");
+
+    // 1st attempt encounters 409 WORKSPACE_BUSY -> retains idempotency key for retry
+    await expect(auth.resetDemoWorkspace()).rejects.toMatchObject({ code: "WORKSPACE_BUSY", status: 409 });
+    expect(auth.pendingDemoResetKey).not.toBe("");
+
+    // 2nd attempt reuses exact same X-Idempotency-Key & original workspace/generation preconditions
+    const res = await auth.resetDemoWorkspace();
+    unreg();
+
+    expect(res.ok).toBe(true);
+    expect(res.generation).toBe(2);
+    expect(resetHeaders).toHaveLength(2);
+    expect(resetHeaders[1]["X-Idempotency-Key"]).toBe(resetHeaders[0]["X-Idempotency-Key"]);
+    expect(resetHeaders[0]["X-Workspace-Id"]).toBe("81fd84f4-9863-49b1-9378-c3ef782fd735");
+    expect(resetHeaders[0]["X-Workspace-Generation"]).toBe("1");
+    expect(resetHeaders[1]["X-Workspace-Generation"]).toBe("1");
+    expect(resetHeaders[0]["X-CSRF-Token"]).toBe("csrf-g1");
+
+    // Isolation switch ran: sessionGen bumped, cleanup hooks fired, Dexie switched to g2 DB
+    expect(cleanupHook).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("local_gateway_cancel", { req: { request_id: "lgw_demo_g1" } });
+    expect(auth.sessionGen).toBeGreaterThan(prevSessionGen);
+    expect(auth.generation).toBe(2);
+    expect(getActiveLocalDb()?.name).toBe(
+      "campus_local_w_81fd84f4-9863-49b1-9378-c3ef782fd735_g2_u7",
+    );
   });
 
-  it("executes 5-step A->B isolation switch: closes WS, cancels gateway streams, clears Rust timers, bumps sessionGen & switches Dexie", async () => {
+  it("desktop hydration validates compile-time origin fail-closed and NEVER reads plaintext Bearer tokens into JS (Golf §2)", async () => {
+    expect(DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED).toBe(false);
     setActivePinia(createPinia());
     resetDesktopClientStateForTests({
       desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
+      frontendBuildOrigin: "https://a.campus.edu",
     });
-
-    saveLastUser(
-      { id: 1, username: "stuA", role: "student", display_name: "A", department: "CS", grade: "2023" },
-      false,
-      SHA_A,
-    );
 
     const invoke = setupMockTauri(async (cmd) => {
       if (cmd === "desktop_get_runtime_config") {
         return {
-          api_origin: "https://api.campus.edu",
+          api_origin: "https://b.campus.edu",
           mode: "production",
           acceptance_build: false,
           desktop_origin: "http://tauri.localhost",
@@ -236,118 +359,19 @@ describe("M4-A auth-desktop (V4 fingerprint hydration, crash-consistent order, d
           app_version: "0.1.0",
         };
       }
-      if (cmd === "desktop_auth_load_token") {
-        return { token: "token-A", token_sha256: SHA_A, gen: 1 };
-      }
-      return { updated: true, accepted: 0, rejected: 0, cancelled: true };
+      return {};
     });
 
     const auth = useAuth();
-    await auth.hydrateDesktopSession({ backgroundVerify: false });
-    expect(auth.user?.id).toBe(1);
-    const prevGen = auth.sessionGen;
+    await auth.hydrateDesktopSession();
 
-    const wsClosed = vi.fn();
-    const unreg = registerSessionCleanupHook(wsClosed);
-    registerActiveGatewayRequest("lgw_in_flight_A");
-
-    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith("/auth/me")) {
-        return new Response(
-          JSON.stringify({
-            user: { id: 2, username: "stuB", role: "student", display_name: "B", department: "Math", grade: "2024" },
-            csrf_token: "",
-            demo_mode: false,
-            model_provider: "mock",
-            app_name: "校园知识",
-            school: "重庆文理学院",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), { status: 200 });
-    }) as unknown as typeof fetch;
-
-    await auth.verifyDesktopSessionInBackground();
-    unreg();
-
-    expect(wsClosed).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("local_gateway_cancel", {
-      req: { request_id: "lgw_in_flight_A" },
-    });
-    expect(invoke).toHaveBeenCalledWith("desktop_tray_set_focus", {
-      req: { phase: "idle", remaining_seconds: 0 },
-    });
-    expect(invoke).toHaveBeenCalledWith("desktop_reminders_sync", { req: { items: [] } });
-    expect(auth.sessionGen).toBeGreaterThan(prevGen);
-    expect(auth.user?.id).toBe(2);
-    expect(getActiveLocalDb()?.ownerUserId).toBe(2);
-  });
-
-  it("P1-1 / V4: clears last_user and memory token synchronously before hanging /auth/logout so crash + offline restart stays neutral with zero Dexie open", async () => {
-    setActivePinia(createPinia());
-    resetDesktopClientStateForTests({
-      desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
-    });
-
-    saveLastUser(
-      { id: 1, username: "stuA", role: "student", display_name: "A", department: "CS", grade: "2023" },
-      false,
-      SHA_A,
-    );
-
-    setupMockTauri(async (cmd) => {
-      if (cmd === "desktop_get_runtime_config") {
-        return {
-          api_origin: "https://api.campus.edu",
-          mode: "production",
-          acceptance_build: false,
-          desktop_origin: "http://tauri.localhost",
-          realm_changed: false,
-          previous_api_origin: null,
-          global_shortcut: "Alt+Space",
-          shortcut_registered: true,
-          app_version: "0.1.0",
-        };
-      }
-      if (cmd === "desktop_auth_load_token") {
-        // Credential Manager still holds token-A because process crashed before CAS clear_token ran
-        return { token: "token-A", token_sha256: SHA_A, gen: 1 };
-      }
-      return { updated: true, accepted: 0, rejected: 0, cleared: true, gen: 2 };
-    });
-
-    const auth = useAuth();
-    await auth.hydrateDesktopSession({ backgroundVerify: false });
-    expect(auth.user?.id).toBe(1);
-    expect(getActiveLocalDb()?.ownerUserId).toBe(1);
-
-    // Hang /auth/logout indefinitely to simulate process termination mid-logout
-    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch;
-
-    const hangingLogout = auth.logout();
-    void hangingLogout.catch(() => {});
-
-    // Synchronously cleared BEFORE any await completes
-    expect(readLastUser()).toBeNull();
+    expect(auth.desktopApiStatus).toBe("origin_mismatch");
+    expect(auth.desktopNativeAuthDisabled).toBe(true);
+    expect(auth.capabilities.desktop_gateway).toBe(false);
+    expect(auth.user).toBeNull();
     expect(getDesktopBearerToken()).toBe("");
-
-    // Simulate process exit & cold offline restart: abort hanging logout, close Dexie, reset Pinia, re-hydrate offline
-    bumpAuthSessionGen();
-    await closeActiveUserDb();
-    resetDesktopClientStateForTests({
-      desktopMode: true,
-      frontendBuildOrigin: "https://api.campus.edu",
-    });
-    setActivePinia(createPinia());
-    const restartedAuth = useAuth();
-    await restartedAuth.hydrateDesktopSession({ backgroundVerify: false });
-
-    // Offline restart MUST stay on neutral unauthenticated state and NEVER open User A Dexie
-    expect(restartedAuth.user).toBeNull();
-    expect(restartedAuth.offlineSession).toBe(false);
     expect(getActiveLocalDb()).toBeNull();
-    expect(readLastUser()).toBeNull();
+    // Plaintext token IPC must NOT be invoked during desktop hydration in v1
+    expect(invoke).not.toHaveBeenCalledWith("desktop_auth_load_token", expect.anything());
   });
 });

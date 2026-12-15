@@ -5,6 +5,7 @@ import ElementPlus, { ElMessage } from "element-plus";
 import { router } from "../../router";
 import { useAuth } from "../../stores/auth";
 import AppShell from "../../components/AppShell.vue";
+import { CampusLocalDB } from "../db";
 import { cleanupOfflineTestEnv, freshTestPinia, setNavigatorOnline, trackTestUserId } from "./testHelpers";
 
 function routeRecordId(r: { path: string; name?: unknown; redirect?: unknown }): string {
@@ -17,19 +18,33 @@ function flattenRoutes() {
   return router.getRoutes();
 }
 
-describe("h4: 41-route offline guard audit, cold start & AppShell offline badges", () => {
+describe("h4: 34-route offline guard audit, cold start & session-expired banner", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await cleanupOfflineTestEnv([1, 9]);
+    await CampusLocalDB.delete("campus_local_w_ws-cold-1_g1_u1").catch(() => {});
   });
 
-  it("verifies router has 41 distinct route records (14 admin) and parent '/' never sets meta.offline", () => {
+  it("verifies router has 34 distinct route records (12 governance/admin, 0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
     const records = flattenRoutes();
     const adminRecords = records.filter((r) => r.path.startsWith("/admin/"));
     const ids = records.map(routeRecordId);
-    expect(records.length).toBe(41);
-    expect(new Set(ids).size).toBe(41);
-    expect(adminRecords.length).toBe(14);
+    expect(records.length).toBe(34);
+    expect(new Set(ids).size).toBe(34);
+    expect(adminRecords.length).toBe(12);
+
+    // Retired routes must not exist
+    for (const retired of [
+      "/login",
+      "/community",
+      "/track",
+      "/track/compare",
+      "/account/password",
+      "/admin/chat-reports",
+      "/admin/chat-restrictions",
+    ]) {
+      expect(router.resolve(retired).name).toBe("not-found");
+    }
 
     const rootShell = router.options.routes.find((r) => r.path === "/");
     expect(rootShell).toBeDefined();
@@ -38,19 +53,19 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
     expect(childRedirect?.meta?.offline).toBe(true);
   });
 
-  it("audits all 41 router.getRoutes() records with 41 real router.push calls (including /login, / redirect & / shell)", async () => {
+  it("audits all 34 router.getRoutes() records with 34 real router.push calls offline", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
-    const stuUser = {
+    const ownerUser = {
       id: 1,
-      username: "stu1",
+      username: "local-owner",
       role: "student" as const,
-      display_name: "Stu 1",
-      department: "CS",
-      grade: "2023",
+      display_name: "本地所有者",
+      department: "人工智能学院",
+      grade: "2023级",
     };
-    auth.user = stuUser;
+    auth.user = ownerUser;
     auth.ready = true;
     setNavigatorOnline(false);
 
@@ -63,15 +78,13 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
       samplePath: string;
       expectPath: string;
       expectAllowed: boolean;
-      unauthenticated?: boolean;
       checkShellNoInherit?: boolean;
     };
 
     const specByRecordId: Record<string, AuditSpec> = {
-      "/login#login": { samplePath: "/login", expectPath: "/login", expectAllowed: true, unauthenticated: true },
       "/motion#motion": { samplePath: "/motion", expectPath: "/motion", expectAllowed: true },
       "/#shell": {
-        samplePath: "/community",
+        samplePath: "/admin/overview",
         expectPath: "/today",
         expectAllowed: false,
         checkShellNoInherit: true,
@@ -85,24 +98,18 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
       "/focus#focus": { samplePath: "/focus", expectPath: "/focus", expectAllowed: true },
       "/library#library": { samplePath: "/library", expectPath: "/library", expectAllowed: true },
       "/library/:docId#library-doc": { samplePath: "/library/1", expectPath: "/library/1", expectAllowed: true },
-      "/insights#insights": { samplePath: "/insights", expectPath: "/insights", expectAllowed: true },
-      "/graduation#graduation": { samplePath: "/graduation", expectPath: "/graduation", expectAllowed: true },
-      "/design#design": { samplePath: "/design", expectPath: "/design", expectAllowed: true },
-      "/settings#settings-root": { samplePath: "/settings", expectPath: "/settings/profile", expectAllowed: true },
-      "/settings/:tab#settings": { samplePath: "/settings/term", expectPath: "/settings/term", expectAllowed: true },
-      "/403#forbidden": { samplePath: "/403", expectPath: "/403", expectAllowed: true },
-      "/:pathMatch(.*)*#not-found": { samplePath: "/unknown-page-404", expectPath: "/unknown-page-404", expectAllowed: true },
-      // M4-A：/assistant 与 /assistant/:id 开放 meta.offline: true（支持本地 BM25 与仅内存本机临时回答）
       "/assistant#assistant": { samplePath: "/assistant", expectPath: "/assistant", expectAllowed: true },
       "/assistant/:id#assistant-detail": { samplePath: "/assistant/1", expectPath: "/assistant/1", expectAllowed: true },
+      "/insights#insights": { samplePath: "/insights", expectPath: "/insights", expectAllowed: true },
+      "/graduation#graduation": { samplePath: "/graduation", expectPath: "/graduation", expectAllowed: true },
       "/services#redirect:/assistant": { samplePath: "/services", expectPath: "/assistant", expectAllowed: true },
-      // Blocked 5 online-only student routes
-      "/community#community": { samplePath: "/community", expectPath: "/today", expectAllowed: false },
-      "/track#track": { samplePath: "/track", expectPath: "/today", expectAllowed: false },
-      "/track/compare#track-compare": { samplePath: "/track/compare", expectPath: "/today", expectAllowed: false },
-      "/account/password#password": { samplePath: "/account/password", expectPath: "/today", expectAllowed: false },
+      "/design#design": { samplePath: "/design", expectPath: "/design", expectAllowed: true },
+      "/settings#settings-root": { samplePath: "/settings", expectPath: "/settings/profile", expectAllowed: true },
+      "/settings/:tab#settings": { samplePath: "/settings/privacy", expectPath: "/settings/privacy", expectAllowed: true },
       "/account/privacy#privacy": { samplePath: "/account/privacy", expectPath: "/today", expectAllowed: false },
-      // Blocked 14 admin routes
+      "/403#forbidden": { samplePath: "/403", expectPath: "/403", expectAllowed: true },
+      "/:pathMatch(.*)*#not-found": { samplePath: "/unknown-page-404", expectPath: "/unknown-page-404", expectAllowed: true },
+      // 12 online-only governance/quality routes
       "/admin/overview#admin-overview": { samplePath: "/admin/overview", expectPath: "/today", expectAllowed: false },
       "/admin/knowledge-gaps#admin-knowledge-gaps": { samplePath: "/admin/knowledge-gaps", expectPath: "/today", expectAllowed: false },
       "/admin/academic-rules#admin-academic-rules": { samplePath: "/admin/academic-rules", expectPath: "/today", expectAllowed: false },
@@ -115,13 +122,11 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
       "/admin/messages#admin-messages": { samplePath: "/admin/messages", expectPath: "/today", expectAllowed: false },
       "/admin/messages/:id#admin-message-detail": { samplePath: "/admin/messages/1", expectPath: "/today", expectAllowed: false },
       "/admin/feedback#admin-feedback": { samplePath: "/admin/feedback", expectPath: "/today", expectAllowed: false },
-      "/admin/chat-reports#admin-chat-reports": { samplePath: "/admin/chat-reports", expectPath: "/today", expectAllowed: false },
-      "/admin/chat-restrictions#admin-chat-restrictions": { samplePath: "/admin/chat-restrictions", expectPath: "/today", expectAllowed: false },
     };
 
     const records = flattenRoutes();
-    expect(records.length).toBe(41);
-    expect(Object.keys(specByRecordId).length).toBe(41);
+    expect(records.length).toBe(34);
+    expect(Object.keys(specByRecordId).length).toBe(34);
 
     const auditedIds = new Set<string>();
     let realPushCount = 0;
@@ -135,11 +140,6 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
       await router.push(id === "/#redirect:/today" ? "/plans" : "/today");
       warnSpy.mockClear();
 
-      if (spec.unauthenticated) {
-        auth.user = null;
-      } else {
-        auth.user = stuUser;
-      }
       if (spec.checkShellNoInherit) {
         expect(record.meta?.offline).toBeUndefined();
       }
@@ -153,96 +153,40 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
       } else {
         expect(warnSpy).toHaveBeenCalled();
       }
-
-      auth.user = stuUser;
     }
 
-    expect(realPushCount).toBe(41);
-    expect(auditedIds.size).toBe(41);
-    console.info(
-      `[h4-41-audit] total_records=${records.length} real_pushes=${realPushCount} unique_record_ids=${auditedIds.size}`,
-    );
-
-    // Authenticated student visiting /login offline is redirected cleanly to /today
-    await router.push("/login");
-    expect(router.currentRoute.value.path).toBe("/today");
+    expect(realPushCount).toBe(34);
+    expect(auditedIds.size).toBe(34);
   });
 
-  it("allows offline admin on /403, unknown 404 & /login without redirect loop (offlineSession true & false), while still redirecting online admin from /login", async () => {
+  it("allows single workspace owner to reach both study and governance routes online and updates document.title", async () => {
     freshTestPinia();
-    trackTestUserId(9);
     const auth = useAuth();
-    const adminUser = {
-      id: 9,
-      username: "admin",
-      role: "admin" as const,
-      display_name: "Admin",
-      department: "",
-      grade: "",
+    auth.ready = true;
+    auth.user = {
+      id: 1,
+      username: "local-owner",
+      role: "student",
+      display_name: "本地所有者",
+      department: "人工智能学院",
+      grade: "2023级",
     };
-
-    const warnSpy = vi.spyOn(ElMessage, "warning").mockImplementation((() => {}) as never);
-
-    for (const offlineSessionFlag of [false, true]) {
-      auth.user = adminUser;
-      auth.ready = true;
-      auth.offlineSession = offlineSessionFlag;
-      setNavigatorOnline(false);
-
-      // Item ①: public/system pages remain accessible offline even for admin
-      for (const sysPath of ["/403", "/unknown-admin-404", "/motion", "/design"]) {
-        warnSpy.mockClear();
-        await router.push(sysPath);
-        expect(router.currentRoute.value.path).toBe(sysPath);
-        expect(warnSpy).not.toHaveBeenCalled();
-      }
-
-      // Item ②: offline admin visiting /login stays on /login with NO redirect loop even when offlineSession=false
-      const navLog: string[] = [];
-      const removeHook = router.afterEach((to) => {
-        navLog.push(to.fullPath);
-      });
-      await router.push("/login");
-      expect(router.currentRoute.value.path).toBe("/login");
-      expect(navLog.some((p) => p.startsWith("/admin/"))).toBe(false);
-
-      // Offline admin hitting /admin/overview redirects cleanly to /login?reason=admin_offline without bouncing
-      navLog.length = 0;
-      warnSpy.mockClear();
-      await router.push("/admin/overview");
-      expect(router.currentRoute.value.path).toBe("/login");
-      expect(router.currentRoute.value.query.reason).toBe("admin_offline");
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(navLog).toEqual(["/login?reason=admin_offline"]);
-
-      // Offline admin hitting /settings or /settings/profile also redirects cleanly to /login?reason=admin_offline without looping
-      for (const blockedAdminSettings of ["/settings", "/settings/profile"]) {
-        navLog.length = 0;
-        warnSpy.mockClear();
-        await router.push(blockedAdminSettings);
-        expect(router.currentRoute.value.path).toBe("/login");
-        expect(router.currentRoute.value.query.reason).toBe("admin_offline");
-        expect(warnSpy).toHaveBeenCalledTimes(1);
-        expect(navLog).toEqual(["/login?reason=admin_offline"]);
-      }
-
-      // Offline admin hitting student route /today routes cleanly to /login?reason=admin_offline without looping
-      navLog.length = 0;
-      await router.push("/today");
-      expect(router.currentRoute.value.path).toBe("/login");
-      expect(router.currentRoute.value.query.reason).toBe("admin_offline");
-      removeHook();
-    }
-
-    // Online admin visiting /login still redirects to /admin/overview
     setNavigatorOnline(true);
-    auth.offlineSession = false;
-    await router.push("/login");
+
+    await router.push("/admin/overview");
     expect(router.currentRoute.value.path).toBe("/admin/overview");
+    expect(document.title).toContain("知识库质量");
+
+    await router.push("/account/privacy");
+    expect(router.currentRoute.value.path).toBe("/settings/privacy");
+
+    await router.push("/today");
+    expect(router.currentRoute.value.path).toBe("/today");
+    expect(document.title).toContain("今日学习");
   });
 
-  it("handles offline cold start deep link, fake-online network fallback & offline admin login isolation", async () => {
-    // 1. True cold start (from.matched.length === 0) via vi.resetModules() + fresh router
+  it("handles offline cold start with workspace binding, refuses legacy last_user without workspace_id, and supports fake-online network fallback", async () => {
+    // 1. True cold start (from.matched.length === 0) with valid workspace binding
     vi.resetModules();
     await import("./testHelpers");
     const { setNavigatorOnline: setFreshOnline, freshTestPinia: freshP } = await import("./testHelpers");
@@ -251,92 +195,104 @@ describe("h4: 41-route offline guard audit, cold start & AppShell offline badges
     const { router: coldRouter } = await import("../../router");
 
     freshP();
-    trackTestUserId(1);
-    saveLast({
-      id: 1,
-      username: "stu1",
-      role: "student",
-      display_name: "Stu 1",
-      department: "CS",
-      grade: "2023",
-    });
+    saveLast(
+      {
+        id: 1,
+        username: "local-owner",
+        role: "student",
+        display_name: "Owner",
+        department: "CS",
+        grade: "2023级",
+      },
+      false,
+      { workspace_id: "ws-cold-1", generation: 1, is_demo: false },
+    );
     setFreshOnline(false);
     const coldWarnSpy = vi.spyOn(FreshMsg, "warning").mockImplementation((() => {}) as never);
 
-    await coldRouter.push("/community");
+    await coldRouter.push("/admin/overview");
     expect(coldRouter.currentRoute.value.path).toBe("/today");
     expect(coldWarnSpy).toHaveBeenCalled();
     await (await import("../db")).closeActiveUserDb();
 
-    // 2. Fake-online network error (navigator.onLine === true, fetchMe rejects TypeError) -> offlineSession
+    // 2. Fake-online network error (navigator.onLine === true, bootstrap rejects TypeError) -> offlineSession
     vi.resetModules();
     const helpers2 = await import("./testHelpers");
     const { useAuth: useAuth2 } = await import("../../stores/auth");
     helpers2.freshTestPinia();
     const { saveLastUser: save2 } = await import("../network");
-    save2({
-      id: 1,
-      username: "stu1",
-      role: "student",
-      display_name: "Stu 1",
-      department: "CS",
-      grade: "2023",
-    });
+    save2(
+      {
+        id: 1,
+        username: "local-owner",
+        role: "student",
+        display_name: "Owner",
+        department: "CS",
+        grade: "2023级",
+      },
+      false,
+      { workspace_id: "ws-cold-1", generation: 1, is_demo: false },
+    );
     const auth2 = useAuth2();
     auth2.ready = false;
     helpers2.setNavigatorOnline(true);
     globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) as never;
-    await auth2.fetchMe();
+    const restored = await auth2.bootstrap();
+    expect(restored).toBe(true);
     expect(auth2.offlineSession).toBe(true);
-    expect(auth2.user?.id).toBe(1);
+    expect(auth2.workspaceId).toBe("ws-cold-1");
+    expect(auth2.generation).toBe(1);
     await (await import("../db")).closeActiveUserDb();
 
-    // 3. Offline admin cold start stays on /login?reason=admin_offline without bouncing back to /admin/overview
+    // 3. Legacy last_user WITHOUT workspace_id/generation MUST NOT auto-open legacy campus_local_u* DB
     vi.resetModules();
     const helpers3 = await import("./testHelpers");
+    const { useAuth: useAuth3 } = await import("../../stores/auth");
     const { saveLastUser: save3 } = await import("../network");
-    const { router: adminRouter } = await import("../../router");
+    const db3 = await import("../db");
     helpers3.freshTestPinia();
     save3({
-      id: 9,
-      username: "admin",
-      role: "admin",
-      display_name: "Admin",
-      department: "",
-      grade: "",
-    });
-    helpers3.setNavigatorOnline(false);
-    await adminRouter.push("/admin/overview");
-    expect(adminRouter.currentRoute.value.path).toBe("/login");
-    expect(adminRouter.currentRoute.value.query.reason).toBe("admin_offline");
-  });
-
-  it("renders AppShell online-only nav items with .is-offline and 离线 badge while remaining clickable", async () => {
-    freshTestPinia();
-    trackTestUserId(1);
-    const auth = useAuth();
-    auth.user = {
       id: 1,
-      username: "stu1",
+      username: "legacy-u1",
       role: "student",
-      display_name: "Stu 1",
+      display_name: "Legacy",
       department: "CS",
       grade: "2023",
-    };
+    });
+    helpers3.setNavigatorOnline(false);
+    const auth3 = useAuth3();
+    expect(await auth3.bootstrap()).toBe(false);
+    expect(auth3.user).toBeNull();
+    expect(db3.getActiveLocalDb()).toBeNull();
+  });
+
+  it("shows session-expired launcher reopen banner in AppShell when sessionExpired is true", async () => {
+    freshTestPinia();
+    const auth = useAuth();
     auth.ready = true;
-    setNavigatorOnline(false, true);
+    auth.user = null;
+    auth.sessionExpired = true;
+    auth.error = "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开";
+    setNavigatorOnline(true);
+
     await router.push("/today");
     await router.isReady();
 
     const wrapper = mount(AppShell, {
       global: {
         plugins: [router, ElementPlus],
+        stubs: { CommandPalette: true, FocusBar: true, RouterView: true },
       },
     });
     await flushPromises();
-    const offlineLinks = wrapper.findAll("a.nav-item.is-offline");
-    expect(offlineLinks.length).toBeGreaterThanOrEqual(2);
-    expect(wrapper.text()).toContain("离线");
+    const banner = wrapper.find('[data-testid="workspace-session-banner"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain("从启动器重新打开");
+    // Protected route content MUST NOT render when auth.user is null (renders empty state instead)
+    expect(wrapper.find('[data-testid="workspace-session-empty"]').exists()).toBe(true);
+    expect(wrapper.find("router-view-stub").exists()).toBe(false);
+    // No logout button exists in open-source single-owner AppShell
+    expect(wrapper.find("button.account__out").exists()).toBe(false);
     wrapper.unmount();
   });
 });

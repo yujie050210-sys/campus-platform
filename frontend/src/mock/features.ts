@@ -1,7 +1,5 @@
 export type GraduationItem = { key: string; name: string; detail: string; current: string; target: string; status: "ok" | "doing" | "todo"; sourceRef: string };
 export type GraduationSummary = { credits: [number, number]; gpa: [number, number]; secondClass: [number, number]; items: GraduationItem[] };
-export type TrackSubject = { code: string; name: string; scope: string; progress: number; source: string };
-export type CertTarget = { name: string; tag: string; scope: string; progress: number; ddl: string; btn: string };
 
 export const demoGraduation: GraduationSummary = {
   credits: [112, 160], gpa: [2.8, 2.0], secondClass: [6.5, 10],
@@ -16,30 +14,6 @@ export const demoGraduation: GraduationSummary = {
     { key: "english", name: "学位外语", detail: "CET-4 ≥ 425", current: "468 / 425", target: "425", status: "ok", sourceRef: "学位授予细则 v2" },
   ],
 };
-export const demoKaoyan = { school: "重庆大学", major: "计算机科学与技术 · 学硕", days: 47, progress: 38, done: 14, total: 36,
-  subjects: [
-    { code: "101", name: "思想政治理论", scope: "全国统考 · 马原 / 毛中特 / 史纲 / 思修", progress: 45, source: "统考大纲" },
-    { code: "201", name: "英语（一）", scope: "全国统考 · 阅读 / 写作 / 翻译 / 完型", progress: 52, source: "统考大纲" },
-    { code: "301", name: "数学（一）", scope: "全国统考 · 高数 / 线代 / 概率论", progress: 30, source: "统考大纲" },
-    { code: "408", name: "计算机学科专业基础", scope: "目标院校选定 · 数据结构 / 计组 / OS / 网络", progress: 26, source: "重大招生目录" },
-  ] as TrackSubject[] };
-export const demoCompetition = { days: 86, progress: 45, done: 5, total: 12,
-  competitions: [
-    { name: "蓝桥杯 · 软件类", level: "国家级", meta: "算法 / 编程 · 个人赛", match: 92, ddl: "报名截止 12-20", joined: true },
-    { name: "全国大学生数学建模", level: "国家级", meta: "建模 / 论文 · 3 人组队", match: 88, ddl: "校选报名 03-01", joined: true },
-    { name: "天池 · 大数据竞赛", level: "企业级", meta: "数据挖掘 / ML · 线上", match: 85, ddl: "滚动报名", joined: false },
-    { name: "互联网+ 创新创业", level: "国家级", meta: "项目 / 路演 · 团队", match: 70, ddl: "校赛 05-10", joined: false },
-  ] };
-export const demoCert = { days: 33, progress: 60, done: 18, total: 30, streak: 12, heat: [2, 3, 1, 3, 2, 3, 1],
-  targets: [
-    { name: "大学英语六级 CET-6", tag: "进行中", scope: "听力 / 阅读 / 写作 / 翻译 · 12-12 笔试", progress: 60, ddl: "33 天后笔试", btn: "今日打卡" },
-    { name: "计算机等级 · 二级", tag: "已通过", scope: "Python 程序设计 · 2025-09 获证", progress: 100, ddl: "证书已入库", btn: "查看证书" },
-    { name: "软考 · 软件设计师", tag: "计划中", scope: "中级 · 2027-05 · 与专业课互补", progress: 0, ddl: "2027-05", btn: "制定计划" },
-    { name: "雅思 IELTS", tag: "计划中", scope: "学术类 · 目标 6.5 · 交换 / 保研加分", progress: 0, ddl: "待定", btn: "制定计划" },
-  ] as CertTarget[],
-  checks: [ { name: "听力 1 套（真题 2025-06）", meta: "25 min", done: true }, { name: "阅读 2 篇（长篇匹配 + 仔细）", meta: "30 min", done: true }, { name: "单词 100（核心词 List 12）", meta: "20 min", done: false }, { name: "翻译 1 段 + 对照复盘", meta: "15 min", done: false } ] };
+
 const clone = <T>(v: T): Promise<T> => Promise.resolve(structuredClone(v));
 export const loadGraduation = () => clone(demoGraduation);
-export const loadKaoyan = () => clone(demoKaoyan);
-export const loadCompetition = () => clone(demoCompetition);
-export const loadCert = () => clone(demoCert);

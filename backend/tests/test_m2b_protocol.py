@@ -55,8 +55,10 @@ def test_synonym_answered_and_view_contracts(scene):
         for index,query in enumerate(('挂科怎么办','论文查重标准')):
             answer=S.send_message(a,db,cid,query,f'm2b-synonym-{index}')['assistant']
             assert answer['answer_status']=='answered' and '[1]' in answer['content']
-            assert set(answer)=={'id','role','content','answer_status','reason_code','created_at','citations','feedback'}
-            assert set(answer['citations'][0])=={'citation_id','citation_no','title','publisher','version_no','locator_text','scope','source_ref'}
+            assert set(answer)=={'id','role','content','answer_status','reason_code','created_at','citations','feedback',
+                                 'request_id','reason','status','config_summary'}
+            assert set(answer['citations'][0])=={'citation_id','citation_no','title','publisher','version_no','locator_text',
+                'scope','source_ref','state','reason','published_at','effective_at','accessible','usable'}
             citation=db.get(MessageCitation,answer['citations'][0]['citation_id'])
             assert set(S.citation_view(citation))=={'citation_id','citation_no','title','publisher','version_no','locator_text','scope'}
         unrelated=S.send_message(a,db,cid,'食堂今天有什么菜','m2b-unrelated')['assistant']

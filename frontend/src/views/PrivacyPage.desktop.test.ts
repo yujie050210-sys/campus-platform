@@ -5,13 +5,12 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import {
   reconcileDesktopRuntimeConfig,
   resetDesktopClientStateForTests,
-  setDesktopAuthCredential,
 } from "../api/client";
 import { clearLastUser, readLastUser, saveLastUser } from "../offline/network";
 import { useAuth } from "../stores/auth";
 import PrivacyPage from "./PrivacyPage.vue";
 
-describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS delete cleanup)", () => {
+describe("M4-A PrivacyPage.desktop (export via apiBlob + passwordless scope delete cleanup)", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
@@ -22,7 +21,7 @@ describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS
     vi.restoreAllMocks();
   });
 
-  it("exports data via desktop apiBlob with Bearer + credentials:omit and clears last_user BEFORE CAS clear_token on privacy deletion", async () => {
+  it("exports data via desktop apiBlob with credentials:omit & zero JS Bearer, and submits passwordless scopes delete + clears last_user", async () => {
     setActivePinia(createPinia());
     resetDesktopClientStateForTests({
       desktopMode: true,
@@ -39,47 +38,26 @@ describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS
       shortcut_registered: true,
       app_version: "0.1.0",
     });
-    const sha = "c".repeat(64);
-    setDesktopAuthCredential({ token: "priv-tok", tokenSha256: sha, gen: 4 });
 
     const user = {
       id: 5,
-      username: "stu5",
+      username: "local-owner",
       role: "student" as const,
-      display_name: "Stu 5",
+      display_name: "Owner 5",
       department: "CS",
-      grade: "2023",
+      grade: "2023级",
     };
     const auth = useAuth();
     auth.user = user;
-    saveLastUser(user, false, sha);
-
-    const clearOrder: string[] = [];
-    const invoke = vi.fn(async (cmd: string) => {
-      if (cmd === "desktop_auth_clear_token") {
-        clearOrder.push(`clear_token:lastUserPresent=${Boolean(readLastUser())}`);
-        return { cleared: true, gen: 5 };
-      }
-      return {};
-    });
-    window.__TAURI__ = {
-      core: { invoke: invoke as unknown as NonNullable<Window["__TAURI__"]>["core"]["invoke"] },
-      event: { listen: vi.fn().mockResolvedValue(() => {}) },
-      window: {
-        getCurrentWindow: () => ({
-          startDragging: vi.fn(),
-          minimize: vi.fn(),
-          toggleMaximize: vi.fn(),
-          close: vi.fn(),
-          isMaximized: vi.fn(),
-        }),
-      },
-    };
+    auth.workspaceId = "ws-desk-5";
+    auth.generation = 1;
+    saveLastUser(user, false, { workspace_id: "ws-desk-5", generation: 1 });
 
     const createObjUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-export");
     const revokeObjUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const deletePayloads: unknown[] = [];
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/privacy/export")) {
         return new Response(JSON.stringify({ exported: true }), {
@@ -88,11 +66,13 @@ describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS
         });
       }
       if (url.endsWith("/privacy/delete-request")) {
+        deletePayloads.push(init?.body ? JSON.parse(String(init.body)) : null);
         return new Response(
           JSON.stringify({
             ok: true,
             scopes: ["personal_documents", "conversations", "study", "academics"],
             removed: { personal_documents: 0, conversations: 0, study: 0 },
+            generation: 2,
           }),
           { status: 200 },
         );
@@ -109,7 +89,7 @@ describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS
 
     const wrapper = mount(PrivacyPage, { global: { plugins: [router] } });
 
-    // 1) Export via apiBlob
+    // 1) Export via apiBlob (no plaintext Bearer injected by JS)
     const exportBtn = wrapper.findAll("button").find((b) => b.text().includes("下载 JSON"))!;
     await exportBtn.trigger("click");
     await flushPromises();
@@ -118,26 +98,26 @@ describe("M4-A PrivacyPage.desktop (V7 export via apiBlob + crash-consistent CAS
     expect(exportCall).toBeDefined();
     expect(String(exportCall![0])).toBe("https://api.campus.edu/api/v1/privacy/export");
     expect((exportCall![1] as RequestInit).credentials).toBe("omit");
-    expect(((exportCall![1] as RequestInit).headers as Record<string, string>).Authorization).toBe(
-      "Bearer priv-tok",
-    );
+    expect(((exportCall![1] as RequestInit).headers as Record<string, string>).Authorization).toBeUndefined();
     expect(createObjUrl).toHaveBeenCalled();
     expect(revokeObjUrl).toHaveBeenCalled();
 
-    // 2) Delete request -> clearLastUser FIRST, CAS clear_token SECOND
-    await wrapper.find('input[type="password"]').setValue("student123456");
+    // 2) Delete request without password -> sends { scopes, confirm: true }, updates generation, clears last_user
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false);
     const confirmCheckbox = wrapper.findAll('input[type="checkbox"]').at(-1)!;
     await confirmCheckbox.setValue(true);
     const deleteBtn = wrapper.findAll("button").find((b) => b.text().includes("执行清理"))!;
     await deleteBtn.trigger("click");
     await flushPromises();
 
-    expect(clearOrder).toEqual(["clear_token:lastUserPresent=false"]);
-    expect(invoke).toHaveBeenCalledWith("desktop_auth_clear_token", {
-      origin: "https://api.campus.edu",
-      expectedTokenSha256: sha,
-      expectedGen: 4,
-    });
+    expect(deletePayloads).toEqual([
+      {
+        scopes: ["personal_documents", "conversations", "study", "academics"],
+        confirm: true,
+      },
+    ]);
+    expect(auth.generation).toBe(2);
+    expect(readLastUser()).toBeNull();
     wrapper.unmount();
   });
 });

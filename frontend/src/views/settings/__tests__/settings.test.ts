@@ -5,12 +5,11 @@ import ElementPlus, { ElMessageBox } from "element-plus";
 import { router } from "../../../router";
 import { useAuth } from "../../../stores/auth";
 import { bumpAuthSessionGen } from "../../../offline/network";
-import { CampusLocalDB, openUserDb } from "../../../offline/db";
+import { openUserDb } from "../../../offline/db";
 import { cacheReaderDocument, searchOfflineBm25 } from "../../../offline/bm25";
 import { createTaskLocal, saveSnapshot } from "../../../offline/repository";
 import SettingsLayout from "../SettingsLayout.vue";
 import SettingsAiTab from "../SettingsAiTab.vue";
-import SettingsSecurityTab from "../SettingsSecurityTab.vue";
 import SettingsStudyTab from "../SettingsStudyTab.vue";
 import SettingsSyncTab from "../SettingsSyncTab.vue";
 import SettingsTermTab from "../SettingsTermTab.vue";
@@ -24,7 +23,7 @@ import {
   trackTestUserId,
 } from "../../../offline/__tests__/testHelpers";
 
-describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK security", () => {
+describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & BYOK security", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(async () => {
@@ -43,7 +42,7 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
-    auth.user = { id: 1, username: "stu1", role: "student", display_name: "Stu", department: "", grade: "" };
+    auth.user = { id: 1, username: "local-owner", role: "student", display_name: "Owner", department: "", grade: "" };
     auth.ready = true;
     const db = (await openUserDb(1))!;
     setNavigatorOnline(false);
@@ -51,7 +50,8 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     try {
       const input = wrapper.find("input[list]");
       expect(input.exists()).toBe(true);
-      const options = wrapper.findAll(`datalist[id="${input.attributes("list")}"] option`)
+      const options = wrapper
+        .findAll(`datalist[id="${input.attributes("list")}"] option`)
         .map((option) => option.attributes("value"));
       expect(options).toHaveLength(10);
       expect(options[0]).toBe(first);
@@ -67,30 +67,102 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       await flushPromises();
       expect((await db.user_preferences.get("singleton"))?.current_term).toBe("我的自定义学期");
       expect(await db.sync_outbox.count()).toBe(count);
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it.each([
-    ["student", "self_selected", "自主选择（self_selected）"],
-    ["admin", "official", "官方认证（official）"],
-    ["student", "", "未提供认证信息"],
-  ] as const)("shows readonly school verification for %s / %s", async (role, verified, label) => {
+  it("shows readonly instance school, submits whitelist-only profile PATCH, and bumps profileGen when grade changes", async () => {
     freshTestPinia();
     const auth = useAuth();
-    auth.user = { id: 9, username: "u", role, display_name: "U", department: "", grade: "" };
+    auth.user = {
+      id: 1,
+      username: "local-owner",
+      role: "student",
+      display_name: "同学",
+      department: "人工智能学院",
+      grade: "2023级",
+    };
+    auth.profile = {
+      display_name: "同学",
+      department: "人工智能学院",
+      grade: "2023级",
+      major: "软件工程",
+      graduation_year: 2027,
+      school_id: 3442,
+      school_name: "重庆文理学院",
+    };
     auth.ready = true;
     setNavigatorOnline(true);
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).includes("/schools") ? { items: [] } : { username: "u", role,
-      display_name: "U", department: "", grade: "", school_id: null, school_name: null,
-      school_verified_type: verified, major: "", graduation_year: null, target_track: "" }))) as typeof fetch;
+
+    const patches: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/settings/profile") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+        patches.push(body);
+        return new Response(
+          JSON.stringify({
+            username: "local-owner",
+            display_name: body.display_name,
+            department: body.department,
+            grade: body.grade,
+            major: body.major,
+            graduation_year: body.graduation_year,
+            school_id: 3442,
+            school_name: "重庆文理学院",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          username: "local-owner",
+          display_name: "同学",
+          department: "人工智能学院",
+          grade: "2023级",
+          major: "软件工程",
+          graduation_year: 2027,
+          school_id: 3442,
+          school_name: "重庆文理学院",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const initialProfileGen = auth.profileGen;
     const wrapper = mount(SettingsProfileTab, { global: { plugins: [router, ElementPlus] } });
     try {
       await flushPromises();
-      const field = wrapper.findAll("label").find((item) => item.text().includes("学校认证类型"));
-      expect(field).toBeDefined();
-      expect(field!.find("input").attributes("readonly")).toBeDefined();
-      expect((field!.find("input").element as HTMLInputElement).value).toBe(label);
-    } finally { wrapper.unmount(); }
+      const schoolField = wrapper.findAll("label").find((item) => item.text().includes("所属学校"));
+      expect(schoolField).toBeDefined();
+      expect(schoolField!.find("input").attributes("readonly")).toBeDefined();
+      expect((schoolField!.find("input").element as HTMLInputElement).value).toBe("重庆文理学院");
+      // No target_track or school search controls remain
+      expect(wrapper.text()).not.toContain("目标成长赛道");
+      expect(wrapper.text()).not.toContain("搜索学校");
+
+      const gradeField = wrapper.findAll("label").find((item) => item.text().includes("年级"))!;
+      await gradeField.find("input").setValue("2024级");
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+
+      expect(patches).toEqual([
+        {
+          display_name: "同学",
+          department: "人工智能学院",
+          grade: "2024级",
+          major: "软件工程",
+          graduation_year: 2027,
+        },
+      ]);
+      expect("school_id" in patches[0]).toBe(false);
+      expect("target_track" in patches[0]).toBe(false);
+      expect(auth.user?.grade).toBe("2024级");
+      expect(auth.profileGen).toBe(initialProfileGen + 1);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each([false, true])("renders offline About guidance and runtime without requests (desktop=%s)", async (desktop) => {
@@ -113,7 +185,7 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
   it.each(["parameters", "mode"])("uses the clicked AI test snapshot when %s change before the server returns", async (change) => {
     freshTestPinia();
     const auth = useAuth();
-    auth.user = { id: 9, username: "admin", role: "admin", display_name: "Admin", department: "", grade: "" };
+    auth.user = { id: 1, username: "local-owner", role: "student", display_name: "Owner", department: "", grade: "" };
     auth.ready = true;
     auth.sessionGen = bumpAuthSessionGen();
     setNavigatorOnline(true);
@@ -124,20 +196,35 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       const url = String(input);
       if (url.endsWith("/settings/llm/test")) {
         payloads.push(JSON.parse(init?.body as string));
-        return new Promise<Response>((resolve) => { resolveTest = resolve; });
+        return new Promise<Response>((resolve) => {
+          resolveTest = resolve;
+        });
       }
       if (url.startsWith("http://127.0.0.1")) {
         localUrls.push(url);
         return Promise.resolve(new Response(JSON.stringify({ data: [{ id: "clicked-model" }] })));
       }
-      return Promise.resolve(new Response(JSON.stringify({ mode: "local_gateway", provider_preset: "magpie",
-        base_url: "http://127.0.0.1:3425/v1", model_name: "clicked-model", has_key: false, api_key_mask: "", key_version: 1 })));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            mode: "local_gateway",
+            provider_preset: "magpie",
+            base_url: "http://127.0.0.1:3425/v1",
+            model_name: "clicked-model",
+            has_key: false,
+            api_key_mask: "",
+            key_version: 1,
+          }),
+        ),
+      );
     }) as typeof fetch;
     const wrapper = mount(SettingsAiTab, { global: { plugins: [router, ElementPlus] } });
     try {
       await flushPromises();
       await wrapper.findAll("button").find((button) => button.text() === "测试连接")!.trigger("click");
-      expect(payloads).toEqual([{ mode: "local_gateway", base_url: "http://127.0.0.1:3425/v1", model_name: "clicked-model" }]);
+      expect(payloads).toEqual([
+        { mode: "local_gateway", base_url: "http://127.0.0.1:3425/v1", model_name: "clicked-model" },
+      ]);
       if (change === "mode") {
         await wrapper.findAll("button.theme-card").find((button) => button.text().includes("内置演示模型"))!.trigger("click");
       } else {
@@ -150,61 +237,44 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       expect(localUrls).toEqual(["http://127.0.0.1:3425/v1/models"]);
       expect(wrapper.text()).toContain("clicked-model");
       expect(wrapper.text()).toContain("当前配置尚未测试");
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it("shows 8 tabs for student, restricts admin to 5 tabs with zero Privacy/Dexie access, and preserves legacy redirects", async () => {
+  it("shows all 8 tabs with privacy (no security/password/sessions) and redirects /account/privacy -> /settings/privacy", async () => {
     freshTestPinia();
     trackTestUserId(1);
-    trackTestUserId(9);
     const auth = useAuth();
     setNavigatorOnline(true);
 
-    const requestedUrls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      requestedUrls.push(url);
       if (url.endsWith("/api/v1/settings/profile")) {
         return new Response(
           JSON.stringify({
-            username: auth.user?.username ?? "u",
-            display_name: auth.user?.display_name ?? "U",
+            username: "local-owner",
+            display_name: "本地所有者",
             department: "CS",
-            grade: "2023",
-            role: auth.user?.role ?? "student",
+            grade: "2023级",
             school_id: 3442,
             school_name: "重庆文理学院",
             major: "软件工程",
             graduation_year: 2027,
-            school_verified_type: "self_selected",
-            target_track: "kaoyan",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/api/v1/schools")) {
-        return new Response(JSON.stringify({ items: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      if (url.endsWith("/api/v1/auth/sessions")) {
-        return new Response(JSON.stringify({ items: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
       return new Response("{}", { status: 200 });
     }) as never;
 
-    // 1. Student sees all 8 tabs + legacy URL redirects
     auth.user = {
       id: 1,
-      username: "stu1",
+      username: "local-owner",
       role: "student",
-      display_name: "Student 1",
+      display_name: "本地所有者",
       department: "CS",
-      grade: "2023",
+      grade: "2023级",
     };
     auth.ready = true;
 
@@ -216,64 +286,34 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     await router.push("/settings?tab=nonexistent");
     expect(router.currentRoute.value.path).toBe("/settings/profile");
 
-    await router.push("/account/password");
-    expect(router.currentRoute.value.path).toBe("/settings/security");
-    expect(router.currentRoute.value.query.section).toBe("password");
-
     await router.push("/account/privacy");
-    expect(router.currentRoute.value.path).toBe("/settings/security");
-    expect(router.currentRoute.value.query.section).toBe("privacy");
+    expect(router.currentRoute.value.path).toBe("/settings/privacy");
+
+    expect(router.resolve("/account/password").name).toBe("not-found");
 
     await router.push("/settings/profile");
-    const studentWrap = mount(SettingsLayout, {
+    const layoutWrap = mount(SettingsLayout, {
       global: { plugins: [router, ElementPlus] },
     });
     await flushPromises();
-    const stuTabLinks = studentWrap.findAll("a.settings-nav__item");
-    expect(stuTabLinks).toHaveLength(8);
-    expect(stuTabLinks.map((a) => a.text().trim())).toEqual([
+    const tabLinks = layoutWrap.findAll("a.settings-nav__item");
+    expect(tabLinks).toHaveLength(8);
+    expect(tabLinks.map((a) => a.text().trim())).toEqual([
       "个人与学籍档案",
       "学期与课表设置",
       "学习与专注偏好",
       "AI 模型与知识库",
       "外观与提醒",
       "离线存储与同步",
-      "账号安全与隐私",
+      "隐私与数据",
       "帮助与关于",
     ]);
-    studentWrap.unmount();
 
-    // 2. Admin sees ONLY 5 tabs, disabled tabs redirect -> /settings/profile, /account/privacy -> /admin/overview, ZERO Privacy & ZERO Dexie
-    const openSpy = vi.spyOn(CampusLocalDB.prototype, "open");
-    requestedUrls.length = 0;
-    auth.user = {
-      id: 9,
-      username: "admin1",
-      role: "admin",
-      display_name: "Admin 1",
-      department: "",
-      grade: "",
-    };
-    auth.ready = true;
-
-    await router.push("/account/privacy");
-    expect(router.currentRoute.value.path).toBe("/admin/overview");
-
-    await router.push("/settings/term");
-    await router.isReady();
-    const adminWrap = mount(SettingsLayout, {
-      global: { plugins: [router, ElementPlus] },
-    });
+    await router.push("/settings/privacy");
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/settings/profile");
-    expect(adminWrap.findAll("a.settings-nav__item")).toHaveLength(5);
-
-    await router.push("/settings/security?section=privacy");
-    await flushPromises();
-    expect(adminWrap.find("#privacy").exists()).toBe(false);
-    expect(requestedUrls.some((u) => u.includes("/privacy/"))).toBe(false);
-    expect(openSpy).not.toHaveBeenCalled();
-    adminWrap.unmount();
+    expect(layoutWrap.text()).toContain("按范围清理数据");
+    expect(layoutWrap.find('input[type="password"]').exists()).toBe(false);
+    layoutWrap.unmount();
   });
 
   it("enforces BYOK key hygiene: password input attrs, whitespace block, omit blank api_key when has_key=true, memory wipe & confirmation on leave", async () => {
@@ -282,11 +322,11 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     const auth = useAuth();
     auth.user = {
       id: 1,
-      username: "stu1",
+      username: "local-owner",
       role: "student",
-      display_name: "Stu 1",
+      display_name: "Owner",
       department: "CS",
-      grade: "2023",
+      grade: "2023级",
     };
     auth.ready = true;
     setNavigatorOnline(true);
@@ -392,17 +432,17 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     wrap.unmount();
   });
 
-  it("clears only readonly caches and invalidates BM25 on SyncTab while preserving outbox/study data, and caches student profile snapshot", async () => {
+  it("clears only readonly caches and invalidates BM25 on SyncTab while preserving outbox/study data, and caches profile snapshot", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
     auth.user = {
       id: 1,
-      username: "stu1",
+      username: "local-owner",
       role: "student",
-      display_name: "Stu 1",
+      display_name: "Owner 1",
       department: "CS",
-      grade: "2023",
+      grade: "2023级",
     };
     auth.ready = true;
     const db = (await openUserDb(1))!;
@@ -410,17 +450,14 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
 
     await createTaskLocal(db, { title: "保留未同步任务", scheduled_date: "2026-11-29" });
     await saveSnapshot(db, "settings:profile", {
-      username: "stu1",
+      username: "local-owner",
       display_name: "OfflineCachedName",
       department: "CS",
-      grade: "2023",
-      role: "student",
+      grade: "2023级",
       school_id: 3442,
       school_name: "重庆文理学院",
       major: "计算机",
       graduation_year: 2027,
-      school_verified_type: "self_selected",
-      target_track: "kaoyan",
     });
     const readerBody = "这是只读检索缓存测试关键词全文内容";
     await cacheReaderDocument(db, {
@@ -476,7 +513,6 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       paragraph_count: 1,
       notice: "",
     });
-    // Populate BM25 module cache first
     const hitsBefore = await searchOfflineBm25(db, "测试关键词");
     expect(hitsBefore.length).toBe(1);
 
@@ -495,31 +531,26 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     expect(await db.cached_documents.count()).toBe(0);
     expect(await db.cached_search_chunks.count()).toBe(0);
     expect(await db.cached_snapshots.count()).toBe(0);
-    // BM25 module cache invalidated -> 0 hits!
     expect(await searchOfflineBm25(db, "测试关键词")).toHaveLength(0);
-    // Business tables and outbox are intact!
     expect(await db.study_tasks.count()).toBe(1);
     expect(await db.sync_outbox.count()).toBe(1);
     syncWrap.unmount();
 
-    // Student online GET /settings/profile caches settings:profile snapshot; offline renders readonly from snapshot
+    // Online GET /settings/profile caches settings:profile snapshot; offline renders readonly from snapshot
     setNavigatorOnline(true);
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/settings/profile")) {
         return new Response(
           JSON.stringify({
-            username: "stu1",
+            username: "local-owner",
             display_name: "OnlineSyncedProfile",
             department: "CS",
-            grade: "2023",
-            role: "student",
+            grade: "2023级",
             school_id: 3442,
             school_name: "重庆文理学院",
             major: "软件工程",
             graduation_year: 2027,
-            school_verified_type: "self_selected",
-            target_track: "kaoyan",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -537,7 +568,6 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     );
     profOnlineWrap.unmount();
 
-    // Now go offline -> renders cached readonly snapshot
     setNavigatorOnline(false);
     const profOfflineWrap = mount(SettingsProfileTab, {
       global: { plugins: [router, ElementPlus] },
@@ -550,196 +580,33 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     expect(gen).toBeGreaterThan(0);
   });
 
-  it("renders admin compact profile, requires confirmation to revoke current session, and handles SettingsAiTab same-user relogin", async () => {
-    freshTestPinia();
-    trackTestUserId(1);
-    trackTestUserId(9);
-    const auth = useAuth();
-    setNavigatorOnline(true);
-
-    const profilePatches: Array<Record<string, unknown>> = [];
-    const llmPutBodies: Array<Record<string, unknown>> = [];
-    const fetchedUrls: string[] = [];
-    let llmGetCount = 0;
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      fetchedUrls.push(url);
-      if (url.endsWith("/api/v1/settings/profile") && (!init?.method || init.method === "GET")) {
-        return new Response(
-          JSON.stringify({
-            username: "admin1",
-            display_name: "Admin Display",
-            department: "教务处",
-            grade: "",
-            role: "admin",
-            school_id: 3442,
-            school_name: "重庆文理学院",
-            major: "",
-            graduation_year: null,
-            school_verified_type: "official",
-            target_track: "",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/v1/settings/profile") && init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
-        profilePatches.push(body);
-        return new Response(
-          JSON.stringify({
-            username: "admin1",
-            display_name: body.display_name,
-            department: body.department,
-            grade: "",
-            role: "admin",
-            school_id: 3442,
-            school_name: "重庆文理学院",
-            major: "",
-            graduation_year: null,
-            school_verified_type: "official",
-            target_track: "",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/v1/auth/login") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            user: {
-              id: 1,
-              username: "stu1",
-              role: "student",
-              display_name: "Stu 1",
-              department: "CS",
-              grade: "2023",
-            },
-            csrf_token: "csrf-relogin",
-            demo_mode: false,
-            model_provider: "mock",
-            app_name: "app",
-            school: "cqu",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/v1/settings/llm") && (!init?.method || init.method === "GET")) {
-        llmGetCount += 1;
-        return new Response(
-          JSON.stringify({
-            mode: "byok",
-            provider_preset: "deepseek",
-            base_url: "https://api.deepseek.com/v1",
-            model_name: "deepseek-chat",
-            api_key_mask: "sk-****1111",
-            key_version: 1,
-            has_key: true,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/v1/settings/llm") && init?.method === "PUT") {
-        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
-        llmPutBodies.push(body);
-        return new Response(
-          JSON.stringify({
-            mode: body.mode,
-            provider_preset: body.provider_preset ?? "deepseek",
-            base_url: body.base_url ?? "",
-            model_name: body.model_name ?? "",
-            api_key_mask: "sk-****2222",
-            key_version: 2,
-            has_key: true,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response("{}", { status: 200 });
-    }) as never;
-
-    // 1. Admin compact profile hides student fields & patches only display_name/department
-    auth.user = {
-      id: 9,
-      username: "admin1",
-      role: "admin",
-      display_name: "Admin Display",
-      department: "教务处",
-      grade: "",
-    };
-    auth.ready = true;
-    const adminProfWrap = mount(SettingsProfileTab, {
-      global: { plugins: [router, ElementPlus] },
-    });
-    await flushPromises();
-    expect(adminProfWrap.text()).not.toContain("毕业年份");
-    expect(adminProfWrap.text()).not.toContain("目标成长赛道");
-    expect(adminProfWrap.text()).not.toContain("搜索学校");
-    await adminProfWrap.find("form").trigger("submit.prevent");
-    await flushPromises();
-    expect(profilePatches).toEqual([{ display_name: "Admin Display", department: "教务处" }]);
-    expect(fetchedUrls.some((u) => u.includes("/api/v1/schools"))).toBe(false);
-    adminProfWrap.unmount();
-
-    // 2. SettingsAiTab same-user re-login clears typed key, reloads LLM, and still allows saving under new sessionGen
-    auth.user = {
-      id: 1,
-      username: "stu1",
-      role: "student",
-      display_name: "Stu 1",
-      department: "CS",
-      grade: "2023",
-    };
-    auth.sessionGen = bumpAuthSessionGen();
-    const aiWrap = mount(SettingsAiTab, {
-      global: { plugins: [router, ElementPlus] },
-    });
-    await flushPromises();
-    const keyInput = aiWrap.find('input[type="password"]');
-    await keyInput.setValue("sk-old-unsaved");
-    expect(llmGetCount).toBe(1);
-
-    await auth.login("stu1", "pw2");
-    await flushPromises();
-    // Same user ID (1 -> 1) with new sessionGen wiped ephemeral key & reloaded LLM settings
-    expect((keyInput.element as HTMLInputElement).value).toBe("");
-    expect(llmGetCount).toBe(2);
-
-    // Submitting PUT under the new sessionGen succeeds cleanly (not stuck stale!)
-    await keyInput.setValue("sk-new-after-relogin");
-    const saveBtn = aiWrap.findAll("button").find((b) => b.text().includes("保存模型配置"))!;
-    await saveBtn.trigger("click");
-    await flushPromises();
-    expect(llmPutBodies).toHaveLength(1);
-    expect(llmPutBodies[0].api_key).toBe("sk-new-after-relogin");
-    aiWrap.unmount();
-  });
-
-  it("aborts confirm-gated AI/session actions on cross-account switch and rejects invalid Term/Study inputs", async () => {
+  it("handles SettingsAiTab generation switch, aborts confirm-gated AI actions on session switch, and validates Term/Study inputs", async () => {
     freshTestPinia();
     trackTestUserId(1);
     trackTestUserId(2);
     const auth = useAuth();
     auth.user = {
       id: 1,
-      username: "stu1",
+      username: "local-owner",
       role: "student",
-      display_name: "Stu 1",
+      display_name: "Owner 1",
       department: "CS",
-      grade: "2023",
+      grade: "2023级",
     };
     auth.ready = true;
     auth.sessionGen = bumpAuthSessionGen();
     setNavigatorOnline(true);
 
+    let llmGetCount = 0;
     let llmPutCalls = 0;
     let llmDeleteCalls = 0;
-    let sessionDeleteCalls = 0;
     let prefPatchCalls = 0;
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (url.endsWith("/api/v1/settings/llm") && method === "GET") {
+        llmGetCount += 1;
         return new Response(
           JSON.stringify({
             mode: "byok",
@@ -755,31 +622,21 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       }
       if (url.endsWith("/api/v1/settings/llm") && method === "PUT") {
         llmPutCalls += 1;
-        return new Response("{}", { status: 200 });
-      }
-      if (url.endsWith("/api/v1/settings/llm") && method === "DELETE") {
-        llmDeleteCalls += 1;
-        return new Response("{}", { status: 204 });
-      }
-      if (url.endsWith("/api/v1/auth/sessions") && method === "GET") {
         return new Response(
           JSON.stringify({
-            items: [
-              {
-                id: 77,
-                user_agent: "Vitest Browser",
-                ip_hint: "127.0.0.1",
-                created_at: "2026-11-29T10:00:00Z",
-                expires_at: "2026-12-06T10:00:00Z",
-                is_current: true,
-              },
-            ],
+            mode: "byok",
+            provider_preset: "deepseek",
+            base_url: "https://api.deepseek.com/v1",
+            model_name: "deepseek-chat",
+            api_key_mask: "sk-****2222",
+            key_version: 2,
+            has_key: true,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/api/v1/auth/sessions/") && method === "DELETE") {
-        sessionDeleteCalls += 1;
+      if (url.endsWith("/api/v1/settings/llm") && method === "DELETE") {
+        llmDeleteCalls += 1;
         return new Response("{}", { status: 204 });
       }
       if (url.endsWith("/api/v1/settings/preferences") && method === "PATCH") {
@@ -804,7 +661,8 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
             gpa_scale: "4.0",
             custom_period_times_json: [],
             default_rag_scope: "campus",
-            web_search_policy: "auto",
+            web_search_policy: "ask",
+            answer_style: "concise",
             ...body,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -813,7 +671,21 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
       return new Response("{}", { status: 200 });
     }) as never;
 
-    // 1. Cross-account confirm race in SettingsAiTab (saveLlm BYOK->mock & resetToDefaultMock)
+    // 1. SessionGen bump clears unsaved key & reloads LLM config
+    const aiWrap = mount(SettingsAiTab, {
+      global: { plugins: [router, ElementPlus] },
+    });
+    await flushPromises();
+    const keyInput = aiWrap.find('input[type="password"]');
+    await keyInput.setValue("sk-old-unsaved");
+    expect(llmGetCount).toBe(1);
+
+    auth.sessionGen = bumpAuthSessionGen();
+    await flushPromises();
+    expect((keyInput.element as HTMLInputElement).value).toBe("");
+    expect(llmGetCount).toBe(2);
+
+    // 2. Cross-session confirm race aborts saveLlm & resetToDefaultMock
     let resolveConfirm!: (value: string) => void;
     vi.spyOn(ElMessageBox, "confirm").mockImplementation(
       () =>
@@ -822,72 +694,24 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
         }) as never,
     );
 
-    const aiWrap = mount(SettingsAiTab, {
-      global: { plugins: [router, ElementPlus] },
-    });
-    await flushPromises();
-    const keyInput = aiWrap.find('input[type="password"]');
     await keyInput.setValue("sk-pending-secret");
     const mockModeBtn = aiWrap.findAll("button.theme-card").find((b) => b.text().includes("内置演示模型"))!;
     await mockModeBtn.trigger("click");
     const saveAiBtn = aiWrap.findAll("button").find((b) => b.text().includes("保存模型配置"))!;
     await saveAiBtn.trigger("click");
 
-    // Switch account while confirm dialog is open
-    auth.user = {
-      id: 2,
-      username: "stu2",
-      role: "student",
-      display_name: "Stu 2",
-      department: "EE",
-      grade: "2024",
-    };
     auth.sessionGen = bumpAuthSessionGen();
     resolveConfirm("confirm");
     await flushPromises();
     expect(llmPutCalls).toBe(0);
-    const byokModeBtn = aiWrap.findAll("button.theme-card").find((b) => b.text().includes("BYOK"))!;
-    await byokModeBtn.trigger("click");
-    expect((aiWrap.find('input[type="password"]').element as HTMLInputElement).value).toBe("");
 
-    // Repeat for resetToDefaultMock while dialog is pending
     const resetBtn = aiWrap.findAll("button").find((b) => b.text().includes("重置为默认模型"))!;
     await resetBtn.trigger("click");
-    auth.user = {
-      id: 1,
-      username: "stu1",
-      role: "student",
-      display_name: "Stu 1",
-      department: "CS",
-      grade: "2023",
-    };
     auth.sessionGen = bumpAuthSessionGen();
     resolveConfirm("confirm");
     await flushPromises();
     expect(llmDeleteCalls).toBe(0);
     aiWrap.unmount();
-
-    // 2. Cross-account confirm race in SettingsSecurityTab current-session revoke
-    const secWrap = mount(SettingsSecurityTab, {
-      global: { plugins: [router, ElementPlus] },
-    });
-    await flushPromises();
-    const revokeCurBtn = secWrap.findAll("button").find((b) => b.text().includes("退出当前"))!;
-    await revokeCurBtn.trigger("click");
-    auth.user = {
-      id: 2,
-      username: "stu2",
-      role: "student",
-      display_name: "Stu 2",
-      department: "EE",
-      grade: "2024",
-    };
-    auth.sessionGen = bumpAuthSessionGen();
-    resolveConfirm("confirm");
-    await flushPromises();
-    expect(sessionDeleteCalls).toBe(0);
-    expect(auth.user?.id).toBe(2);
-    secWrap.unmount();
 
     // 3. SettingsTermTab rejects duplicate section_no before submitting
     await openUserDb(auth.user!.id);
@@ -912,7 +736,6 @@ describe("M3-B 8-tab Settings Center, role boundary, legacy redirects & BYOK sec
     });
     await flushPromises();
     const numInputs = studyWrap.findAll('input[type="number"]');
-    // Order: [0]=weeklyTarget, [1]=pomodoro, [2]=defaultTask, [3]=shortBreak, [4]=longBreak, [5]=notifyBeforeClass
     expect(numInputs).toHaveLength(6);
 
     await numInputs[1].setValue("0");

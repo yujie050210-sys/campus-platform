@@ -5,13 +5,22 @@ PDF 使用物理页码（从 1 开始）；DOCX/Markdown/TXT 使用标题路径 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from collections.abc import Callable
+import json
+import os
+import subprocess
+import sys
+import zipfile
 
 from app.core.errors import AppError
 
 SUPPORTED = {".pdf", ".docx", ".md", ".markdown", ".txt"}
+PDF_MAX_PAGES = 500
+PARSE_TIMEOUT_SECONDS = 30.0
+DOCX_MAX_EXPANDED_BYTES = 64 * 1024 * 1024
+MAX_EXTRACTED_CHARS = 8 * 1024 * 1024
 
 
 @dataclass
@@ -28,6 +37,8 @@ class ParsedDocument:
     page_count: int = 0
     title: str = ""
     needs_ocr: bool = False
+    missing_pages: list[int] = field(default_factory=list)
+    truncated: bool = False
 
     @property
     def char_count(self) -> int:
@@ -35,6 +46,60 @@ class ParsedDocument:
 
 
 def parse_document(path: Path, file_type: str, *, ocr_fn: Callable[[Path, int], str] | None = None) -> ParsedDocument:
+    """Production parsing runs in a killable child with no database imports.
+
+    An explicitly supplied OCR callback is an in-process adapter hook, used by
+    parser unit tests. Ingestion never supplies callbacks and always has the
+    hard process deadline below.
+    """
+    if ocr_fn is not None:
+        return _parse_document(path, file_type, ocr_fn=ocr_fn)
+    result = _run_worker(path, file_type)
+    try:
+        document = result["document"]
+        document["segments"] = [Segment(**segment) for segment in document["segments"]]
+        return ParsedDocument(**document)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise AppError("DOCUMENT_PARSE_FAILED", "资料解析结果无效", 422) from exc
+
+
+def pdf_page_count(path: Path) -> int:
+    return _run_worker(path, "pdf", count_only=True)["page_count"]
+
+
+def _run_worker(path: Path, file_type: str, *, count_only: bool = False) -> dict:
+    request = {"path": str(path.resolve()), "file_type": file_type, "count_only": count_only}
+    keep = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT")
+    worker_env = {name: os.environ[name] for name in keep if name in os.environ}
+    worker_env["PYTHONUTF8"] = "1"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "app.rag.parsing"], cwd=Path(__file__).resolve().parents[2],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=worker_env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        try:
+            output, _ = process.communicate(json.dumps(request).encode("utf-8"), timeout=PARSE_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.communicate()
+            raise AppError("DOCUMENT_PARSE_TIMEOUT", f"资料解析超过 {PARSE_TIMEOUT_SECONDS:g} 秒上限", 422) from exc
+        if process.returncode != 0:
+            raise AppError("DOCUMENT_PARSE_FAILED", "资料解析进程未正常完成", 422)
+        try:
+            result = json.loads(output)
+            if not result["ok"]:
+                raise AppError(result["code"], result["message"], result["status"])
+            return result
+        except (ValueError, KeyError, TypeError) as exc:
+            raise AppError("DOCUMENT_PARSE_FAILED", "资料解析结果无效", 422) from exc
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
+def _parse_document(path: Path, file_type: str, *, ocr_fn=None) -> ParsedDocument:
     suffix = f".{file_type.lower().lstrip('.')}"
     if suffix not in SUPPORTED:
         raise AppError("UNSUPPORTED_TYPE", "仅支持文本 PDF、DOCX、Markdown、TXT", 422)
@@ -45,14 +110,53 @@ def parse_document(path: Path, file_type: str, *, ocr_fn: Callable[[Path, int], 
     return _parse_text(path, markdown=suffix in {".md", ".markdown"})
 
 
+def _worker_main() -> None:
+    try:
+        request = json.loads(sys.stdin.buffer.read())
+        if request["count_only"]:
+            from pypdf import PdfReader
+            with Path(request["path"]).open("rb") as stream:
+                count = len(PdfReader(stream, strict=False).pages)
+            result = {"ok": True, "page_count": count}
+        else:
+            parsed = _parse_document(Path(request["path"]), request["file_type"])
+            if parsed.char_count > MAX_EXTRACTED_CHARS:
+                raise AppError("DOCUMENT_TEXT_BUDGET_EXCEEDED", "资料提取文本超过预算", 413)
+            result = {"ok": True, "document": asdict(parsed)}
+    except AppError as exc:
+        result = {"ok": False, "code": exc.code, "message": exc.message, "status": exc.status_code}
+    except Exception:
+        result = {"ok": False, "code": "DOCUMENT_PARSE_FAILED", "message": "资料损坏或无法完整解析", "status": 422}
+    sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+
+
+def require_complete_document(parsed: ParsedDocument, file_type: str) -> None:
+    if parsed.truncated:
+        raise AppError("DOCUMENT_INCOMPLETE", "资料内容被截断，不能构建或发布", 422)
+    if parsed.needs_ocr:
+        raise AppError("OCR_REQUIRED", "该 PDF 有未识别页面，需要完整 OCR 后重新上传", 422)
+    if file_type.lower().lstrip(".") == "pdf":
+        if parsed.page_count > PDF_MAX_PAGES:
+            raise AppError("PDF_PAGE_LIMIT_EXCEEDED", "PDF 超过页数上限", 413)
+        pages = {segment.page for segment in parsed.segments if segment.text.strip()}
+        if parsed.page_count <= 0 or parsed.missing_pages or pages != set(range(1, parsed.page_count + 1)):
+            raise AppError("DOCUMENT_INCOMPLETE", "PDF 存在缺页，不能构建或发布", 422)
+
+
 def _parse_pdf(path: Path, ocr_fn=None) -> ParsedDocument:
     import pdfplumber
     from app.rag.pdf_tables import page_blocks, strip_running_bands
 
+    with path.open("rb") as source:
+        source.seek(max(0, path.stat().st_size - 1024))
+        if b"%%EOF" not in source.read():
+            raise AppError("DOCUMENT_INCOMPLETE", "PDF 文件尾缺失，请重新导出后上传", 422)
     doc = ParsedDocument(title=path.stem)
     pages = []
     with pdfplumber.open(path) as reader:
         doc.page_count = len(reader.pages)
+        if doc.page_count > PDF_MAX_PAGES:
+            raise AppError("PDF_PAGE_LIMIT_EXCEEDED", f"PDF 超过 {PDF_MAX_PAGES} 页上限", 413)
         for number, page in enumerate(reader.pages, 1):
             count = sum(len(c.get("text", "").strip()) for c in page.chars)
             scanned = count == 0 or count < 20 and bool(page.images)
@@ -63,6 +167,7 @@ def _parse_pdf(path: Path, ocr_fn=None) -> ParsedDocument:
                     blocks = [{"text": text, "type": "page", "bbox": (0, 0, page.width, page.height), "ocr": True}]
                 else:
                     doc.needs_ocr = True
+                    doc.missing_pages.append(number)
             pages.append({"width": page.width, "height": page.height, "blocks": blocks})
             page.close()
     strip_running_bands(pages)
@@ -87,6 +192,7 @@ def _parse_docx(path: Path) -> ParsedDocument:
     from docx.text.paragraph import Paragraph
     from app.rag.pdf_tables import markdown_table
 
+    _guard_docx_expansion(path)
     document = DocxDocument(str(path))
     doc = ParsedDocument(title=path.stem)
     heading_stack: list[tuple[int, str]] = []
@@ -145,6 +251,31 @@ def _parse_docx(path: Path) -> ParsedDocument:
         buffer.append(text)
     flush(len(blocks))
     return doc
+
+
+def _guard_docx_expansion(path: Path) -> None:
+    """Check both directory claims and streamed actual expansion for every part."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            total = 0
+            infos = archive.infolist()
+            if len(infos) > 10000:
+                raise AppError("DOCX_ZIP_BUDGET_EXCEEDED", "DOCX ZIP 成员数超过预算", 413)
+            for info in infos:
+                if info.file_size > DOCX_MAX_EXPANDED_BYTES or total + info.file_size > DOCX_MAX_EXPANDED_BYTES:
+                    raise AppError("DOCX_ZIP_BUDGET_EXCEEDED", "DOCX 解压超过 64 MiB 上限", 413)
+                expanded = 0
+                with archive.open(info) as stream:
+                    while True:
+                        chunk = stream.read(min(64 * 1024, DOCX_MAX_EXPANDED_BYTES - total + 1))
+                        if not chunk:
+                            break
+                        expanded += len(chunk)
+                        total += len(chunk)
+                        if expanded > DOCX_MAX_EXPANDED_BYTES or total > DOCX_MAX_EXPANDED_BYTES:
+                            raise AppError("DOCX_ZIP_BUDGET_EXCEEDED", "DOCX 解压超过 64 MiB 上限", 413)
+    except (zipfile.BadZipFile, RuntimeError, EOFError, OSError) as exc:
+        raise AppError("DOCUMENT_PARSE_FAILED", "DOCX 容器损坏或无法完整解压", 422) from exc
 
 
 def _docx_table_rows(table) -> tuple[list[list[str]], bool]:
@@ -235,3 +366,7 @@ def _parse_text(path: Path, markdown: bool) -> ParsedDocument:
             )
         )
     return doc
+
+
+if __name__ == "__main__":
+    _worker_main()

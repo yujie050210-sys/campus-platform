@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { useRouter } from "vue-router";
-import { useAuth } from "../stores/auth";
 
 const props = defineProps<{ code?: string }>();
 const router = useRouter();
-const auth = useAuth();
 
 const isForbidden = props.code === "403";
 
 function back() {
-  router.replace(auth.user ? (auth.isAdmin ? "/admin/overview" : "/today") : "/login");
+  router.replace("/today");
 }
 </script>
 
@@ -19,7 +17,7 @@ function back() {
       <p class="code">{{ isForbidden ? "403" : "404" }}</p>
       <h1>{{ isForbidden ? "你没有权限查看此内容" : "该页面不存在" }}</h1>
       <p class="desc">
-        {{ isForbidden ? "前端只影响导航体验，真正的权限由服务端判定。请使用合适角色的账号登录。" : "链接可能已经失效，或记录已被移除。" }}
+        {{ isForbidden ? "当前工作区会话无法访问此内容，请确认服务状态或从启动器重新打开。" : "链接可能已经失效，或记录已被移除。" }}
       </p>
       <button class="btn btn-primary" type="button" @click="back">返回可访问的首页</button>
     </div>

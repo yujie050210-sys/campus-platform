@@ -264,12 +264,20 @@ def test_manual_retry_authorization_dead_letter_listing_and_idempotency(client,d
     assert client.post(f'/api/v1/admin/tasks/{t.id}/retry',headers=login(client,a)).status_code==403
 
 
-def test_mixed_pdf_build_is_ready_with_needs_ocr_and_reader_section_id(db_session,tmp_path):
+def test_mixed_pdf_build_fails_until_every_page_is_readable(db_session,tmp_path):
     from backend.tests.test_m2a_parsing import pdf
     a=actor(db_session)
     path=pdf(tmp_path/'mixed-service.pdf',[([(60,250,'Textual page must remain searchable.')],False),([],False)])
-    r=upload(db_session,a,path.read_bytes(),filename='mixed.pdf')
-    assert r['version']['status']=='ready' and r['version']['needs_ocr']
+    with pytest.raises(AppError) as failed:
+        upload(db_session,a,path.read_bytes(),filename='mixed.pdf')
+    assert failed.value.code == 'OCR_REQUIRED'
+    db_session.expire_all()
+    version = db_session.scalar(select(DocumentVersion))
+    assert version.status == 'failed' and version.needs_ocr
+    assert db_session.query(DocumentChunk).count() == 0
+    assert service.list_library(a, db_session, 'personal') == []
+    complete = pdf(tmp_path/'complete.pdf', [([(60,250,'Complete searchable page.')],False)])
+    r = upload(db_session,a,complete.read_bytes(),filename='complete.pdf')
     reader=service.get_reader_document(a,db_session,r['document']['id'])
     assert reader['sections'][0]['paragraphs'][0]['section_id']>0
     assert service.format_locator({'type':'table','table_index':2,'page':4})=='第 4 页 · 表格 #3'

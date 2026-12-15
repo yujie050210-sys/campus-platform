@@ -6,6 +6,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from app.conversations.routes import router as conversations_router
 from app.core.config import PROJECT_DIR, settings
 from app.core.db import SessionLocal, engine, init_db
 from app.core.errors import AppError, app_error_handler, new_request_id
+from app.core.resource_limits import UploadBodyLimitMiddleware
 from app.knowledge.routes import router as library_router
 from app.privacy.routes import router as privacy_router
 from app.study.routes import router as study_router
@@ -70,8 +72,10 @@ async def _lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title=settings.app_name, version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json",
+    app = FastAPI(title=settings.app_name, version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=_lifespan)
+
+    app.add_middleware(UploadBodyLimitMiddleware)
 
     app.add_middleware(
         CORSMiddleware,
@@ -87,6 +91,8 @@ def create_app() -> FastAPI:
         request.state.request_id = request.headers.get("x-request-id") or new_request_id()
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
+        if "Retry-After" in response.headers and "Access-Control-Expose-Headers" in response.headers:
+            response.headers["Access-Control-Expose-Headers"] += ", Retry-After"
         return response
 
     app.add_exception_handler(AppError, app_error_handler)
@@ -142,16 +148,38 @@ def create_app() -> FastAPI:
     # 浏览器部署仍走 PROJECT_DIR/frontend/dist，两种形态共用同一套托管逻辑。
     dist = Path(os.environ.get("FRONTEND_DIST", str(PROJECT_DIR / "frontend" / "dist")))
     if dist.exists():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+        root = dist.resolve()
+        assets, index = (root / "assets").resolve(), (root / "index.html").resolve()
+        if not assets.is_relative_to(root) or not index.is_relative_to(root):
+            raise RuntimeError("Frontend assets and index must stay inside FRONTEND_DIST")
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def spa(full_path: str):
-            if full_path.startswith(("api/", "ws", "health/")):
+            # ASGI servers decode once; reject nested encodings as well as
+            # Windows separators/drive paths before checking the real target.
+            for _ in range(8):
+                decoded = unquote(full_path)
+                if decoded == full_path:
+                    break
+                full_path = decoded
+            else:
+                return JSONResponse(status_code=404, content={"code": "NOT_FOUND", "message": "路径不可访问"})
+            full_path = full_path.replace("\\", "/")
+            parts = full_path.split("/")
+            if (".." in parts or ":" in full_path or "\x00" in full_path
+                    or full_path.startswith("/")
+                    or parts[0] in {"api", "ws", "health", "docs", "redoc", "openapi.json"}):
                 return JSONResponse(status_code=404, content={"code": "NOT_FOUND", "message": "接口不存在"})
-            candidate = dist / full_path
+            try:
+                candidate = (root / full_path).resolve()
+            except (OSError, ValueError):
+                return JSONResponse(status_code=404, content={"code": "NOT_FOUND", "message": "路径不可访问"})
+            if not candidate.is_relative_to(root):
+                return JSONResponse(status_code=404, content={"code": "NOT_FOUND", "message": "路径不可访问"})
             if full_path and candidate.is_file():
                 return FileResponse(candidate)
-            return FileResponse(dist / "index.html")
+            return FileResponse(index)
 
     return app
 

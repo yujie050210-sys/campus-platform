@@ -7,11 +7,12 @@ import { useAuth } from "./stores/auth";
 
 const auth = useAuth();
 const isDesktop = computed(() => isTauriRuntime());
+const viewKey = computed(() => `${auth.sessionGen}-${auth.profileGen}`);
 </script>
 
 <template>
   <div class="app-root" :class="{ 'is-desktop': isDesktop }">
     <DesktopTitleBar />
-    <RouterView :key="auth.sessionGen" />
+    <RouterView :key="viewKey" />
   </div>
 </template>

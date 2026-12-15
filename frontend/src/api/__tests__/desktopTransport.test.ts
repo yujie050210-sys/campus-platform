@@ -6,15 +6,19 @@ import {
   apiStream,
   apiUrl,
   beginDesktopHydration,
+  clearWorkspaceContext,
   completeDesktopHydration,
+  DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED,
   getDesktopApiStatus,
+  getDesktopBearerToken,
   libraryFileUrl,
   normalizeApiOrigin,
+  onWorkspaceStale,
   reconcileDesktopRuntimeConfig,
   resetDesktopClientStateForTests,
   setCsrf,
   setDesktopBearerToken,
-  wsBaseUrl,
+  setWorkspaceContext,
 } from "../client";
 import type { DesktopRuntimeConfig } from "../desktop";
 
@@ -33,11 +37,13 @@ function makeRuntimeConfig(overrides: Partial<DesktopRuntimeConfig> = {}): Deskt
   };
 }
 
-describe("M4-A desktopTransport (client.ts)", () => {
+describe("M4-A desktopTransport & Web session contract (client.ts)", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    onWorkspaceStale(null);
+    clearWorkspaceContext();
     resetDesktopClientStateForTests();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -82,7 +88,7 @@ describe("M4-A desktopTransport (client.ts)", () => {
     );
     expect(res.status).toBe("origin_mismatch");
     expect(getDesktopApiStatus()).toBe("origin_mismatch");
-    await expect(api("/auth/me")).rejects.toMatchObject({ code: "API_ORIGIN_MISMATCH" });
+    await expect(api("/system/bootstrap")).rejects.toMatchObject({ code: "API_ORIGIN_MISMATCH" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -100,7 +106,8 @@ describe("M4-A desktopTransport (client.ts)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("sends desktop Bearer + credentials:omit + redirect:error + zero CSRF and omits Content-Type on GET", async () => {
+  it("disables JS plaintext Bearer injection on desktop (Golf §2) while keeping credentials:omit, redirect:error, and zero CSRF", async () => {
+    expect(DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED).toBe(false);
     const fetchSpy = vi.fn().mockImplementation(async () =>
       new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
@@ -113,9 +120,9 @@ describe("M4-A desktopTransport (client.ts)", () => {
     reconcileDesktopRuntimeConfig(makeRuntimeConfig({ api_origin: "https://api.campus.edu" }));
     setCsrf("should-never-be-sent");
     setDesktopBearerToken("desk-token-123");
+    expect(getDesktopBearerToken()).toBe("");
 
     expect(apiUrl("/today")).toBe("https://api.campus.edu/api/v1/today");
-    expect(wsBaseUrl()).toBe("wss://api.campus.edu");
     expect(libraryFileUrl(7, 2)).toBe("https://api.campus.edu/api/v1/library/7/file?version=2");
 
     await api("/today", { method: "GET" });
@@ -123,7 +130,7 @@ describe("M4-A desktopTransport (client.ts)", () => {
     expect(getUrl).toBe("https://api.campus.edu/api/v1/today");
     expect(getInit.credentials).toBe("omit");
     expect(getInit.redirect).toBe("error");
-    expect(getInit.headers.Authorization).toBe("Bearer desk-token-123");
+    expect(getInit.headers.Authorization).toBeUndefined();
     expect(getInit.headers["X-CSRF-Token"]).toBeUndefined();
     expect(getInit.headers["Content-Type"]).toBeUndefined();
 
@@ -131,6 +138,7 @@ describe("M4-A desktopTransport (client.ts)", () => {
     const [, postInit] = fetchSpy.mock.calls[1];
     expect(postInit.headers["Content-Type"]).toBe("application/json");
     expect(postInit.headers["X-CSRF-Token"]).toBeUndefined();
+    expect(postInit.headers.Authorization).toBeUndefined();
     expect(postInit.credentials).toBe("omit");
     expect(postInit.redirect).toBe("error");
 
@@ -142,7 +150,82 @@ describe("M4-A desktopTransport (client.ts)", () => {
     expect(blobUrl).toBe("https://api.campus.edu/api/v1/privacy/export");
     expect(blobInit.credentials).toBe("omit");
     expect(blobInit.redirect).toBe("error");
-    expect(blobInit.headers.Authorization).toBe("Bearer desk-token-123");
+    expect(blobInit.headers.Authorization).toBeUndefined();
+  });
+
+  it("Web mode attaches X-CSRF-Token and X-Workspace-* preconditions on writes & /sync/pull, retries once on 403 CSRF_INVALID, and notifies on 409 WORKSPACE_STALE", async () => {
+    const staleSpy = vi.fn();
+    onWorkspaceStale(staleSpy);
+    setCsrf("csrf-v1");
+    setWorkspaceContext("ws-web-001", 3);
+
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    let postAttempt = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      const headers = { ...((init?.headers as Record<string, string>) || {}) };
+      calls.push({ url, method, headers });
+
+      if (url === "/api/v1/tasks" && method === "POST") {
+        postAttempt += 1;
+        if (postAttempt === 1) {
+          return new Response(
+            JSON.stringify({ code: "CSRF_INVALID", message: "csrf invalid" }),
+            { status: 403 },
+          );
+        }
+        return new Response(JSON.stringify({ id: 9, title: "ok" }), { status: 200 });
+      }
+      if (url === "/api/v1/system/bootstrap") {
+        return new Response(
+          JSON.stringify({
+            auth_mode: "local",
+            workspace_id: "ws-web-001",
+            generation: 3,
+            owner_id: 7,
+            is_demo: false,
+            csrf_token: "csrf-v2",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/v1/sync/pull")) {
+        return new Response(JSON.stringify({ items: [], has_more: false }), { status: 200 });
+      }
+      if (url === "/api/v1/plans" && method === "POST") {
+        return new Response(
+          JSON.stringify({ code: "WORKSPACE_STALE", message: "stale generation" }),
+          { status: 409 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // 1) POST /tasks -> 403 CSRF_INVALID -> GET /system/bootstrap (same ws/gen) -> retry with new CSRF
+    const res = await api<{ id: number }>("/tasks", { method: "POST", body: { title: "t1" } });
+    expect(res.id).toBe(9);
+    expect(calls[0].headers["X-CSRF-Token"]).toBe("csrf-v1");
+    expect(calls[0].headers["X-Workspace-Id"]).toBe("ws-web-001");
+    expect(calls[0].headers["X-Workspace-Generation"]).toBe("3");
+    expect(calls[1].url).toBe("/api/v1/system/bootstrap");
+    expect(calls[2].headers["X-CSRF-Token"]).toBe("csrf-v2");
+    expect(calls[2].headers["X-Workspace-Id"]).toBe("ws-web-001");
+    expect(calls[2].headers["X-Workspace-Generation"]).toBe("3");
+
+    // 2) GET /sync/pull includes X-Workspace-* precondition headers (no CSRF on GET)
+    await api("/sync/pull?cursor=-1");
+    const pullCall = calls.find((c) => c.url.startsWith("/api/v1/sync/pull"))!;
+    expect(pullCall.headers["X-Workspace-Id"]).toBe("ws-web-001");
+    expect(pullCall.headers["X-Workspace-Generation"]).toBe("3");
+    expect(pullCall.headers["X-CSRF-Token"]).toBeUndefined();
+
+    // 3) 409 WORKSPACE_STALE invokes workspaceStaleHandler and throws ApiError(409)
+    await expect(api("/plans", { method: "POST", body: { title: "p1" } })).rejects.toMatchObject({
+      code: "WORKSPACE_STALE",
+      status: 409,
+    });
+    expect(staleSpy).toHaveBeenCalledTimes(1);
   });
 
   it("blocks cloud requests during hydration and throws SESSION_HYDRATING on timeout without 401", async () => {
@@ -168,13 +251,12 @@ describe("M4-A desktopTransport (client.ts)", () => {
     completeDesktopHydration();
   });
 
-  it("apiStream enforces POST Bearer, parses split UTF-8 SSE frames, and enforces 64 KiB frame / 2 MiB total caps with reader cleanup", async () => {
+  it("apiStream parses split UTF-8 SSE frames, omits plaintext Bearer on desktop, and enforces 64 KiB frame cap with reader cleanup", async () => {
     resetDesktopClientStateForTests({
       desktopMode: true,
       frontendBuildOrigin: "https://api.campus.edu",
     });
     reconcileDesktopRuntimeConfig(makeRuntimeConfig({ api_origin: "https://api.campus.edu" }));
-    setDesktopBearerToken("stream-token");
 
     // 1. Happy path with split UTF-8 bytes
     const encoder = new TextEncoder();
@@ -207,7 +289,7 @@ describe("M4-A desktopTransport (client.ts)", () => {
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("omit");
     expect(init.redirect).toBe("error");
-    expect(init.headers.Authorization).toBe("Bearer stream-token");
+    expect(init.headers.Authorization).toBeUndefined();
 
     // 2. Oversized single frame (> 64 KiB) cancels reader cleanly
     cancelled = false;

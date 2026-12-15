@@ -9,7 +9,6 @@ const props = defineProps<{ checkin: Checkin | null; streak: number; summary: Su
 const emit = defineEmits<{ (e: "submitted"): void }>();
 
 const note = ref("");
-const share = ref(false);
 const busy = ref(false);
 
 const todayFocus = computed(() => props.summary.days[props.summary.days.length - 1]?.focus_seconds || 0);
@@ -20,7 +19,7 @@ async function submit() {
   try {
     await api("/checkins", {
       method: "POST",
-      body: { note: note.value, share_note: share.value },
+      body: { note: note.value },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
     ElMessage.success("已记录今天的打卡");
@@ -66,12 +65,8 @@ async function submit() {
           v-model="note"
           class="textarea"
           maxlength="1000"
-          placeholder="今天的学习心得（可选，默认仅自己可见）"
+          placeholder="今天的学习心得（可选，仅保存在个人学习记录中）"
         />
-      </label>
-      <label class="checkline">
-        <input v-model="share" type="checkbox" />
-        允许将心得展示在个人记录中（不会自动发到交流室）
       </label>
       <button class="btn btn-primary btn-block" type="button" :disabled="busy" @click="submit">
         {{ busy ? "提交中…" : "记录今天" }}

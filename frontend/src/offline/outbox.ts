@@ -115,6 +115,10 @@ export function projectPayload(
       out[key] = null;
       continue;
     }
+    if (entity === "daily_checkin" && key === "share_note") {
+      out[key] = false;
+      continue;
+    }
     if (entity === "personal_wiki_page" && key === "backlinks_json") {
       if (Array.isArray(val)) {
         out[key] = val

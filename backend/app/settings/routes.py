@@ -40,13 +40,11 @@ class Input(BaseModel):
 
 
 class ProfilePatch(Input):
+    # Shared accounts use school, department and grade to authorize document reads.
+    # Only a single-owner workspace can treat these as editable version filters.
     display_name: str | None = Field(default=None, min_length=1, max_length=64)
-    department: str | None = Field(default=None, max_length=64)
-    grade: str | None = Field(default=None, max_length=16)
     major: str | None = Field(default=None, max_length=64)
     graduation_year: StrictInt | None = Field(default=None, ge=1900, le=2100)
-    target_track: Literal["", "kaoyan", "competition", "cert"] | None = None
-    school_id: StrictInt | None = None
 
     @model_validator(mode="after")
     def no_null_columns(self):
@@ -137,23 +135,10 @@ def patch_profile(payload: ProfilePatch, actor: Actor = Depends(require_actor), 
     if db.get_bind().dialect.name=='sqlite':
         _sync_write_guard(db,actor.user_id)
     user = db.scalar(select(User).where(User.id == actor.user_id).with_for_update())
-    previous_school = user.school_id or 3442
     updates = payload.model_dump(exclude_unset=True)
-    school_changed = "school_id" in updates and updates["school_id"] != user.school_id
-    if "school_id" in updates and updates["school_id"] != user.school_id:
-        school = db.get(School, updates["school_id"])
-        if school is None or not school.is_active:
-            raise invalid("学校不存在或已停用", "SCHOOL_NOT_FOUND")
-        user.school_changed_at = utcnow()
-        user.school_verified_type = "self_selected"
-        from app.study.focus import revoke_user_focus
-        revoke_user_focus(db, user.id, previous_school)
     for key, value in updates.items():
         setattr(user, key, value)
     db.commit()
-    if school_changed:
-        from app.community.ws import close_user_connections
-        close_user_connections(user.id, reason="school", school_id=previous_school)
     return _profile(user, db)
 
 
@@ -275,12 +260,11 @@ def delete_llm(actor: Actor = Depends(require_actor), db: Session = Depends(get_
 def test_llm(payload: LlmTestInput | None = Body(default=None), actor: Actor = Depends(require_actor),
              db: Session = Depends(get_db)):
     now = clock.now().timestamp()
-    retry = _LLM_TEST_THROTTLE.window_blocked((actor.user_id,), limit=10, window_seconds=60, now=now)
+    retry = _LLM_TEST_THROTTLE.window_consume((actor.user_id,), limit=10, window_seconds=60, now=now)
     if retry:
         error = AppError("RATE_LIMITED", "测试过于频繁", 429)
         error.headers = {"Retry-After": str(retry)}
         raise error
-    _LLM_TEST_THROTTLE.window_hit((actor.user_id,), window_seconds=60, now=now)
     row = _llm_row(actor, db)
     payload = payload or LlmTestInput()
     mode = payload.mode or (row.mode if row else "mock")

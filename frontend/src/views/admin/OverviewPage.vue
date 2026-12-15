@@ -125,11 +125,6 @@ onMounted(load);
             <span class="caption">处理回答错误、资料过期等问题</span>
             <ArrowRight :size="14" class="quick-arrow" />
           </RouterLink>
-          <RouterLink class="quick-card" to="/admin/chat-reports">
-            <span class="quick-title">聊天治理</span>
-            <span class="caption">举报、隐藏消息与禁言记录</span>
-            <ArrowRight :size="14" class="quick-arrow" />
-          </RouterLink>
         </div>
 
         <section class="card notice">

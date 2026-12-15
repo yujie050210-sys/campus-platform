@@ -177,7 +177,12 @@ def test_school_switch_rejects_stale_heartbeat_from_old_school(client,db_session
     db_session.commit()
     response=client.patch('/api/v1/settings/profile',json={'school_id':3443},
         headers={'Authorization':f'Bearer {raw}'})
-    assert response.status_code==200,response.text
+    assert response.status_code == 422, response.text
+    assert bus.focus_count(3442, focus.clock.now().timestamp()) == 1
+    # Only a trusted reassignment can change the account's school.
+    focus.revoke_user_focus(db_session, a.user_id, 3442)
+    db_session.get(User, a.user_id).school_id = 3443
+    db_session.commit()
     assert bus.focus_count(3442,focus.clock.now().timestamp())==0
     result=focus.heartbeat(a,db_session,view['id'],True)
     assert result['active'] is False

@@ -55,7 +55,8 @@ def _actor(db, user):
 
 
 def _source(db, name="Campus synthetic source", scope="campus", status="published", owner_id=None):
-    document = models.Document(title=name, scope=scope, owner_id=owner_id, status="active")
+    document = models.Document(title=name, scope=scope, owner_id=owner_id, status="active",
+                               school_id=3442 if scope == "campus" else None)
     db.add(document)
     db.flush()
     version = models.DocumentVersion(

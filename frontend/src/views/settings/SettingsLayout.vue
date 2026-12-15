@@ -13,15 +13,14 @@ import {
   UserCircle2,
 } from "lucide-vue-next";
 import PageHeader from "../../components/PageHeader.vue";
-import { useAuth } from "../../stores/auth";
 import SettingsProfileTab from "./SettingsProfileTab.vue";
 import SettingsTermTab from "./SettingsTermTab.vue";
 import SettingsStudyTab from "./SettingsStudyTab.vue";
 import SettingsAiTab from "./SettingsAiTab.vue";
 import SettingsAppearanceTab from "./SettingsAppearanceTab.vue";
 import SettingsSyncTab from "./SettingsSyncTab.vue";
-import SettingsSecurityTab from "./SettingsSecurityTab.vue";
 import SettingsAboutTab from "./SettingsAboutTab.vue";
+import PrivacyPage from "../PrivacyPage.vue";
 
 export type SettingsTabId =
   | "profile"
@@ -30,35 +29,32 @@ export type SettingsTabId =
   | "ai"
   | "appearance"
   | "sync"
-  | "security"
+  | "privacy"
   | "about";
 
 interface SettingsTabDef {
   id: SettingsTabId;
   label: string;
-  studentOnly: boolean;
   icon: Component;
   component: Component;
+  props?: Record<string, unknown>;
 }
 
 const ALL_TABS: SettingsTabDef[] = [
-  { id: "profile", label: "个人与学籍档案", studentOnly: false, icon: UserCircle2, component: SettingsProfileTab },
-  { id: "term", label: "学期与课表设置", studentOnly: true, icon: CalendarClock, component: SettingsTermTab },
-  { id: "study", label: "学习与专注偏好", studentOnly: true, icon: Target, component: SettingsStudyTab },
-  { id: "ai", label: "AI 模型与知识库", studentOnly: false, icon: Bot, component: SettingsAiTab },
-  { id: "appearance", label: "外观与提醒", studentOnly: false, icon: Palette, component: SettingsAppearanceTab },
-  { id: "sync", label: "离线存储与同步", studentOnly: true, icon: CloudCog, component: SettingsSyncTab },
-  { id: "security", label: "账号安全与隐私", studentOnly: false, icon: Shield, component: SettingsSecurityTab },
-  { id: "about", label: "帮助与关于", studentOnly: false, icon: Info, component: SettingsAboutTab },
+  { id: "profile", label: "个人与学籍档案", icon: UserCircle2, component: SettingsProfileTab },
+  { id: "term", label: "学期与课表设置", icon: CalendarClock, component: SettingsTermTab },
+  { id: "study", label: "学习与专注偏好", icon: Target, component: SettingsStudyTab },
+  { id: "ai", label: "AI 模型与知识库", icon: Bot, component: SettingsAiTab },
+  { id: "appearance", label: "外观与提醒", icon: Palette, component: SettingsAppearanceTab },
+  { id: "sync", label: "离线存储与同步", icon: CloudCog, component: SettingsSyncTab },
+  { id: "privacy", label: "隐私与数据", icon: Shield, component: PrivacyPage, props: { embedded: true } },
+  { id: "about", label: "帮助与关于", icon: Info, component: SettingsAboutTab },
 ];
 
 const route = useRoute();
 const router = useRouter();
-const auth = useAuth();
 
-const visibleTabs = computed(() =>
-  auth.isAdmin ? ALL_TABS.filter((t) => !t.studentOnly) : ALL_TABS,
-);
+const visibleTabs = computed(() => ALL_TABS);
 
 const rawTab = computed(() => {
   const param = route.params.tab;
@@ -71,8 +67,8 @@ const activeTabDef = computed<SettingsTabDef>(() => {
 });
 
 watch(
-  [rawTab, () => auth.user?.role],
-  ([tab]) => {
+  rawTab,
+  (tab) => {
     const allowed = Boolean(tab) && visibleTabs.value.some((t) => t.id === tab);
     if (!allowed) {
       void router.replace("/settings/profile");
@@ -87,7 +83,7 @@ watch(
     <div class="container">
       <PageHeader
         title="设置"
-        subtitle="管理个人资料、学期与学习偏好、模型接入、同步缓存及账号安全。"
+        subtitle="管理本地画像、学期与学习偏好、模型接入、同步缓存及隐私数据。"
       />
 
       <div class="settings-shell">
@@ -105,7 +101,7 @@ watch(
         </nav>
 
         <div class="settings-content">
-          <component :is="activeTabDef.component" />
+          <component :is="activeTabDef.component" v-bind="activeTabDef.props || {}" />
         </div>
       </div>
     </div>

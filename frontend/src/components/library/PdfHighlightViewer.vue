@@ -98,7 +98,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
-  getDesktopBearerToken,
   isDesktopTransportActive,
   triggerUnauthorized,
 } from "../../api/client";
@@ -355,13 +354,9 @@ async function loadDocument() {
 
   try {
     const desktop = isDesktopTransportActive();
-    const bearer = getDesktopBearerToken();
-    const httpHeaders: Record<string, string> = bearer
-      ? { Authorization: `Bearer ${bearer}` }
-      : {};
 
     // D10 硬编码安全配置：禁用 eval / XFA / OffscreenCanvas，开启 Range 流式读取；
-    // M4-A 桌面 Bearer 模式设 withCredentials: false（Web 保持 true）。
+    // Golf §2：首版原生桥关闭，JS 不注入明文 Bearer，Web 保持 withCredentials: true。
     const sourceParams: Record<string, unknown> = {
       isEvalSupported: false,
       enableXfa: false,
@@ -382,9 +377,6 @@ async function loadDocument() {
     } else {
       sourceMode.value = "network";
       sourceParams.url = props.fileUrl;
-      if (Object.keys(httpHeaders).length > 0) {
-        sourceParams.httpHeaders = httpHeaders;
-      }
     }
 
     const loadingTask = pdfjsLib.getDocument(sourceParams as any);

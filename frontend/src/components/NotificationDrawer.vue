@@ -18,7 +18,6 @@ const kindTabs: { key: "all" | NotificationKind; label: string }[] = [
   { key: "all", label: "全部" },
   { key: "ddl_due", label: "DDL 提醒" },
   { key: "class_soon", label: "课前提醒" },
-  { key: "community_reply", label: "社区回复" },
   { key: "campus_doc", label: "校园资料" },
   { key: "system", label: "系统" },
 ];
@@ -26,13 +25,12 @@ const kindTabs: { key: "all" | NotificationKind; label: string }[] = [
 const kindLabels: Record<NotificationKind, string> = {
   ddl_due: "DDL 提醒",
   class_soon: "课前提醒",
-  community_reply: "社区回复",
   campus_doc: "校园资料",
   system: "系统通知",
 };
 
 const hasLocalSyncAlerts = computed(
-  () => auth.isStudent && (sync.unreadConflictCount > 0 || sync.failedCount > 0),
+  () => Boolean(auth.user) && (sync.unreadConflictCount > 0 || sync.failedCount > 0),
 );
 
 function formatTime(iso: string): string {
@@ -76,7 +74,7 @@ async function handleItemClick(item: NotificationItem) {
 
 const canMarkAllRead = computed(() => {
   if (online.value) return notifications.totalUnreadCount > 0;
-  return auth.isStudent && (sync.unreadConflictCount > 0 || sync.failedCount > 0);
+  return Boolean(auth.user) && (sync.unreadConflictCount > 0 || sync.failedCount > 0);
 });
 </script>
 

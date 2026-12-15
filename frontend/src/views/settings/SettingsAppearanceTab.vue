@@ -211,11 +211,11 @@ async function persistAppearance(patch: {
       </label>
     </section>
 
-    <section v-if="auth.isStudent" class="card settings-card">
+    <section class="card settings-card">
       <header class="row-between">
         <div>
           <h2 class="tagline">站内提醒偏好</h2>
-          <p class="caption">控制课前提醒提前量与 DDL 截止通知，仅作用于当前学生账号。</p>
+          <p class="caption">控制课前提醒提前量与 DDL 截止通知。</p>
         </div>
       </header>
 

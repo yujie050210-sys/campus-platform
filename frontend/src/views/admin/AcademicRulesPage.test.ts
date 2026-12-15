@@ -358,10 +358,10 @@ describe("AcademicRulesPage", () => {
     expect(errBox.text()).toContain("来源不可用：需为已发布的校园文档版本");
   });
 
-  it("registers /admin/academic-rules with admin role and exposes nav + section title in AppShell", async () => {
+  it("registers /admin/academic-rules without role exclusivity and exposes nav + section title in AppShell", async () => {
     const resolved = router.resolve("/admin/academic-rules");
     expect(resolved.name).toBe("admin-academic-rules");
-    expect(resolved.meta.role).toBe("admin");
+    expect(resolved.meta.role).toBeUndefined();
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -369,11 +369,11 @@ describe("AcademicRulesPage", () => {
     auth.ready = true;
     auth.user = {
       id: 1,
-      username: "admin",
-      role: "admin",
-      display_name: "教务管理员",
-      department: "",
-      grade: "",
+      username: "local-owner",
+      role: "student",
+      display_name: "本地所有者",
+      department: "人工智能学院",
+      grade: "2023级",
     };
 
     await router.push("/admin/academic-rules");

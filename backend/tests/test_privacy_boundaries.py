@@ -441,7 +441,7 @@ def test_source_rejects_unknown_scope_citation_for_non_owner(client, db_session,
     _absent([marker], response.json())
 
 
-def test_campus_published_rules_preserved_and_withdrawn_citation_keeps_legacy_behavior(client, db_session, synthetic_accounts):
+def test_campus_published_rules_preserved_and_withdrawn_citation_is_masked(client, db_session, synthetic_accounts):
     root = _actor_of(db_session, "privacy-root")
     bob = _actor_of(db_session, "privacy-bob")
     alice = _actor_of(db_session, "privacy-alice")
@@ -475,7 +475,10 @@ def test_campus_published_rules_preserved_and_withdrawn_citation_keeps_legacy_be
     source = client.get(f"{API}/sources/{citation['citation_id']}", headers=headers)
     assert source.status_code == 200, source.text
     assert source.json()["state"] == "withdrawn"
-    assert source.json()["accessible"] is True  # 合法下架校园引用保持原语义
+    assert source.json()["accessible"] is False
+    assert source.json()["quote"] == "" and source.json()["locator"] == {}
+    assert source.json()["source_ref"]["source_id"] is None
+    assert marker not in source.text
 
 
 # ---------------------------------------------------------------------------

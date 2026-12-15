@@ -1,49 +1,52 @@
 import { defineStore } from "pinia";
-import { ElMessage } from "element-plus";
 import {
   api,
   ApiError,
   beginDesktopHydration,
   clearDesktopAuthCredentialMemory,
+  clearWorkspaceContext,
   completeDesktopHydration,
-  getActiveApiOrigin,
   getDesktopApiMismatchReason,
   getDesktopApiStatus,
-  getDesktopAuthCredential,
-  getDesktopBearerToken,
-  isDesktopApiConfigured,
   isDesktopTransportActive,
+  newIdempotencyKey,
   reconcileDesktopRuntimeConfig,
   setCsrf,
-  setDesktopAuthCredential,
-  setDesktopCredentialGen,
+  setWorkspaceContext,
   type DesktopApiStatus,
 } from "../api/client";
 import {
   cancelAllActiveLocalGatewayStreams,
-  clearDesktopToken,
   getDesktopRuntimeConfig,
-  loadDesktopToken,
   runSessionCleanupHooks,
-  saveDesktopToken,
   syncDesktopTrayFocus,
   type DesktopRuntimeConfig,
 } from "../api/desktop";
-import type { ConfigResponse, MeResponse, User } from "../api/types";
+import type {
+  DemoResetResponse,
+  SettingsProfile,
+  SystemBootstrapResponse,
+  SystemSessionResponse,
+  User,
+  WorkspaceCapabilities,
+  WorkspaceEmbeddingModel,
+  WorkspaceGenerationModel,
+  WorkspaceProfile,
+} from "../api/types";
 import {
   clearDesktopRemindersOnShell,
   syncDesktopRemindersFromLocal,
 } from "../desktop/reminders";
+import { invalidateBm25Cache } from "../offline/bm25";
 import {
+  buildLocalDbName,
   closeActiveUserDb,
-  countPendingOpsForUser,
   getActiveLocalDb,
   hasIndexedDB,
   openUserDb,
 } from "../offline/db";
 import {
   bumpAuthSessionGen,
-  clearLastUser,
   getAuthSessionGen,
   installAuthFetchGuard,
   isBrowserOnline,
@@ -57,23 +60,95 @@ import {
   pauseSyncMemoryOnly,
   setSyncCsrf,
   startSyncForUser,
-  stopSync,
 } from "../offline/syncEngine";
 import { useFocus } from "./focus";
 import { useNotifications } from "./notifications";
 import { usePreferences } from "./preferences";
 
-const DESKTOP_COLD_ME_TIMEOUT_MS = 2_000;
+const DEFAULT_CAPABILITIES: WorkspaceCapabilities = {
+  study: true,
+  govern: true,
+  sync: true,
+  demo_reset: false,
+  desktop_gateway: false,
+};
+
+const DEFAULT_GENERATION_MODEL: WorkspaceGenerationModel = {
+  provider: "mock",
+  model: "mock-extractive-v1",
+};
+
+const DEFAULT_EMBEDDING_MODEL: WorkspaceEmbeddingModel = {
+  provider: "hash",
+  model: "mock-hash-bigram-v1",
+  dimension: 256,
+};
 
 let activeDesktopHydrationPromise: Promise<void> | null = null;
 
+/**
+ * 从 URL hash 提取一次性启动票据（例如 `/#ticket=...`），并在返回前立即用 `history.replaceState` 清除，
+ * 防止票据残留在地址栏、浏览器历史或 Referer 中（Golf §2）。
+ */
+export function extractAndClearTicketFromHash(): string | null {
+  if (typeof window === "undefined" || !window.location) {
+    return null;
+  }
+  const rawHash = window.location.hash || "";
+  if (!rawHash || rawHash === "#") {
+    return null;
+  }
+  const body = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
+  const params = new URLSearchParams(body);
+  if (!params.has("ticket")) {
+    return null;
+  }
+  const ticket = (params.get("ticket") || "").trim();
+  params.delete("ticket");
+  const remaining = params.toString();
+  const nextHash = remaining ? `#${remaining}` : "";
+  const cleanUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+  try {
+    window.history.replaceState(window.history.state, "", cleanUrl);
+  } catch {
+    /* ignore restricted history shim */
+  }
+  return ticket || null;
+}
+
+function userFromBootstrap(data: SystemBootstrapResponse): User {
+  return {
+    id: data.owner_id,
+    username: "local-owner",
+    role: "student",
+    display_name: data.profile.display_name || "同学",
+    department: data.profile.department || "",
+    grade: data.profile.grade || "",
+    major: data.profile.major || "",
+    graduation_year: data.profile.graduation_year ?? null,
+    school_id: data.profile.school_id,
+    school_name: data.profile.school_name || "重庆文理学院",
+  };
+}
+
 export const useAuth = defineStore("auth", {
   state: () => ({
+    authMode: "local" as const,
+    workspaceId: "",
+    generation: 0,
+    ownerId: null as number | null,
+    isDemo: false,
+    /** 与 isDemo 同步，兼容既有模板引用 */
+    demoMode: false,
+    profile: null as WorkspaceProfile | null,
+    capabilities: { ...DEFAULT_CAPABILITIES } as WorkspaceCapabilities,
+    generationModel: { ...DEFAULT_GENERATION_MODEL } as WorkspaceGenerationModel,
+    embeddingModel: { ...DEFAULT_EMBEDDING_MODEL } as WorkspaceEmbeddingModel,
+    expiresAt: "",
     user: null as User | null,
     offlineSession: false,
-    // 保守默认：拿到服务端配置（/auth/me、/auth/login、/auth/register、/auth/config）
-    // 之前不展示任何演示账号信息；DEMO_MODE=false 的首屏必须保持隐藏（B06-02 F2）。
-    demoMode: false,
+    sessionExpired: false,
+    staleWorkspace: false,
     provider: "mock",
     appName: "校园知识服务平台",
     school: "重庆文理学院",
@@ -83,46 +158,24 @@ export const useAuth = defineStore("auth", {
     loading: false,
     error: "",
     sessionGen: getAuthSessionGen(),
+    /** 画像变更代次（切院系/切年级驱动视图重挂载与检索缓存刷新） */
+    profileGen: 1,
+    pendingDemoResetKey: "",
     desktopApiStatus: "web" as DesktopApiStatus,
     desktopApiOrigin: "",
     desktopApiMismatchReason: "",
     desktopRuntimeConfig: null as DesktopRuntimeConfig | null,
+    desktopNativeAuthDisabled: true,
   }),
   getters: {
-    isAdmin: (state) => state.user?.role === "admin",
-    isStudent: (state) => state.user?.role === "student",
+    isAuthenticated: (state) => Boolean(state.user && !state.sessionExpired),
+    canStudy: (state) => Boolean(state.user && state.capabilities.study),
+    canGovern: (state) => Boolean(state.user && state.capabilities.govern),
+    canSync: (state) => Boolean(state.user && state.capabilities.sync),
+    canDemoReset: (state) => Boolean(state.user && state.isDemo && state.capabilities.demo_reset),
   },
   actions: {
-    /**
-     * 桌面端 CAS 清除 Windows Credential Manager 凭据（P1-02 / P2-10）：
-     * 先清空进程内存令牌，再携带 captured `{ expectedTokenSha256, expectedGen }` 走 Rust per-origin CAS 删除。
-     */
-    async clearDesktopCredentialCas(override?: {
-      origin?: string;
-      tokenSha256?: string;
-      gen?: number;
-    }): Promise<void> {
-      const current = getDesktopAuthCredential();
-      const origin = override?.origin ?? getActiveApiOrigin();
-      const tokenSha256 = override?.tokenSha256 ?? current.tokenSha256;
-      const gen = override?.gen ?? current.gen;
-      clearDesktopAuthCredentialMemory();
-      if (!isDesktopTransportActive() || !origin || !tokenSha256) {
-        return;
-      }
-      try {
-        const res = await clearDesktopToken({
-          origin,
-          expectedTokenSha256: tokenSha256,
-          expectedGen: gen,
-        });
-        setDesktopCredentialGen(res.gen);
-      } catch {
-        /* 凭据库异常不阻塞登出/过期清理；内存令牌已清空 */
-      }
-    },
-
-    /** 清理桌面端所有在途传输与 Rust 侧用户状态（WS / gateway 流 / 托盘番茄 / 后台提醒）。 */
+    /** 清理桌面端所有在途传输与 Rust 侧用户状态（gateway 流 / 托盘番茄 / 后台提醒）。 */
     async teardownDesktopTransportsAndTimers(): Promise<void> {
       runSessionCleanupHooks();
       await cancelAllActiveLocalGatewayStreams();
@@ -132,124 +185,250 @@ export const useAuth = defineStore("auth", {
       ]);
     },
 
+    /** 兼容桌面清理调用（首版原生认证桥关闭，JS 层不读取或清除明文令牌）。 */
+    async clearDesktopCredentialCas(): Promise<void> {
+      clearDesktopAuthCredentialMemory();
+    },
+
+    applyBootstrapFields(data: SystemBootstrapResponse, nextUser: User): void {
+      const prevDept = this.profile?.department;
+      const prevGrade = this.profile?.grade;
+      const hadProfile = this.profile !== null;
+
+      this.authMode = data.auth_mode || "local";
+      this.workspaceId = data.workspace_id;
+      this.generation = data.generation;
+      this.ownerId = data.owner_id;
+      this.isDemo = data.is_demo === true;
+      this.demoMode = this.isDemo;
+      this.profile = { ...data.profile };
+      this.capabilities = {
+        ...DEFAULT_CAPABILITIES,
+        ...(data.capabilities || {}),
+      };
+      this.generationModel = {
+        ...DEFAULT_GENERATION_MODEL,
+        ...(data.generation_model || {}),
+      };
+      this.embeddingModel = {
+        ...DEFAULT_EMBEDDING_MODEL,
+        ...(data.embedding_model || {}),
+      };
+      this.expiresAt = data.expires_at || "";
+      this.provider = this.generationModel.provider || "mock";
+      this.school = data.profile.school_name || this.school;
+      this.user = nextUser;
+      this.offlineSession = false;
+      this.sessionExpired = false;
+      this.staleWorkspace = false;
+      this.error = "";
+
+      const csrf = typeof data.csrf_token === "string" ? data.csrf_token : "";
+      setCsrf(csrf);
+      setSyncCsrf(csrf);
+      setWorkspaceContext(data.workspace_id, data.generation);
+
+      if (hadProfile && (prevDept !== data.profile.department || prevGrade !== data.profile.grade)) {
+        this.profileGen += 1;
+        invalidateBm25Cache();
+      }
+    },
+
     /**
-     * §2.3 五步 A→B 全量隔离切换（闭合 P1-01 / P2-09）：
+     * 切库 / 切代次五步隔离切换（Golf §2 / §3）：
      * ① bumpAuthSessionGen() 中止全部在途 REST/SSE/PDF；
-     * ② 关闭社区 WS + cancel 全部在途本地模型流；
-     * ③ 停止 sync 与通知轮询，清空 Rust 托盘番茄与后台提醒定时器；
-     * ④ 关闭 A 的 Dexie、重置 preferences/notifications/focus store（`this.sessionGen` 变化驱动 App.vue remount）；
-     * ⑤ 写入 B 带当前 token_fingerprint 的 last_user，再打开 B 的 Dexie、偏好、通知、sync 与提醒调度。
+     * ② 停止通知轮询、暂停 sync、取消本地模型流与 Rust 定时器；
+     * ③ 关闭旧工作区/代次 Dexie 并重置 preferences/notifications/focus store；
+     * ④ 激活新工作区上下文并写入 last_user；
+     * ⑤ 打开新 `(workspace_id, generation, owner_id)` Dexie 并从 `cursor=-1` 同步。
      */
-    async switchAccountIsolation(
-      nextUser: User,
-      csrfToken: string,
-      tokenFingerprint?: string,
-    ): Promise<number> {
+    async switchWorkspaceIsolation(data: SystemBootstrapResponse): Promise<number> {
       installAuthFetchGuard();
-      // ① 中止全部在途 REST/SSE/PDF
       const nextGen = bumpAuthSessionGen();
       this.sessionGen = nextGen;
-      // ② + ③ 关闭 WS、本地模型流、sync/轮询与 Rust 定时器
       useNotifications().stopPolling();
       pauseSyncMemoryOnly();
       await this.teardownDesktopTransportsAndTimers();
       if (getAuthSessionGen() !== nextGen) return nextGen;
-      // ④ 关闭旧用户 Dexie 并重置全部状态 store
+
       if (getActiveLocalDb()) {
-        await closeActiveUserDb().catch(() => {});
+        await closeActiveUserDb({
+          bumpEpoch: true,
+          expectedAuthSessionGen: nextGen,
+        }).catch(() => {});
       }
       if (getAuthSessionGen() !== nextGen) return nextGen;
+
+      invalidateBm25Cache();
       usePreferences().reset();
       useNotifications().reset();
       useFocus().reset();
 
-      // ⑤ 激活用户 B 上下文
-      setCsrf(csrfToken);
-      setSyncCsrf(csrfToken);
-      this.user = nextUser;
-      this.offlineSession = false;
-      saveLastUser(nextUser, false, tokenFingerprint);
+      const nextUser = userFromBootstrap(data);
+      this.applyBootstrapFields(data, nextUser);
+      saveLastUser(nextUser, false, {
+        workspace_id: data.workspace_id,
+        generation: data.generation,
+        is_demo: data.is_demo,
+      });
 
-      if (nextUser.role === "student" && hasIndexedDB()) {
+      if (hasIndexedDB() && this.capabilities.sync) {
         await startSyncForUser(nextUser, {
           bumpPersistedEpoch: true,
           expectedAuthSessionGen: nextGen,
+          workspaceId: data.workspace_id,
+          generation: data.generation,
         }).catch(() => {});
       }
+
       if (getAuthSessionGen() === nextGen) {
         void usePreferences().hydrate({
           userId: nextUser.id,
-          role: nextUser.role,
+          role: "student",
           authGen: nextGen,
         });
         useNotifications().startPolling({
           userId: nextUser.id,
-          role: nextUser.role,
+          role: "student",
           authGen: nextGen,
         });
-        if (nextUser.role === "student") {
-          void syncDesktopRemindersFromLocal({
-            userId: nextUser.id,
-            authGen: nextGen,
-          });
-        }
+        void syncDesktopRemindersFromLocal({
+          userId: nextUser.id,
+          authGen: nextGen,
+        });
       }
       return nextGen;
     },
 
-    async activateUserSession(
-      user: User,
-      csrfToken: string,
-      tokenFingerprint?: string,
-    ): Promise<number> {
-      const prevUid = this.user?.id ?? null;
-      if (prevUid !== null && prevUid !== user.id) {
-        return this.switchAccountIsolation(user, csrfToken, tokenFingerprint);
-      }
+    /** 兑换启动器短时一次性票据（POST /api/v1/system/session）。 */
+    async consumeSessionTicket(ticket: string): Promise<SystemSessionResponse> {
       installAuthFetchGuard();
-      const sessionGen = bumpAuthSessionGen();
-      this.sessionGen = sessionGen;
-      setCsrf(csrfToken);
-      setSyncCsrf(csrfToken);
-      this.user = user;
-      this.offlineSession = false;
-      saveLastUser(user, false, tokenFingerprint);
-      if (user.role === "student" && hasIndexedDB()) {
-        await startSyncForUser(user, {
-          bumpPersistedEpoch: true,
-          expectedAuthSessionGen: sessionGen,
-        });
+      const cleanTicket = ticket.trim();
+      if (!cleanTicket) {
+        throw new ApiError("TICKET_INVALID", "启动票据无效或已过期，请从启动器重新打开", 401);
       }
-      if (getAuthSessionGen() === sessionGen) {
-        void usePreferences().hydrate({
-          userId: user.id,
-          role: user.role,
-          authGen: sessionGen,
-        });
-        useNotifications().startPolling({
-          userId: user.id,
-          role: user.role,
-          authGen: sessionGen,
-        });
-        if (user.role === "student") {
-          void syncDesktopRemindersFromLocal({
-            userId: user.id,
-            authGen: sessionGen,
-          });
-        }
-      }
-      return sessionGen;
+      const data = await api<SystemSessionResponse>("/system/session", {
+        method: "POST",
+        body: { ticket: cleanTicket },
+        omitCsrf: true,
+        omitWorkspaceHeaders: true,
+      });
+      const csrf = typeof data.csrf_token === "string" ? data.csrf_token : "";
+      setCsrf(csrf);
+      setSyncCsrf(csrf);
+      setWorkspaceContext(data.workspace_id, data.generation);
+      this.workspaceId = data.workspace_id;
+      this.generation = data.generation;
+      this.expiresAt = data.expires_at || "";
+      this.sessionExpired = false;
+      this.staleWorkspace = false;
+      this.error = "";
+      return data;
     },
 
     /**
-     * M4-A 桌面冷启动纯本地指纹水合（§2.3，通常 <10ms，零网络阻塞）：
-     * - 水合完成前禁止发出任何无 Bearer 云端请求（`beginDesktopHydration` 门控）；
-     * - 核验前后端编译期 Origin 一致性，不一致 fail-closed 至 `origin_mismatch`（零请求）；
-     * - 仅当 `load_token` 返回的 `token_sha256` 与未过期 `last_user.token_fingerprint` 精确一致时
-     *   才打开该用户 Dexie 并释放离线工作台；否则停留在中性登录态（绝不打开任何用户 Dexie）；
-     * - 水合完成后在后台以 2s 短超时并行触发 `/auth/me` 与 `/auth/config`。
+     * 离线降级恢复（仅当本地缓存了有效且未过期的 `(workspace_id, generation, owner_id)` 绑定时才允许打开对应分库；
+     * 历史 `campus_local_u*` 无工作区标识时绝不自动续传，遵守 Golf §3 隔离规则）。
      */
-    async hydrateDesktopSession(options?: { backgroundVerify?: boolean }): Promise<void> {
+    async restoreOfflineWorkspace(capturedGen?: number): Promise<boolean> {
+      const expectedGen = capturedGen ?? getAuthSessionGen();
+      const last = readLastUser();
+      if (
+        !last ||
+        last.expired ||
+        !last.workspace_id ||
+        typeof last.generation !== "number" ||
+        last.generation <= 0
+      ) {
+        return false;
+      }
+      if (getAuthSessionGen() !== expectedGen) return false;
+      this.sessionGen = expectedGen;
+      this.workspaceId = last.workspace_id;
+      this.generation = last.generation;
+      this.ownerId = last.id;
+      this.isDemo = Boolean(last.is_demo);
+      this.demoMode = this.isDemo;
+      this.school = last.school_name || this.school;
+      this.profile = {
+        display_name: last.display_name || "同学",
+        department: last.department || "",
+        grade: last.grade || "",
+        major: last.major || "",
+        graduation_year: last.graduation_year ?? null,
+        school_id: last.school_id ?? 3442,
+        school_name: last.school_name || this.school,
+      };
+      this.user = {
+        id: last.id,
+        username: last.username || "local-owner",
+        role: "student",
+        display_name: this.profile.display_name,
+        department: this.profile.department,
+        grade: this.profile.grade,
+        major: this.profile.major,
+        graduation_year: this.profile.graduation_year,
+        school_id: this.profile.school_id,
+        school_name: this.profile.school_name,
+      };
+      this.offlineSession = true;
+      this.sessionExpired = false;
+      this.staleWorkspace = false;
+      setWorkspaceContext(last.workspace_id, last.generation);
+
+      if (hasIndexedDB()) {
+        await openUserDb(last.id, {
+          expectedAuthSessionGen: expectedGen,
+          workspaceId: last.workspace_id,
+          generation: last.generation,
+        });
+        if (getAuthSessionGen() !== expectedGen) return false;
+        void usePreferences().hydrate({
+          userId: last.id,
+          role: "student",
+          authGen: expectedGen,
+          offlineOnly: true,
+        });
+        void useNotifications().hydrateOfflineCache({
+          userId: last.id,
+          role: "student",
+          authGen: expectedGen,
+        });
+      }
+      return true;
+    },
+
+    /**
+     * 401 会话失效处理：暂停同步、保留待传数据（绝不清空 Dexie Outbox）、提示从启动器重新打开。
+     */
+    handleSessionExpired(message = "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开"): void {
+      this.sessionGen = bumpAuthSessionGen();
+      pauseSyncMemoryOnly();
+      markLastUserExpiredIfExists();
+      this.user = null;
+      this.offlineSession = false;
+      this.sessionExpired = true;
+      this.error = message;
+      setCsrf("");
+      setSyncCsrf("");
+      usePreferences().reset();
+      useNotifications().reset();
+      useFocus().reset();
+    },
+
+    /** 409 WORKSPACE_STALE 处理：暂停旧代次同步、保留待传数据并提示刷新工作区。 */
+    handleWorkspaceStale(message = "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区"): void {
+      this.staleWorkspace = true;
+      this.error = message;
+      pauseSyncMemoryOnly();
+    },
+
+    /**
+     * 桌面端启动检查：
+     * - 校验编译期 API Origin 一致性（origin_mismatch / unconfigured 保持 fail-closed）；
+     * - 按 Golf §2，首版桌面原生认证桥关闭，JS 层不读取明文 Token，不注入 Bearer。
+     */
+    async hydrateDesktopSession(): Promise<void> {
       if (!isDesktopTransportActive()) {
         this.desktopApiStatus = "web";
         this.sessionReady = true;
@@ -258,113 +437,28 @@ export const useAuth = defineStore("auth", {
       if (activeDesktopHydrationPromise) {
         return activeDesktopHydrationPromise;
       }
-
       const run = async () => {
         installAuthFetchGuard();
         const capturedGen = getAuthSessionGen();
         this.hydrating = true;
         this.sessionReady = false;
         beginDesktopHydration();
-
-        let shouldVerifyOnline = false;
         try {
           const runtimeCfg = await getDesktopRuntimeConfig();
           if (getAuthSessionGen() !== capturedGen) return;
           this.desktopRuntimeConfig = runtimeCfg;
-
           const reconciled = reconcileDesktopRuntimeConfig(runtimeCfg);
           this.desktopApiStatus = reconciled.status;
           this.desktopApiOrigin = reconciled.apiOrigin;
           this.desktopApiMismatchReason = reconciled.mismatchReason;
-
-          if (reconciled.status !== "online" || !reconciled.apiOrigin) {
-            // 未配置服务器或前后端编译期 Origin 不一致：fail-closed，零出站请求，零 Dexie 打开
-            clearDesktopAuthCredentialMemory();
-            this.user = null;
-            this.offlineSession = false;
-            return;
-          }
-
-          // 单活跃 realm 隔离：构建切换了 API Origin 时失效旧 last_user 并尝试清理旧 origin 凭据
-          if (runtimeCfg.realm_changed) {
-            clearLastUser();
-            if (runtimeCfg.previous_api_origin) {
-              try {
-                const prev = await loadDesktopToken(runtimeCfg.previous_api_origin);
-                if (prev.token_sha256) {
-                  await clearDesktopToken({
-                    origin: runtimeCfg.previous_api_origin,
-                    expectedTokenSha256: prev.token_sha256,
-                    expectedGen: prev.gen,
-                  });
-                }
-              } catch {
-                /* best-effort realm cleanup */
-              }
-            }
-          }
-
-          const loaded = await loadDesktopToken(reconciled.apiOrigin);
-          if (getAuthSessionGen() !== capturedGen) return;
-          setDesktopCredentialGen(loaded.gen);
-
-          const last = readLastUser();
-          const hasValidToken = Boolean(loaded.token && loaded.token_sha256);
-          const fingerprintMatched = Boolean(
-            hasValidToken &&
-              last &&
-              !last.expired &&
-              typeof last.token_fingerprint === "string" &&
-              last.token_fingerprint === loaded.token_sha256,
-          );
-
-          if (hasValidToken) {
-            setDesktopAuthCredential({
-              token: loaded.token!,
-              tokenSha256: loaded.token_sha256!,
-              gen: loaded.gen,
-            });
-            shouldVerifyOnline = true;
-          } else {
-            clearDesktopAuthCredentialMemory();
-          }
-
-          if (fingerprintMatched && last) {
-            this.sessionGen = capturedGen;
-            this.user = {
-              id: last.id,
-              username: last.username,
-              role: last.role,
-              display_name: last.display_name,
-              department: last.department,
-              grade: last.grade,
-            };
-            this.offlineSession = true;
-            if (last.role === "student" && hasIndexedDB()) {
-              await openUserDb(last.id, { expectedAuthSessionGen: capturedGen });
-              if (getAuthSessionGen() !== capturedGen) return;
-              void usePreferences().hydrate({
-                userId: last.id,
-                role: last.role,
-                authGen: capturedGen,
-                offlineOnly: true,
-              });
-              void useNotifications().hydrateOfflineCache({
-                userId: last.id,
-                role: last.role,
-                authGen: capturedGen,
-              });
-              void syncDesktopRemindersFromLocal({
-                userId: last.id,
-                authGen: capturedGen,
-              });
-            }
-          } else {
-            // 无 Token / 无 last_user / 已过期 / Token B + last_user A 指纹不匹配：
-            // 绝不打开任何用户 Dexie，停留中性登录态。
-            this.user = null;
-            this.offlineSession = false;
-          }
+          clearDesktopAuthCredentialMemory();
+          this.capabilities = {
+            ...this.capabilities,
+            desktop_gateway: false,
+          };
+          this.desktopNativeAuthDisabled = true;
+          this.user = null;
+          this.offlineSession = false;
         } catch {
           clearDesktopAuthCredentialMemory();
           this.desktopApiStatus = getDesktopApiStatus();
@@ -377,18 +471,6 @@ export const useAuth = defineStore("auth", {
           this.ready = true;
           completeDesktopHydration();
         }
-
-        if (
-          options?.backgroundVerify !== false &&
-          isDesktopApiConfigured() &&
-          isBrowserOnline() &&
-          getAuthSessionGen() === capturedGen
-        ) {
-          void this.fetchConfig();
-          if (shouldVerifyOnline && getDesktopBearerToken()) {
-            void this.verifyDesktopSessionInBackground(capturedGen);
-          }
-        }
       };
 
       activeDesktopHydrationPromise = run().finally(() => {
@@ -397,418 +479,231 @@ export const useAuth = defineStore("auth", {
       return activeDesktopHydrationPromise;
     },
 
-    /** 后台 2s 短超时 `/auth/me` 校验：网络/超时保留离线态，200 切号执行五步隔离，401 CAS 清凭据。 */
-    async verifyDesktopSessionInBackground(capturedGen?: number): Promise<void> {
-      if (!isDesktopTransportActive() || !isDesktopApiConfigured() || !getDesktopBearerToken()) {
-        return;
-      }
-      const expectedGen = capturedGen ?? getAuthSessionGen();
-      const isStale = () => getAuthSessionGen() !== expectedGen;
-      try {
-        const data = await api<MeResponse>("/auth/me", {
-          timeoutMs: DESKTOP_COLD_ME_TIMEOUT_MS,
-        });
-        if (isStale()) return;
-        this.demoMode = data?.demo_mode === true;
-        this.provider = typeof data?.model_provider === "string" ? data.model_provider : "mock";
-        this.appName = typeof data?.app_name === "string" ? data.app_name : this.appName;
-        this.school = typeof data?.school === "string" ? data.school : this.school;
-        if (!data.user || typeof data.user.id !== "number") return;
-
-        const currentSha = getDesktopAuthCredential().tokenSha256 || undefined;
-        const prevUid = this.user?.id ?? null;
-        if (prevUid !== data.user.id) {
-          // 含 Token B + last_user A 指纹不匹配（prevUid === null）或 A→B 真实账号变化
-          await this.switchAccountIsolation(data.user, data.csrf_token || "", currentSha);
-          return;
-        }
-
-        setCsrf(data.csrf_token || "");
-        setSyncCsrf(data.csrf_token || "");
-        this.user = data.user;
-        this.offlineSession = false;
-        saveLastUser(data.user, false, currentSha);
-        if (data.user.role === "student" && hasIndexedDB() && isBrowserOnline()) {
-          if (isStale()) return;
-          await startSyncForUser(data.user, {
-            bumpPersistedEpoch: true,
-            expectedAuthSessionGen: expectedGen,
-          }).catch(() => {});
-        }
-        if (!isStale()) {
-          this.sessionGen = expectedGen;
-          void usePreferences().hydrate({
-            userId: data.user.id,
-            role: data.user.role,
-            authGen: expectedGen,
-          });
-          useNotifications().startPolling({
-            userId: data.user.id,
-            role: data.user.role,
-            authGen: expectedGen,
-          });
-          if (data.user.role === "student") {
-            void syncDesktopRemindersFromLocal({
-              userId: data.user.id,
-              authGen: expectedGen,
-            });
-          }
-        }
-      } catch (err) {
-        if (isStale() || isSessionStaleError(err)) return;
-        if (err instanceof ApiError && err.code === "SESSION_HYDRATING") return;
-        if (isNetworkError(err)) {
-          // 网络错误或 2s 超时：保留内存与 Credential Manager 凭据，维持离线未验证态
-          return;
-        }
-        if (err instanceof ApiError && err.status === 401) {
-          await this.clearDesktopCredentialCas();
-          if (isStale()) return;
-          this.sessionGen = bumpAuthSessionGen();
-          pauseSyncMemoryOnly();
-          markLastUserExpiredIfExists();
-          await this.teardownDesktopTransportsAndTimers();
-          this.user = null;
-          this.offlineSession = false;
-          setCsrf("");
-          setSyncCsrf("");
-          usePreferences().reset();
-          useNotifications().reset();
-          useFocus().reset();
-        }
-      }
-    },
-
-    async login(username: string, password: string) {
-      installAuthFetchGuard();
-      const capturedGen = getAuthSessionGen();
-      let activeGen = capturedGen;
-      const isStale = () => getAuthSessionGen() !== activeGen;
-      const desktop = isDesktopTransportActive();
-      this.loading = true;
-      this.error = "";
-      try {
-        const data = await api<MeResponse>("/auth/login", {
-          method: "POST",
-          body: { username, password },
-          ...(desktop ? { headers: { "X-Client-Mode": "desktop" }, omitAuth: true } : {}),
-        });
-        if (isStale()) return;
-
-        let tokenFingerprint: string | undefined;
-        if (desktop) {
-          const origin = getActiveApiOrigin();
-          const token = typeof data.session_token === "string" ? data.session_token.trim() : "";
-          if (!origin || !token) {
-            throw new ApiError("DESKTOP_TOKEN_MISSING", "服务端未返回桌面会话令牌，请检查后端版本", 0);
-          }
-          // 崩溃一致顺序① + save 侧 CAS（P1-01 / P2-10）：先落盘 Credential Manager，再写 last_user
-          const expectedGen = getDesktopAuthCredential().gen;
-          const saveRes = await saveDesktopToken({ origin, token, expectedGen });
-          if (isStale()) return;
-          setDesktopCredentialGen(saveRes.gen);
-          if (!saveRes.saved || !saveRes.token_sha256) {
-            throw new ApiError("CREDENTIAL_CAS_CONFLICT", "凭据保存发生并发冲突，请重试登录", 0);
-          }
-          setDesktopAuthCredential({
-            token,
-            tokenSha256: saveRes.token_sha256,
-            gen: saveRes.gen,
-          });
-          tokenFingerprint = saveRes.token_sha256;
-        }
-
-        this.demoMode = data?.demo_mode === true;
-        this.provider = typeof data?.model_provider === "string" ? data.model_provider : "mock";
-        this.ready = true;
-        this.sessionReady = true;
-        if (data.user && typeof data.user.id === "number") {
-          // 崩溃一致顺序②：Credential Manager 落盘确认后，再写入带 token_fingerprint 的 last_user
-          activeGen = await this.activateUserSession(data.user, data.csrf_token, tokenFingerprint);
-        } else {
-          activeGen = bumpAuthSessionGen();
-          setCsrf(data.csrf_token);
-          setSyncCsrf(data.csrf_token);
-          this.user = data.user;
-        }
-      } catch (error) {
-        if (isStale() || isSessionStaleError(error)) return;
-        this.error = error instanceof Error ? error.message : "登录失败";
-        throw error;
-      } finally {
-        if (!isStale()) {
-          this.loading = false;
-        }
-      }
-    },
-
-    async register(username: string, password: string, displayName = "") {
-      installAuthFetchGuard();
-      const capturedGen = getAuthSessionGen();
-      let activeGen = capturedGen;
-      const isStale = () => getAuthSessionGen() !== activeGen;
-      const desktop = isDesktopTransportActive();
-      this.loading = true;
-      this.error = "";
-      try {
-        const data = await api<MeResponse>("/auth/register", {
-          method: "POST",
-          body: { username, password, display_name: displayName },
-          ...(desktop ? { headers: { "X-Client-Mode": "desktop" }, omitAuth: true } : {}),
-        });
-        if (isStale()) return;
-
-        let tokenFingerprint: string | undefined;
-        if (desktop) {
-          const origin = getActiveApiOrigin();
-          const token = typeof data.session_token === "string" ? data.session_token.trim() : "";
-          if (!origin || !token) {
-            throw new ApiError("DESKTOP_TOKEN_MISSING", "服务端未返回桌面会话令牌，请检查后端版本", 0);
-          }
-          const expectedGen = getDesktopAuthCredential().gen;
-          const saveRes = await saveDesktopToken({ origin, token, expectedGen });
-          if (isStale()) return;
-          setDesktopCredentialGen(saveRes.gen);
-          if (!saveRes.saved || !saveRes.token_sha256) {
-            throw new ApiError("CREDENTIAL_CAS_CONFLICT", "凭据保存发生并发冲突，请重试注册", 0);
-          }
-          setDesktopAuthCredential({
-            token,
-            tokenSha256: saveRes.token_sha256,
-            gen: saveRes.gen,
-          });
-          tokenFingerprint = saveRes.token_sha256;
-        }
-
-        this.demoMode = data?.demo_mode === true;
-        this.provider = typeof data?.model_provider === "string" ? data.model_provider : "mock";
-        this.ready = true;
-        this.sessionReady = true;
-        if (data.user && typeof data.user.id === "number") {
-          activeGen = await this.activateUserSession(data.user, data.csrf_token, tokenFingerprint);
-        } else {
-          activeGen = bumpAuthSessionGen();
-          setCsrf(data.csrf_token);
-          setSyncCsrf(data.csrf_token);
-          this.user = data.user;
-        }
-      } catch (error) {
-        if (isStale() || isSessionStaleError(error)) return;
-        this.error = error instanceof Error ? error.message : "注册失败";
-        throw error;
-      } finally {
-        if (!isStale()) {
-          this.loading = false;
-        }
-      }
-    },
-
-    async fetchMe() {
+    /**
+     * 工作区统一引导入口：
+     * 1) 若 URL hash 存在 `#ticket=...`，立即清除 hash 并调用 `POST /api/v1/system/session` 兑换会话；
+     * 2) 调用 `GET /api/v1/system/bootstrap` 加载工作区、代次、画像、能力与模型元数据；
+     * 3) 若离线/网络异常，按已缓存的工作区绑定降级只读/本地离线库；
+     * 4) 若 401，暂停同步、保留待传数据并提示从启动器重新打开。
+     */
+    async bootstrap(options?: { ticket?: string }): Promise<boolean> {
       installAuthFetchGuard();
       if (isDesktopTransportActive()) {
-        if (!this.sessionReady) {
-          await this.hydrateDesktopSession({ backgroundVerify: false });
-        }
-        await this.verifyDesktopSessionInBackground();
-        return;
+        await this.hydrateDesktopSession();
+        return false;
       }
-      const capturedGen = getAuthSessionGen();
-      const isStale = () => capturedGen !== getAuthSessionGen();
+
+      this.loading = true;
+      this.error = "";
       try {
-        const data = await api<MeResponse>("/auth/me");
-        if (isStale()) return;
-        setCsrf(data.csrf_token);
-        setSyncCsrf(data.csrf_token);
-        this.user = data.user;
-        this.demoMode = data?.demo_mode === true;
-        this.provider = typeof data?.model_provider === "string" ? data.model_provider : "mock";
-        this.appName = typeof data?.app_name === "string" ? data.app_name : this.appName;
-        this.school = typeof data?.school === "string" ? data.school : this.school;
-        this.offlineSession = false;
-        if (this.user && typeof this.user.id === "number") {
-          saveLastUser(this.user, false);
-          if (this.user.role === "student" && hasIndexedDB() && isBrowserOnline()) {
-            if (isStale()) return;
-            await startSyncForUser(this.user, {
-              bumpPersistedEpoch: true,
-              expectedAuthSessionGen: capturedGen,
-            }).catch(() => {});
+        const ticket = options?.ticket?.trim() || extractAndClearTicketFromHash();
+        const ticketGen = getAuthSessionGen();
+        if (ticket) {
+          if (!isBrowserOnline()) {
+            return await this.restoreOfflineWorkspace(ticketGen);
           }
-          if (!isStale()) {
-            this.sessionGen = capturedGen;
-            void usePreferences().hydrate({
-              userId: this.user.id,
-              role: this.user.role,
-              authGen: capturedGen,
-            });
-            useNotifications().startPolling({
-              userId: this.user.id,
-              role: this.user.role,
-              authGen: capturedGen,
-            });
-          }
-        }
-      } catch (err) {
-        if (isStale() || isSessionStaleError(err)) return;
-        if (isNetworkError(err)) {
-          const last = readLastUser();
-          if (last && !last.expired) {
-            if (isStale()) return;
-            this.sessionGen = capturedGen;
-            this.user = {
-              id: last.id,
-              username: last.username,
-              role: last.role,
-              display_name: last.display_name,
-              department: last.department,
-              grade: last.grade,
-            };
-            this.offlineSession = true;
-            if (last.role === "student" && hasIndexedDB()) {
-              await openUserDb(last.id, { expectedAuthSessionGen: capturedGen });
-              if (isStale()) return;
-              void usePreferences().hydrate({
-                userId: last.id,
-                role: last.role,
-                authGen: capturedGen,
-                offlineOnly: true,
-              });
-              void useNotifications().hydrateOfflineCache({
-                userId: last.id,
-                role: last.role,
-                authGen: capturedGen,
-              });
+          try {
+            await this.consumeSessionTicket(ticket);
+          } catch (err) {
+            if (isSessionStaleError(err)) return false;
+            if (isNetworkError(err)) {
+              return await this.restoreOfflineWorkspace(ticketGen);
             }
-            return;
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : "启动票据无效或已过期，请从启动器重新打开";
+            this.handleSessionExpired(msg);
+            return false;
           }
         }
-        if (isStale()) return;
-        // HTTP 401 or non-network error: fail-closed, ZERO Dexie access, ZERO extra fetch
-        this.sessionGen = bumpAuthSessionGen();
-        pauseSyncMemoryOnly();
-        markLastUserExpiredIfExists();
-        this.user = null;
-        this.offlineSession = false;
-        setCsrf("");
-        setSyncCsrf("");
-        usePreferences().reset();
-        useNotifications().reset();
-      } finally {
-        if (!isStale() || !this.ready) {
-          this.ready = true;
-          this.sessionReady = true;
-        }
-      }
-    },
 
-    /** 读取未登录首屏也可访问的公开运行配置，失败时保留安全默认值。 */
-    async fetchConfig() {
-      installAuthFetchGuard();
-      if (isDesktopTransportActive() && !isDesktopApiConfigured()) {
-        this.demoMode = false;
-        return;
-      }
-      try {
-        const data = await api<ConfigResponse>("/auth/config", {
-          ...(isDesktopTransportActive() ? { timeoutMs: DESKTOP_COLD_ME_TIMEOUT_MS } : {}),
+        const capturedGen = getAuthSessionGen();
+        const isStale = () => capturedGen !== getAuthSessionGen();
+
+        if (!isBrowserOnline()) {
+          return await this.restoreOfflineWorkspace(capturedGen);
+        }
+
+        const data = await api<SystemBootstrapResponse>("/system/bootstrap", {
+          omitWorkspaceHeaders: true,
         });
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
-          this.demoMode = false;
-          return;
-        }
-        this.demoMode = typeof data.demo_mode === "boolean" ? data.demo_mode : false;
-        if (typeof data.model_provider === "string" && data.model_provider.trim()) {
-          this.provider = data.model_provider;
-        }
-      } catch {
-        this.demoMode = false;
-        /* 保持保守默认值，避免离线或首屏未就绪时阻塞登录页 */
-      }
-    },
+        if (isStale()) return false;
 
-    async logout() {
-      installAuthFetchGuard();
-      const logoutGen = bumpAuthSessionGen();
-      this.sessionGen = logoutGen;
-      useNotifications().stopPolling();
-      const isStale = () => getAuthSessionGen() !== logoutGen;
-      const uid = this.user?.id ?? null;
-      const desktop = isDesktopTransportActive();
-      const capturedCred = getDesktopAuthCredential();
-      const capturedOrigin = getActiveApiOrigin();
+        const targetDbName = buildLocalDbName(data.owner_id, {
+          workspaceId: data.workspace_id,
+          generation: data.generation,
+        });
+        const activeDb = getActiveLocalDb();
+        const workspaceChanged = Boolean(
+          (this.workspaceId &&
+            (this.workspaceId !== data.workspace_id ||
+              this.generation !== data.generation ||
+              (this.ownerId != null && this.ownerId !== data.owner_id))) ||
+            (activeDb && activeDb.name !== targetDbName),
+        );
 
-      // 崩溃一致顺序（§2.3 / P1-01 / P1-1）：在任何 await 之前同步清空 last_user 与桌面内存 Token；
-      // 即使后续 /auth/logout 或 pending 统计挂起期间进程终止，离线重启也绝不恢复旧账号。
-      clearLastUser();
-      if (desktop) {
-        clearDesktopAuthCredentialMemory();
-      }
-
-      let pendingLeft = 0;
-      if (uid != null && hasIndexedDB()) {
-        try {
-          pendingLeft = await countPendingOpsForUser(uid);
-        } catch {
-          pendingLeft = 0;
+        if (workspaceChanged) {
+          await this.switchWorkspaceIsolation(data);
+          return true;
         }
-        if (isStale()) return;
-      }
-      if (!desktop || (isDesktopApiConfigured() && capturedCred.token)) {
-        try {
-          await api("/auth/logout", {
-            method: "POST",
-            ...(desktop && capturedCred.token
-              ? { headers: { Authorization: `Bearer ${capturedCred.token}` } }
-              : {}),
+
+        const nextUser = userFromBootstrap(data);
+        this.applyBootstrapFields(data, nextUser);
+        saveLastUser(nextUser, false, {
+          workspace_id: data.workspace_id,
+          generation: data.generation,
+          is_demo: data.is_demo,
+        });
+
+        if (hasIndexedDB() && isBrowserOnline() && this.capabilities.sync) {
+          if (isStale()) return false;
+          await startSyncForUser(nextUser, {
+            bumpPersistedEpoch: true,
+            expectedAuthSessionGen: capturedGen,
+            workspaceId: data.workspace_id,
+            generation: data.generation,
+          }).catch(() => {});
+        }
+
+        if (!isStale()) {
+          this.sessionGen = capturedGen;
+          void usePreferences().hydrate({
+            userId: nextUser.id,
+            role: "student",
+            authGen: capturedGen,
           });
-        } catch {
-          /* 会话已失效也继续清理本地状态 */
+          useNotifications().startPolling({
+            userId: nextUser.id,
+            role: "student",
+            authGen: capturedGen,
+          });
+          void syncDesktopRemindersFromLocal({
+            userId: nextUser.id,
+            authGen: capturedGen,
+          });
         }
-      }
-      if (isStale()) return;
-      await this.teardownDesktopTransportsAndTimers();
-      if (isStale()) return;
-      if (getActiveLocalDb() || hasIndexedDB()) {
-        await stopSync({
-          bumpEpoch: true,
-          clearReadOnlyCachesIfOutboxEmpty: true,
-          expectedAuthSessionGen: logoutGen,
-        });
-      } else {
-        pauseSyncMemoryOnly();
-      }
-      if (isStale()) return;
-      if (desktop) {
-        await this.clearDesktopCredentialCas({
-          origin: capturedOrigin,
-          tokenSha256: capturedCred.tokenSha256,
-          gen: capturedCred.gen,
-        });
-      }
-      if (isStale()) return;
-      if (pendingLeft > 0) {
-        try {
-          ElMessage.info(`已退出登录；本机仍有 ${pendingLeft} 条未同步修改保留在该账号离线库中`);
-        } catch {
-          /* ignore */
+        return true;
+      } catch (err) {
+        if (isSessionStaleError(err)) return false;
+        if (isNetworkError(err)) {
+          return await this.restoreOfflineWorkspace(getAuthSessionGen());
         }
+        this.handleSessionExpired(
+          err instanceof ApiError && err.status === 401
+            ? "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开"
+            : err instanceof Error && err.message
+              ? err.message
+              : "初始化工作区失败，请从启动器重新打开",
+        );
+        return false;
+      } finally {
+        this.loading = false;
+        this.ready = true;
+        this.sessionReady = true;
       }
-      if (isStale()) return;
-      this.reset();
     },
 
-    reset(options?: { clearDesktopCredential?: boolean }) {
+    /**
+     * 幂等重置示例库（POST /api/v1/system/demo/reset）：
+     * - 重试复用同一 `X-Idempotency-Key` 与原工作区/代次前置条件头；
+     * - 成功后刷新 bootstrap，递增代次并切换到新代次 Dexie 分库。
+     */
+    async resetDemoWorkspace(options?: {
+      idempotencyKey?: string;
+      skipBootstrap?: boolean;
+    }): Promise<DemoResetResponse> {
+      installAuthFetchGuard();
+      const key = options?.idempotencyKey?.trim() || this.pendingDemoResetKey || newIdempotencyKey();
+      this.pendingDemoResetKey = key;
+      const wsId = this.workspaceId;
+      const wsGen = this.generation;
+      try {
+        const res = await api<DemoResetResponse>("/system/demo/reset", {
+          method: "POST",
+          body: { confirm: true },
+          headers: { "X-Idempotency-Key": key },
+          workspaceId: wsId,
+          workspaceGeneration: wsGen,
+        });
+        this.pendingDemoResetKey = "";
+        if (!options?.skipBootstrap) {
+          await this.bootstrap();
+        }
+        return res;
+      } catch (err) {
+        // 非 409 busy/网络异常的终端错误清理 key；遇忙或断网保留 key 供下次同键幂等重试
+        if (
+          err instanceof ApiError &&
+          err.status > 0 &&
+          err.status < 500 &&
+          err.code !== "WORKSPACE_BUSY"
+        ) {
+          this.pendingDemoResetKey = "";
+        }
+        throw err;
+      }
+    },
+
+    /** 个人资料保存后更新本地工作区画像；切院系/切年级时递增 profileGen 并失效检索缓存。 */
+    applyProfileUpdate(updated: SettingsProfile): void {
+      const prevDept = this.profile?.department ?? this.user?.department ?? "";
+      const prevGrade = this.profile?.grade ?? this.user?.grade ?? "";
+      const nextDept = updated.department || "";
+      const nextGrade = updated.grade || "";
+
+      if (this.profile) {
+        this.profile = {
+          ...this.profile,
+          display_name: updated.display_name,
+          department: nextDept,
+          grade: nextGrade,
+          major: updated.major || "",
+          graduation_year: updated.graduation_year ?? null,
+        };
+      }
+      if (this.user) {
+        this.user = {
+          ...this.user,
+          display_name: updated.display_name,
+          department: nextDept,
+          grade: nextGrade,
+          major: updated.major || "",
+          graduation_year: updated.graduation_year ?? null,
+        };
+        if (this.workspaceId && this.generation > 0) {
+          saveLastUser(this.user, false, {
+            workspace_id: this.workspaceId,
+            generation: this.generation,
+            is_demo: this.isDemo,
+          });
+        }
+      }
+      if (prevDept !== nextDept || prevGrade !== nextGrade) {
+        this.profileGen += 1;
+        invalidateBm25Cache();
+      }
+    },
+
+    reset(options?: { keepSessionExpired?: boolean }) {
       this.sessionGen = bumpAuthSessionGen();
       this.user = null;
       this.offlineSession = false;
       this.loading = false;
+      if (!options?.keepSessionExpired) {
+        this.sessionExpired = false;
+        this.staleWorkspace = false;
+        this.error = "";
+        this.workspaceId = "";
+        this.generation = 0;
+        this.ownerId = null;
+        this.profile = null;
+        clearWorkspaceContext();
+      }
+      this.pendingDemoResetKey = "";
       setCsrf("");
       setSyncCsrf("");
-      if (options?.clearDesktopCredential) {
-        void this.clearDesktopCredentialCas();
-      } else {
-        clearDesktopAuthCredentialMemory();
-      }
+      clearDesktopAuthCredentialMemory();
       void this.teardownDesktopTransportsAndTimers();
       usePreferences().reset();
       useNotifications().reset();
@@ -816,3 +711,5 @@ export const useAuth = defineStore("auth", {
     },
   },
 });
+
+export const useWorkspace = useAuth;

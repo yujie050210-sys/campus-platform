@@ -143,7 +143,6 @@ function syncMinutesFromStartAndEnd() {
 
 const checkinOpen = ref(false);
 const checkinNote = ref("");
-const checkinShare = ref(false);
 const checkinBusy = ref(false);
 
 const weekSummary = ref<Summary | null>(null);
@@ -683,12 +682,11 @@ async function submitCheckin() {
   const db = getActiveLocalDb();
   if (!isBrowserOnline() && db) {
     try {
-      await checkinTodayLocal(db, { note: checkinNote.value, share_note: checkinShare.value });
+      await checkinTodayLocal(db, { note: checkinNote.value });
       triggerPushDebounced();
       ElMessage.success("已记录今天的打卡（离线）");
       checkinOpen.value = false;
       checkinNote.value = "";
-      checkinShare.value = false;
       await load(false);
     } catch {
       ElMessage.error("本地打卡失败");
@@ -700,22 +698,20 @@ async function submitCheckin() {
   try {
     await api("/checkins", {
       method: "POST",
-      body: { note: checkinNote.value, share_note: checkinShare.value },
+      body: { note: checkinNote.value },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
     ElMessage.success("已记录今天的打卡");
     checkinOpen.value = false;
     checkinNote.value = "";
-    checkinShare.value = false;
     await load(false);
   } catch (err) {
     if (isNetworkError(err) && db) {
-      await checkinTodayLocal(db, { note: checkinNote.value, share_note: checkinShare.value });
+      await checkinTodayLocal(db, { note: checkinNote.value });
       triggerPushDebounced();
       ElMessage.success("已记录今天的打卡（离线）");
       checkinOpen.value = false;
       checkinNote.value = "";
-      checkinShare.value = false;
       await load(false);
     } else {
       ElMessage.error((err as ApiError).message);
@@ -1187,17 +1183,13 @@ onMounted(() => {
       <div class="stack-sm">
         <p class="caption">打卡是你主动确认的学习记录，不等于考勤，也不增加专注时长。</p>
         <label class="field">
-          <span>今日心得（可选，默认仅自己可见）</span>
+          <span>今日心得（可选，仅保存在个人学习记录中）</span>
           <textarea
             v-model="checkinNote"
             class="textarea"
             maxlength="1000"
             placeholder="今天推进了哪一节？"
           />
-        </label>
-        <label class="checkline">
-          <input v-model="checkinShare" type="checkbox" />
-          允许将心得展示在个人记录中（不会自动发到交流室）
         </label>
       </div>
       <template #footer>
@@ -1392,7 +1384,6 @@ onMounted(() => {
       </div>
 
       <div class="rail-spacer" />
-      <p class="rail-note">演示数据 · 视觉方案预览</p>
     </div>
   </Teleport>
   </div>

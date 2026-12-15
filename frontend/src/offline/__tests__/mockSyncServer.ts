@@ -1742,21 +1742,33 @@ export class MockSyncServer {
       }
     }
 
-    if (rawUrl.endsWith("/api/v1/auth/me")) {
+    if (rawUrl.endsWith("/api/v1/system/bootstrap")) {
       return this.jsonResponse(200, {
-        user: {
-          id: uid,
-          username: `u${uid}`,
-          role: "student",
+        auth_mode: "local",
+        workspace_id: "ws-mock-sync",
+        generation: 1,
+        owner_id: uid,
+        is_demo: false,
+        profile: {
           display_name: `Student ${uid}`,
           department: "计算机学院",
           grade: "2023",
+          major: "",
+          graduation_year: null,
+          school_id: 3442,
+          school_name: "重庆文理学院",
         },
+        capabilities: {
+          study: true,
+          govern: true,
+          sync: true,
+          demo_reset: false,
+          desktop_gateway: false,
+        },
+        generation_model: { provider: "mock", model: "mock-extractive-v1" },
+        embedding_model: { provider: "hash", model: "mock-hash-bigram-v1", dimension: 256 },
         csrf_token: this.refreshedCsrf,
-        demo_mode: false,
-        model_provider: "mock",
-        app_name: "校园知识服务平台",
-        school: "重庆文理学院",
+        expires_at: "2026-12-16T04:00:00Z",
       });
     }
 

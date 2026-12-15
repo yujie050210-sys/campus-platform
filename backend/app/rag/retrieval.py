@@ -1,6 +1,7 @@
 """PostgreSQL/SQLite hybrid retrieval, deterministic RRF and bounded parent context."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -20,6 +21,7 @@ STOP_CHARS = set("的了是在和与有着过吗呢吧啊什么怎么多少请�
 # 门控阈值在演示语料上标定，属于工程起点，不是通用安全值
 COVERAGE_STRONG = 0.45
 COVERAGE_MIN = 0.25
+SIM_MIN = 0.2
 COVERAGE_WITH_SIM = 0.26
 SIM_WITH_COVERAGE = 0.22
 LONG_PHRASE = 3
@@ -58,14 +60,27 @@ def _longest_common(a: str, b: str) -> int:
     return best
 
 
-def _version_meta(db: Session, version: DocumentVersion) -> tuple[str, str, bool, str]:
-    document = db.get(Document, version.document_id)
-    return (
-        document.title if document else "未命名文档",
-        version.publisher,
-        bool(document.is_demo if document else False),
-        document.scope if document else "campus",
-    )
+def digest(value) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                         allow_nan=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def row_digest(row) -> str:
+    """Hash actual values, including offsets and metadata, even for a same-ID rebuild."""
+    values = {column.name: getattr(row, column.name) for column in row.__table__.columns}
+    for key, value in values.items():
+        if key.endswith("_json") and isinstance(value, str):
+            try:
+                values[key] = json.loads(value)
+            except ValueError:
+                pass
+    return digest(values)
+
+
+def evidence_digest(version_digest, children, parent):
+    return digest([version_digest, [row_digest(child) for child in children],
+                   row_digest(parent) if parent is not None else None])
 
 
 def retrieve(
@@ -94,9 +109,12 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
     top_k = top_k or settings.rag_top_k
     candidate_k = candidate_k or settings.rag_candidate_k
     expanded = expand_synonyms(query)
-    qvector = get_embedding_provider().embed([query])[0]
+    embedding = get_embedding_provider()
+    metrics.update(top_k=top_k, candidate_k=candidate_k, min_similarity=min_similarity,
+                   embedding_model=embedding.model, embedding_dimension=embedding.dimension)
+    qvector = embedding.embed([query])[0]
     tokens = set(tokenize_for_fts(expanded).split())
-    base = select(DocumentChunk).where(DocumentChunk.version_id.in_(version_ids))
+    base = select(DocumentChunk).where(DocumentChunk.version_id.in_(version_ids)).execution_options(populate_existing=True)
     chunks, dense, sparse = {}, [], []
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SET LOCAL hnsw.ef_search = 64"))
@@ -170,10 +188,13 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
         -round(sparse_scores.get(cid,0),6), chunks[cid].version_id, chunks[cid].chunk_index, cid))[:min(25,candidate_k)]
     metrics["raw_candidate_count"] = len(ordered)
     evidence = []
+    version_digests = {}
     for rank, cid in enumerate(ordered):
         chunk = chunks[cid]
         version = db.get(DocumentVersion, chunk.version_id)
-        title, publisher, is_demo, scope = _version_meta(db, version)
+        document = db.get(Document, version.document_id)
+        if version.id not in version_digests:
+            version_digests[version.id] = (row_digest(version), row_digest(document))
         similarity = dense_scores.get(cid, cosine(qvector,json.loads(chunk.embedding_json)))
         qgrams, cgrams = content_grams(query), content_grams(chunk.content)
         coverage = len(qgrams & cgrams) / max(1,len(qgrams))
@@ -193,16 +214,16 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
                 "version_no": version.version_no,
                 "build_id": version.id,
                 "text": chunk.content,
-                "title": title,
-                "publisher": publisher,
+                "title": document.title,
+                "publisher": version.publisher,
                 "locator": json.loads(chunk.locator_json or "{}"),
                 "heading_path": chunk.heading_path,
                 "raw_distance": round(1 - similarity, 4),
                 "similarity": round(similarity, 4),
                 "coverage": round(coverage, 4),
                 "rank": rank,
-                "scope": scope,
-                "is_demo": is_demo,
+                "scope": document.scope,
+                "is_demo": document.is_demo,
                 "rrf_score": scores[cid], "sparse_score": sparse_scores.get(cid,0),
                 "section_id": chunk.section_id, "via_xref": cid in xrefs,
             })
@@ -210,7 +231,8 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
     reranker = get_reranker()
     tick = time.perf_counter()
     reranked = reranker.rerank(query, evidence, len(evidence))
-    metrics.update(rerank_ms=round((time.perf_counter()-tick)*1000,2),
+    metrics.update(reranker=type(reranker).__name__, rerank_model=getattr(reranker, "model", None),
+                   rerank_ms=round((time.perf_counter()-tick)*1000,2),
                    rerank_fallback=bool(reranker.used_fallback))
     real = isinstance(reranker, OpenAICompatibleReranker) and not reranker.used_fallback
     metrics["top1_rerank"] = reranked[0].get("rerank_score") if real and reranked else None
@@ -219,13 +241,13 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
         return RetrievalEvidence([], metrics)
     def passes(item):
         cov, sim = item["coverage"], item["similarity"]
-        return real or cov >= COVERAGE_STRONG or (cov >= COVERAGE_MIN and sim >= .2 and
+        return real or cov >= COVERAGE_STRONG or (cov >= COVERAGE_MIN and sim >= SIM_MIN and
             _longest_common(query,item["text"]) >= LONG_PHRASE) or (cov >= COVERAGE_WITH_SIM and sim >= SIM_WITH_COVERAGE)
     accepted = [i for i in reranked if (min_similarity <= 0 or i["similarity"] > min_similarity) and passes(i)]
     # A verified citation edge may supply its target only if a direct hit passes the gate.
     if accepted:
         accepted = [i for i in reranked if i in accepted or i["via_xref"]]
-    result, parents, budget = [], set(), 3500
+    result, parents, budget = [], {}, 3500
     for item in accepted:
         section_id = item["section_id"]
         if section_id is not None and section_id in parents:
@@ -235,7 +257,7 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
             continue
         if len(result) >= top_k or budget <= 0:
             break
-        parent = db.get(DocumentSection, section_id) if section_id else None
+        parent = db.get(DocumentSection, section_id, populate_existing=True) if section_id else None
         body = parent.content if parent and parent.version_id == item["version_id"] else item["text"]
         header = f"《{item['title']}》（{item['publisher']}）· {item['heading_path']}\n"
         available = budget-len(header)-8  # reserve source numbering and separators
@@ -250,9 +272,15 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
         child = chunks[item["chunk_id"]]
         item["matched_spans"] = [{"chunk_id": child.id, "start": child.span_start, "end": child.span_end}]
         if section_id:
-            parents.add(section_id)
+            parents[section_id] = parent
             item["locator"] = {**item["locator"], "section_id": section_id}
         item["source_id"] = f"S{len(result)+1}"
         result.append(item)
+    # Use the rows that supplied the prompt. A fresh read here could silently
+    # bless a different build that committed while reranking was in progress.
+    for item in result:
+        children = [chunks[span["chunk_id"]] for span in item["matched_spans"]]
+        item["_fingerprint"] = evidence_digest(version_digests[item["version_id"]], children,
+                                               parents.get(item["section_id"]))
     metrics.update(retrieval_count=len(result), gate_reason="ACCEPTED" if result else "RELEVANCE_GATE")
     return RetrievalEvidence(result, metrics)

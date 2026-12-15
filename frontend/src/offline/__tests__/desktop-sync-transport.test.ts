@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   reconcileDesktopRuntimeConfig,
   resetDesktopClientStateForTests,
-  setDesktopBearerToken,
 } from "../../api/client";
 import { closeActiveUserDb, openUserDb } from "../db";
 import {
@@ -26,7 +25,7 @@ describe("M4-A desktop-sync-transport (syncEngine + network guard)", () => {
     vi.restoreAllMocks();
   });
 
-  it("sends sync push/pull via apiOrigin with Bearer + credentials:omit + redirect:error + zero CSRF, and skips 403 CSRF /auth/me retry", async () => {
+  it("sends sync push/pull via apiOrigin with credentials:omit + redirect:error + workspace preconditions + zero JS Bearer/CSRF, and skips Web CSRF retry on 403", async () => {
     resetDesktopClientStateForTests({
       desktopMode: true,
       frontendBuildOrigin: "https://api.campus.edu",
@@ -42,7 +41,6 @@ describe("M4-A desktop-sync-transport (syncEngine + network guard)", () => {
       shortcut_registered: true,
       app_version: "0.1.0",
     });
-    setDesktopBearerToken("sync-bearer-token");
     setSyncCsrf("legacy-csrf-should-not-be-sent");
 
     const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -57,20 +55,24 @@ describe("M4-A desktop-sync-transport (syncEngine + network guard)", () => {
 
     const user = {
       id: 77,
-      username: "sync_stu",
+      username: "local-owner",
       role: "student" as const,
-      display_name: "Sync Stu",
+      display_name: "Sync Owner",
       department: "CS",
       grade: "2023",
     };
-    const db = await openUserDb(77);
+    const db = await openUserDb(77, { workspaceId: "ws-desk-77", generation: 2 });
     await createTaskLocal(db!, {
       title: "desktop sync task",
       scheduled_date: "2026-12-01",
       estimated_minutes: 30,
     });
 
-    await startSyncForUser(user, { bumpPersistedEpoch: true });
+    await startSyncForUser(user, {
+      bumpPersistedEpoch: true,
+      workspaceId: "ws-desk-77",
+      generation: 2,
+    });
     await syncNow();
 
     const pushCall = calls.find((c) => c.url.includes("/sync/push"));
@@ -79,10 +81,13 @@ describe("M4-A desktop-sync-transport (syncEngine + network guard)", () => {
     expect(pushCall!.init?.credentials).toBe("omit");
     expect(pushCall!.init?.redirect).toBe("error");
     const headers = (pushCall!.init?.headers || {}) as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer sync-bearer-token");
+    expect(headers.Authorization).toBeUndefined();
     expect(headers["X-CSRF-Token"]).toBeUndefined();
+    expect(headers["X-Workspace-Id"]).toBe("ws-desk-77");
+    expect(headers["X-Workspace-Generation"]).toBe("2");
 
-    // Desktop Bearer 403 MUST NOT call /auth/me for CSRF refresh
+    // Desktop 403 MUST NOT call /system/bootstrap or /auth/me for Web CSRF refresh
+    expect(calls.some((c) => c.url.includes("/system/bootstrap"))).toBe(false);
     expect(calls.some((c) => c.url.includes("/auth/me"))).toBe(false);
   });
 

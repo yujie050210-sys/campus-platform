@@ -39,7 +39,6 @@ function emptyKindCounts(): Record<NotificationKind, number> {
   return {
     ddl_due: 0,
     class_soon: 0,
-    community_reply: 0,
     campus_doc: 0,
     system: 0,
   };
@@ -82,7 +81,7 @@ export const useNotifications = defineStore("notifications", () => {
 
   const totalUnreadCount = computed<number>(() => {
     const syncUnread =
-      activeRole.value === "student"
+      activeUserId.value != null
         ? useSync().unreadConflictCount + useSync().failedCount
         : 0;
     return remoteUnreadCount.value + syncUnread;
@@ -186,7 +185,7 @@ export const useNotifications = defineStore("notifications", () => {
     capturedGen: number,
     requestIsCurrent: () => boolean = () => true,
   ): Promise<void> {
-    if (activeRole.value !== "student" || !capturedDb) return;
+    if (!capturedDb) return;
     if (!isContextCurrent(capturedGen, capturedUid) || !requestIsCurrent()) return;
     if (
       getActiveLocalDb() !== capturedDb ||
@@ -208,15 +207,15 @@ export const useNotifications = defineStore("notifications", () => {
 
   async function hydrateOfflineCache(ctx: {
     userId: number;
-    role: "student" | "admin";
+    role?: "student" | "admin";
     authGen: number;
   }, requestIsCurrent: () => boolean = () => true): Promise<void> {
     const hydrateRequestId = listRequestId;
     const hydrateIsCurrent = () => hydrateRequestId === listRequestId && requestIsCurrent();
-    if (ctx.role !== "student" || !hydrateIsCurrent()) return;
+    if (!hydrateIsCurrent()) return;
     if (getAuthSessionGen() !== ctx.authGen) return;
     activeUserId.value = ctx.userId;
-    activeRole.value = ctx.role;
+    activeRole.value = ctx.role ?? "student";
     activeAuthGen.value = ctx.authGen;
 
     const db = getActiveLocalDb();
@@ -283,13 +282,11 @@ export const useNotifications = defineStore("notifications", () => {
 
     if (uid == null) return;
     if (!isEffectiveOnline()) {
-      if (role === "student") {
-        await hydrateOfflineCache({ userId: uid, role: "student", authGen: gen }, requestIsCurrent);
-      }
+      await hydrateOfflineCache({ userId: uid, role: role ?? "student", authGen: gen }, requestIsCurrent);
       return;
     }
 
-    const capturedDb = role === "student" ? getActiveLocalDb() : null;
+    const capturedDb = getActiveLocalDb();
     const capturedEpoch = getRuntimeAuthEpoch();
 
     loading.value = filter.reset;
@@ -313,7 +310,7 @@ export const useNotifications = defineStore("notifications", () => {
       hasMore.value = Boolean(res.has_more);
       offlineCached.value = false;
 
-      if (requestIsCurrent() && role === "student" && filter.kind === "all" && !filter.unreadOnly) {
+      if (requestIsCurrent() && filter.kind === "all" && !filter.unreadOnly) {
         await persistRecentSnapshot(capturedDb, uid, capturedEpoch, gen, requestIsCurrent);
       }
     } catch {
@@ -328,11 +325,10 @@ export const useNotifications = defineStore("notifications", () => {
 
   async function markRead(id: number): Promise<void> {
     const uid = activeUserId.value;
-    const role = activeRole.value;
     const gen = activeAuthGen.value ?? getAuthSessionGen();
     if (uid == null || !isEffectiveOnline()) return;
 
-    const capturedDb = role === "student" ? getActiveLocalDb() : null;
+    const capturedDb = getActiveLocalDb();
     const capturedEpoch = getRuntimeAuthEpoch();
 
     try {
@@ -347,7 +343,7 @@ export const useNotifications = defineStore("notifications", () => {
       if (unreadOnly.value) {
         items.value = items.value.filter((i) => i.id !== id);
       }
-      if (role === "student" && activeKind.value === "all" && !unreadOnly.value) {
+      if (activeKind.value === "all" && !unreadOnly.value) {
         await persistRecentSnapshot(capturedDb, uid, capturedEpoch, gen);
       }
     } catch {
@@ -357,10 +353,9 @@ export const useNotifications = defineStore("notifications", () => {
 
   async function markAllRead(kind?: NotificationKind): Promise<void> {
     const uid = activeUserId.value;
-    const role = activeRole.value;
     const gen = activeAuthGen.value ?? getAuthSessionGen();
 
-    const capturedDb = role === "student" ? getActiveLocalDb() : null;
+    const capturedDb = getActiveLocalDb();
     const capturedEpoch = getRuntimeAuthEpoch();
 
     if (uid != null && isEffectiveOnline()) {
@@ -376,15 +371,15 @@ export const useNotifications = defineStore("notifications", () => {
               : item,
           )
           .filter((item) => (!unreadOnly.value ? true : !item.is_read));
-        if (role === "student" && activeKind.value === "all" && !unreadOnly.value) {
+        if (activeKind.value === "all" && !unreadOnly.value) {
           await persistRecentSnapshot(capturedDb, uid, capturedEpoch, gen);
         }
       } catch {
-        /* continue clearing local sync unread below if student */
+        /* continue clearing local sync unread below */
       }
     }
 
-    if (!kind && role === "student" && isContextCurrent(gen, uid)) {
+    if (!kind && isContextCurrent(gen, uid)) {
       await useSync().markAllRead().catch(() => {});
     }
   }
@@ -394,11 +389,11 @@ export const useNotifications = defineStore("notifications", () => {
     if (activeUserId.value == null) return;
     if (isEffectiveOnline()) {
       void fetchList({ reset: true });
-    } else if (activeRole.value === "student") {
+    } else {
       const requestId = listRequestId;
       void hydrateOfflineCache({
         userId: activeUserId.value,
-        role: "student",
+        role: activeRole.value ?? "student",
         authGen: activeAuthGen.value ?? getAuthSessionGen(),
       }, () => requestId === listRequestId);
     }
@@ -410,13 +405,14 @@ export const useNotifications = defineStore("notifications", () => {
 
   function startPolling(ctx: {
     userId: number;
-    role: "student" | "admin";
+    role?: "student" | "admin";
     authGen: number;
   }): void {
     if (getAuthSessionGen() !== ctx.authGen) return;
+    const normalizedRole = ctx.role ?? "student";
     const sameContext =
       activeUserId.value === ctx.userId &&
-      activeRole.value === ctx.role &&
+      activeRole.value === normalizedRole &&
       activeAuthGen.value === ctx.authGen;
     if (sameContext && listenersAttached && (pollingActive.value || !isEffectiveOnline() || !isPageVisible())) {
       return;
@@ -429,19 +425,17 @@ export const useNotifications = defineStore("notifications", () => {
       offlineCached.value = false;
     }
     activeUserId.value = ctx.userId;
-    activeRole.value = ctx.role;
+    activeRole.value = normalizedRole;
     activeAuthGen.value = ctx.authGen;
     attachListeners();
     if (isEffectiveOnline() && isPageVisible()) {
       scheduleInterval();
       void fetchUnread(ctx.authGen);
-    } else if (!isEffectiveOnline() && ctx.role === "student") {
+    } else if (!isEffectiveOnline()) {
       const requestId = listRequestId;
-      void hydrateOfflineCache(ctx, () => requestId === listRequestId);
+      void hydrateOfflineCache({ ...ctx, role: normalizedRole }, () => requestId === listRequestId);
     }
-    if (ctx.role === "student") {
-      void syncDesktopRemindersFromLocal({ userId: ctx.userId, authGen: ctx.authGen });
-    }
+    void syncDesktopRemindersFromLocal({ userId: ctx.userId, authGen: ctx.authGen });
   }
 
   function reset(): void {

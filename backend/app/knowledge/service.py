@@ -12,7 +12,7 @@ from collections import OrderedDict
 from datetime import date, timedelta
 from pathlib import Path
 
-from sqlalchemy import func, or_, select, update, delete, text
+from sqlalchemy import func, select, update, delete, text
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, audit, effective_school_id
@@ -35,11 +35,14 @@ from app.db.models import (
     School,
     CitationClickLog,
 )
-from app.knowledge.sources import build_source_ref, unlinked_source_ref
+from app.knowledge.sources import (citation_source_projection,
+                                   knowledge_access_reason, require_knowledge_boundary,
+                                   version_applies as _version_applies)
 from app.rag.chunking import split_hierarchy
 from app.rag.embedding import provider, get_embedding_provider, format_pgvector
 from app.rag.tokenizer import tokenize_for_fts
-from app.rag.parsing import SUPPORTED, parse_document
+from app.rag.parsing import PDF_MAX_PAGES, SUPPORTED, parse_document, pdf_page_count, require_complete_document
+from app.core.resource_limits import serialized_ingestion
 
 MAX_ATTEMPTS = 3
 SCOPES = ("campus", "personal")
@@ -61,9 +64,15 @@ def require_owned_document(actor: Actor, db: Session, document_id: int) -> Docum
 
 def require_campus_version(actor: Actor, db: Session, version_id: int) -> DocumentVersion:
     """管理端版本只处理校园对象；个人 ID 与不存在 ID 返回同一个 404。"""
-    version = db.get(DocumentVersion, version_id)
-    document = db.get(Document, version.document_id) if version is not None else None
+    from app.auth.service import require_admin
+
+    require_admin(actor)
+    version = db.get(DocumentVersion, version_id, populate_existing=True)
+    document = db.get(Document, version.document_id, populate_existing=True) if version is not None else None
     if version is None or document is None or document.scope != "campus":
+        raise not_found(_MISSING)
+    require_knowledge_boundary(actor, document)
+    if document.status != "active" or version.status == "deleted":
         raise not_found(_MISSING)
     return version
 
@@ -73,13 +82,6 @@ def _require_scope(scope: str) -> str:
         from app.core.errors import invalid
 
         raise invalid("未知的资料范围")
-    return scope
-
-
-def _require_stored_scope(scope: str) -> str:
-    """读取路径的 scope 白名单：未知域一律与对象不存在同一 404，不落入校园兜底。"""
-    if scope not in SCOPES:
-        raise not_found(_MISSING)
     return scope
 
 
@@ -108,9 +110,9 @@ def version_view(version: DocumentVersion, document: Document | None = None) -> 
         "version_no": version.version_no,
         "status": version.status,
         "publisher": version.publisher,
-        "source_url": version.source_url,
-        "file_name": version.file_name,
-        "file_type": version.file_type,
+        "source_url": version.source_url if version.status != "withdrawn" else None,
+        "file_name": version.file_name if version.status != "withdrawn" else None,
+        "file_type": version.file_type if version.status != "withdrawn" else None,
         "published_at": version.published_at.isoformat() if version.published_at else None,
         "effective_at": version.effective_at.isoformat() if version.effective_at else None,
         "expires_at": version.expires_at.isoformat() if version.expires_at else None,
@@ -128,12 +130,13 @@ def version_view(version: DocumentVersion, document: Document | None = None) -> 
     }
 
 
-def document_view(db: Session, document: Document) -> dict:
-    versions = db.scalars(
-        select(DocumentVersion)
-        .where(DocumentVersion.document_id == document.id)
-        .order_by(DocumentVersion.version_no.desc())
-    ).all()
+def document_view(db: Session, document: Document, *, versions: list[DocumentVersion] | None = None) -> dict:
+    if versions is None:
+        versions = db.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == document.id)
+            .order_by(DocumentVersion.version_no.desc(), DocumentVersion.id.desc())
+        ).all()
     published = [v for v in versions if v.status == "published"]
     latest = versions[0] if versions else None
     return {
@@ -192,24 +195,6 @@ def _overlap_length(previous: str, current: str, limit: int = 120, minimum: int 
     return 0
 
 
-def _is_effective(version: DocumentVersion, today: date) -> bool:
-    if version.effective_at and version.effective_at > today:
-        return False
-    if version.expires_at and version.expires_at < today:
-        return False
-    return True
-
-
-def _version_applies(actor: Actor, version: DocumentVersion) -> bool:
-    departments = _json_list(version.departments_json)
-    grades = _json_list(version.grades_json)
-    if departments and actor.department not in departments:
-        return False
-    if grades and actor.grade not in grades:
-        return False
-    return True
-
-
 def _applies_reason(actor: Actor, version: DocumentVersion, today: date) -> str:
     reasons: list[str] = []
     if version.effective_at and version.effective_at > today:
@@ -258,51 +243,36 @@ def _version_diff(previous: DocumentVersion, current: DocumentVersion) -> list[d
     return changes
 
 
+def _readable_versions(actor: Actor, db: Session, document_id: int) -> tuple[Document, list[DocumentVersion]]:
+    document = db.get(Document, document_id, populate_existing=True)
+    if document is None:
+        raise not_found(_MISSING)
+    require_knowledge_boundary(actor, document)
+    rows = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document.id)
+                      .execution_options(populate_existing=True)).all()
+    today = clock.local_date()
+    versions = [version for version in rows
+                if knowledge_access_reason(actor, db, document, version, today=today) is None]
+    versions.sort(key=lambda version: (version.version_no, version.id), reverse=True)
+    return document, versions
+
+
 def get_reader_document(
     actor: Actor, db: Session, document_id: int, version_id: int | None = None
 ) -> dict:
     """阅读器数据：按适用性选版本，按标题路径聚合章节，片段即段落。"""
-    document = db.get(Document, document_id)
-    if document is None or document.status != "active":
-        raise not_found(_MISSING)
-    _require_stored_scope(document.scope)
-
-    if document.scope == "personal":
-        if document.owner_id != actor.user_id:
-            raise not_found(_MISSING)
-        allowed_states = ("ready", "published")
-    else:
-        if actor.role != "admin" and document.school_id is not None and document.school_id != effective_school_id(actor):
-            raise not_found(_MISSING)
-        allowed_states = ("published",)
-
-    versions = db.scalars(
-        select(DocumentVersion)
-        .where(
-            DocumentVersion.document_id == document.id,
-            DocumentVersion.status.in_(allowed_states),
-        )
-        .order_by(DocumentVersion.version_no.desc())
-    ).all()
+    document, versions = _readable_versions(actor, db, document_id)
     if not versions:
-        raise not_found("该文档还没有可阅读的版本")
+        raise not_found(_MISSING)
 
     today = clock.local_date()
     selected: DocumentVersion | None = None
     if version_id is not None:
         selected = next((item for item in versions if item.id == version_id), None)
         if selected is None:
-            raise not_found("版本不存在或不可阅读")
+            raise not_found(_MISSING)
     else:
-        # 优先给当前用户「既生效又适用」的版本，其次生效中的最新版，最后兜底最新版。
-        selected = next(
-            (item for item in versions if _is_effective(item, today) and _version_applies(actor, item)),
-            None,
-        )
-        if selected is None:
-            selected = next((item for item in versions if _is_effective(item, today)), None)
-        if selected is None:
-            selected = versions[0]
+        selected = versions[0]
 
     chunks = db.scalars(
         select(DocumentChunk)
@@ -359,14 +329,7 @@ def get_reader_document(
             }
         )
 
-    previous_version = db.scalar(
-        select(DocumentVersion)
-        .where(
-            DocumentVersion.document_id == document.id,
-            DocumentVersion.version_no < selected.version_no,
-        )
-        .order_by(DocumentVersion.version_no.desc())
-    )
+    previous_version = next((item for item in versions if item.version_no < selected.version_no), None)
 
     return {
         "id": document.id,
@@ -436,6 +399,7 @@ def ingest_document(
             document = db.get(Document, document_id)
             if document is None or document.scope != "campus" or document.status != "active":
                 raise not_found(_MISSING)
+            require_knowledge_boundary(actor, document)
     else:
         document = None
         if scope == "campus":
@@ -459,7 +423,7 @@ def ingest_document(
         .order_by(DocumentVersion.id)
     )
     if scope == "campus":
-        duplicate_stmt = duplicate_stmt.where(or_(Document.school_id.is_(None), Document.school_id == effective_school_id(actor)))
+        duplicate_stmt = duplicate_stmt.where(Document.school_id == effective_school_id(actor))
     duplicate = db.scalar(duplicate_stmt)
     if duplicate is not None:
         raise AppError(
@@ -595,6 +559,7 @@ def _reference_candidates(db: Session, document: Document, chunks: list[dict]) -
     return result
 
 
+@serialized_ingestion
 def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = None, worker: bool = False) -> bool:
     if lease is None:
         from app.rag.ingest_worker import claim_task
@@ -612,14 +577,17 @@ def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = No
             raise AppError("INVALID_VERSION_STATE", "版本已不可构建", 409)
         parsed = parse_document(storage.resolve(version.file_path), version.file_type)
         needs_ocr = parsed.needs_ocr
-        if not parsed.segments and parsed.needs_ocr:
-            raise AppError("OCR_REQUIRED", "该 PDF 无可提取文本，需要 OCR，当前版本不支持", 422)
+        require_complete_document(parsed, version.file_type)
         if not _stage(db, task_id, lease, "chunk", .55):
             return False
         stage = "chunk"
         sections, chunks = split_hierarchy(parsed)
         if not chunks:
             raise AppError("EMPTY_DOCUMENT", "未能从文件中提取到可检索内容", 422)
+        if version.file_type == "pdf":
+            pages = {chunk["locator"].get("page") for chunk in chunks if chunk["content"].strip()}
+            if pages != set(range(1, parsed.page_count + 1)):
+                raise AppError("DOCUMENT_INCOMPLETE", "PDF 分块未覆盖全部页面", 422)
         document = db.get(Document, version.document_id)
         candidates = _reference_candidates(db, document, chunks)
         if not _stage(db, task_id, lease, "index", .80):
@@ -755,6 +723,7 @@ def retry_build(actor: Actor, db: Session, version_id: int) -> dict:
     return retry_task(actor, db, task)
 
 
+@serialized_ingestion
 def retry_task(actor: Actor, db: Session, task: IngestionTask, key: str | None = None) -> dict:
     from app.core.idempotency import replay, remember
     version = require_campus_version(actor, db, task.version_id)
@@ -787,6 +756,40 @@ def retry_task(actor: Actor, db: Session, task: IngestionTask, key: str | None =
     return result
 
 
+def _require_publishable_pdf(db: Session, version: DocumentVersion) -> None:
+    # Older ready versions may have been built before partial OCR was rejected.
+    try:
+        with storage.open_stream(version.file_path) as stream:
+            digest = hashlib.sha256()
+            while block := stream.read(64 * 1024):
+                digest.update(block)
+            stream.seek(max(0, stream.tell() - 1024))
+            if digest.hexdigest() != version.file_hash or b"%%EOF" not in stream.read():
+                raise conflict("PDF 原件不完整或已变化", "DOCUMENT_INCOMPLETE")
+    except (OSError, ValueError, TypeError) as exc:
+        raise conflict("PDF 原件无法核验", "DOCUMENT_INCOMPLETE") from exc
+    page_count = _read_pdf_page_count(version)
+    if not page_count or page_count > PDF_MAX_PAGES:
+        raise conflict("PDF 页数无法核验或超过上限", "DOCUMENT_INCOMPLETE")
+    pages = set()
+    rows = db.execute(select(DocumentChunk.chunk_index, DocumentChunk.locator_json).where(
+        DocumentChunk.version_id == version.id, func.trim(DocumentChunk.content) != "",
+    ).order_by(DocumentChunk.chunk_index)).all()
+    if len(rows) != version.chunk_count:
+        raise conflict("PDF 分块不完整", "DOCUMENT_INCOMPLETE")
+    for index, (actual_index, raw) in enumerate(rows):
+        try:
+            locator = json.loads(raw)
+        except (TypeError, ValueError):
+            locator = None
+        page = locator.get("page") if isinstance(locator, dict) else None
+        if index != actual_index or type(page) is not int:
+            raise conflict("PDF 分块定位不完整", "DOCUMENT_INCOMPLETE")
+        pages.add(page)
+    if pages != set(range(1, page_count + 1)):
+        raise conflict("PDF 存在缺页，不能发布", "DOCUMENT_INCOMPLETE")
+
+
 def publish_version(
     actor: Actor, db: Session, version_id: int, replaces: list[int], expected_version: int | None = None
 ) -> dict:
@@ -795,6 +798,10 @@ def publish_version(
         raise conflict("只有待审核版本可以发布", "INVALID_STATE")
     if version.build_state != "succeeded" or version.chunk_count <= 0:
         raise conflict("构建未成功，不能发布", "BUILD_NOT_READY")
+    if version.needs_ocr or version.error_message:
+        raise conflict("资料未完整解析，不能发布", "DOCUMENT_INCOMPLETE")
+    if version.file_type == "pdf":
+        _require_publishable_pdf(db, version)
     if expected_version is not None and expected_version != version.version_no:
         raise conflict("版本状态已变化，请刷新后重新确认", "VERSION_CONFLICT")
     if version.effective_at and version.expires_at and version.effective_at > version.expires_at:
@@ -837,8 +844,9 @@ def withdraw_version(actor: Actor, db: Session, version_id: int, reason: str) ->
 
 def resolve_access(actor: Actor, db: Session, scope: str, document_ids: list[int] | None = None) -> dict:
     _require_scope(scope)
+    school = None
     if scope == "campus":
-        school = db.get(School, effective_school_id(actor))
+        school = db.get(School, effective_school_id(actor), populate_existing=True)
         if school is None or not school.has_campus_kb or not school.is_active:
             return {"scope": scope, "resolved_at": iso(clock.now()), "versions": [],
                     "usable_version_ids": [], "blocked": [], "requires_condition": False,
@@ -854,8 +862,9 @@ def resolve_access(actor: Actor, db: Session, scope: str, document_ids: list[int
     if scope == "personal":
         stmt = stmt.where(Document.owner_id == actor.user_id)
     else:
-        stmt = stmt.where(or_(Document.school_id.is_(None), Document.school_id == effective_school_id(actor)))
-    rows = db.execute(stmt).all()
+        stmt = stmt.where(Document.school_id == effective_school_id(actor))
+    rows = db.execute(stmt.order_by(Document.id, DocumentVersion.version_no.desc(), DocumentVersion.id.desc())
+                      .execution_options(populate_existing=True)).all()
 
     usable: list[int] = []
     blocked: list[dict] = []
@@ -865,15 +874,13 @@ def resolve_access(actor: Actor, db: Session, scope: str, document_ids: list[int
     for version, document in rows:
         if document_ids and document.id not in document_ids:
             continue
-        if version.effective_at and version.effective_at > today:
-            continue
-        if version.expires_at and version.expires_at < today:
+        access_reason = knowledge_access_reason(actor, db, document, version, today=today, school=school)
+        if access_reason not in (None, "source_not_applicable"):
             continue
         departments = _json_list(version.departments_json)
         grades = _json_list(version.grades_json)
         dept_ok = not departments or actor.department in departments
-        grade_ok = not grades or actor.grade in grades
-        applies = dept_ok and grade_ok
+        applies = access_reason is None
         missing_condition = (departments and not actor.department) or (grades and not actor.grade)
         if missing_condition and version.document_id not in {b["document_id"] for b in blocked}:
             requires_condition = True
@@ -900,7 +907,8 @@ def resolve_access(actor: Actor, db: Session, scope: str, document_ids: list[int
                     "id": version.id,
                     "document_id": document.id,
                     "title": document.title,
-                    "reason": "department_mismatch" if not dept_ok else "grade_mismatch",
+                    "reason": ("department_mismatch" if not dept_ok else "grade_mismatch")
+                              if departments or grades else "invalid_applicability",
                 }
             )
 
@@ -935,44 +943,18 @@ def get_source(actor: Actor, db: Session, citation_id: int) -> dict:
             or conversation.deleted_at is not None or message.role != "assistant"):
         raise not_found("来源不存在")
 
+    try:
+        projection = citation_source_projection(actor, db, citation)
+    except AppError as exc:
+        if exc.code == "NOT_FOUND":
+            raise not_found("来源不存在") from None
+        raise
+    if projection["reason"] in ("source_not_applicable", "source_school_unavailable"):
+        raise not_found("来源不存在")
     version = db.get(DocumentVersion, citation.version_id)
     document = db.get(Document, version.document_id) if version else None
-    if document is not None:
-        # 未知 scope 不按「非个人即校园」兜底；与来源不存在同一响应。
-        _require_stored_scope(document.scope)
-    if document is not None and document.scope == "personal" and document.owner_id != actor.user_id:
-        # 引用的私人资料不属于当前提问者：与引用不存在同一响应。
-        raise not_found("来源不存在")
-    if (document is not None and document.scope == "campus" and document.school_id is not None
-            and document.school_id != effective_school_id(actor)):
-        raise not_found("来源不存在")
-    accessible = True
-    state = "available"
-    if document is None or version is None:
-        accessible = False
-        state = "deleted"
-    elif document.scope == "personal":
-        if document.status != "active":
-            accessible = False
-            state = "deleted"
-    elif version.status == "withdrawn":
-        state = "withdrawn"
-    elif version.effective_at and version.effective_at > clock.local_date():
-        state = "not_effective"
-
-    locator = json.loads(citation.locator_snapshot or "{}")
-    try:
-        source_ref = build_source_ref(actor, db, "knowledge_version", citation.version_id)
-    except AppError as exc:
-        if exc.code != "NOT_FOUND":
-            raise
-        source_ref = unlinked_source_ref()
-    if document is not None and document.scope == "campus" and source_ref.get("usable"):
-        current = resolve_access(actor, db, "campus")
-        if citation.version_id not in current["usable_version_ids"]:
-            raise not_found("来源不存在")
     if (conversation.scope == "campus" and document is not None and document.scope == "campus"
-            and accessible and source_ref.get("usable")):
+            and projection["accessible"]):
         # The source endpoint is the explicit drawer-open event. List projections
         # never call this function; database uniqueness handles repeat/racing opens.
         if db.get_bind().dialect.name == "postgresql":
@@ -991,19 +973,12 @@ def get_source(actor: Actor, db: Session, citation_id: int) -> dict:
         "publisher": citation.publisher_snapshot,
         "version_no": citation.version_no_snapshot,
         "scope": citation.scope_snapshot,
-        "locator": locator,
-        "locator_text": format_locator(locator, document.title if document else ""),
-        # 已删除的私人资料不得再从答案快照重新暴露原文
-        "quote": citation.quote_snapshot if accessible else "",
-        "accessible": accessible,
-        "state": state,
+        **projection,
+        "locator_text": format_locator(projection["locator"], citation.title_snapshot) if projection["accessible"] else "",
         "withdrawn_reason": version.withdraw_reason if version else "",
         "departments": _json_list(version.departments_json) if version else [],
         "grades": _json_list(version.grades_json) if version else [],
         "is_demo": document.is_demo if document else False,
-        "source_ref": source_ref,
-        "document_id": document.id if accessible and source_ref.get("usable") and document else None,
-        "version_id": version.id if accessible and source_ref.get("usable") and version else None,
     }
 
 
@@ -1031,12 +1006,18 @@ def list_library(actor: Actor, db: Session, scope: str) -> list[dict]:
     if scope == "personal":
         stmt = stmt.where(Document.owner_id == actor.user_id)
     else:
-        school = db.get(School, effective_school_id(actor))
+        school = db.get(School, effective_school_id(actor), populate_existing=True)
         if school is None or not school.has_campus_kb or not school.is_active:
             return []
-        stmt = stmt.where(or_(Document.school_id.is_(None), Document.school_id == effective_school_id(actor)))
-    documents = db.scalars(stmt.order_by(Document.created_at.desc())).all()
-    return [document_view(db, d) for d in documents]
+        stmt = stmt.where(Document.school_id == effective_school_id(actor))
+    documents = db.scalars(stmt.order_by(Document.created_at.desc(), Document.id.desc())
+                           .execution_options(populate_existing=True)).all()
+    result = []
+    for document in documents:
+        _, versions = _readable_versions(actor, db, document.id)
+        if versions:
+            result.append(document_view(db, document, versions=versions))
+    return result
 
 
 def delete_personal_document(actor: Actor, db: Session, document_id: int, key: str | None) -> dict:
@@ -1055,6 +1036,8 @@ def delete_personal_document(actor: Actor, db: Session, document_id: int, key: s
     # This UPDATE locks the same task rows that the build replacement locks.
     db.execute(update(IngestionTask).where(IngestionTask.version_id.in_(version_ids)).values(
         status="canceled", lease_token=None, lease_expires_at=None, updated_at=clock.now().replace(tzinfo=None)))
+    db.execute(select(DocumentVersion.id).where(DocumentVersion.id.in_(version_ids))
+               .order_by(DocumentVersion.id).with_for_update()).all()
     db.execute(delete(DocumentCrossRef).where(DocumentCrossRef.from_version_id.in_(version_ids)))
     db.execute(delete(DocumentChunk).where(DocumentChunk.version_id.in_(version_ids)))
     db.execute(delete(DocumentSection).where(DocumentSection.version_id.in_(version_ids)))
@@ -1084,9 +1067,8 @@ def _read_pdf_page_count(version):
     count = None
     try:
         if version.file_type == "pdf" and version.file_path:
-            from pypdf import PdfReader
             with storage.open_stream(version.file_path) as stream:
-                candidate = len(PdfReader(stream, strict=False).pages)
+                candidate = pdf_page_count(Path(stream.name))
             if type(candidate) is int and candidate > 0:
                 count = candidate
     except Exception:
@@ -1111,33 +1093,16 @@ def pdf_metadata(version):
         pass
     count = _read_pdf_page_count(version) if exists else None
     return dict(parser_version=version.parser_version, has_pdf_file=exists, pdf_page_count=count,
-                pdf_preview_allowed=bool(exists and count is not None and 1 <= count <= 500))
+                pdf_preview_allowed=bool(exists and count is not None and 1 <= count <= PDF_MAX_PAGES))
 
 
 def require_pdf_file(actor, db, document_id, version_id=None):
     """Match reader version selection; campus additionally requires an active KB."""
-    if actor.role != "student":
-        raise not_found(_MISSING)
-    document = db.get(Document, document_id, populate_existing=True)
-    if document is None or document.status != "active" or document.scope not in SCOPES:
-        raise not_found(_MISSING)
-    if document.scope == "campus":
-        school = db.get(School, effective_school_id(actor), populate_existing=True)
-        if (school is None or not school.is_active or not school.has_campus_kb
-                or document.school_id not in (None, effective_school_id(actor))):
-            raise not_found(_MISSING)
-    elif document.owner_id != actor.user_id:
-        raise not_found(_MISSING)
-    states = ("ready", "published") if document.scope == "personal" else ("published",)
-    versions = list(db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document.id,
-                    DocumentVersion.status.in_(states)).order_by(DocumentVersion.version_no.desc())
-                    .execution_options(populate_existing=True)))
+    document, versions = _readable_versions(actor, db, document_id)
     if version_id is not None:
         selected = next((v for v in versions if v.id == version_id), None)
     else:
-        selected = next((v for v in versions if _is_effective(v, clock.local_date()) and _version_applies(actor, v)), None)
-        selected = selected or next((v for v in versions if _is_effective(v, clock.local_date())), None)
-        selected = selected or (versions[0] if versions else None)
+        selected = versions[0] if versions else None
     if selected is None or selected.file_type != "pdf" or not selected.file_path or not re.fullmatch(r"[0-9a-fA-F]{64}", selected.file_hash):
         raise not_found(_MISSING)
     try:

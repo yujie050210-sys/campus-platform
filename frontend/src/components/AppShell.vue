@@ -13,9 +13,7 @@ import {
   ClipboardList,
   Command,
   GraduationCap,
-  LineChart,
   ListChecks,
-  LogOut,
   MessagesSquare,
   Moon,
   Search,
@@ -36,7 +34,6 @@ import {
   getAuthSessionGen,
   isBrowserOnline,
   isNetworkError,
-  isOnlineRef,
 } from "../offline/network";
 import { getPlansLocal, getSummaryLocal } from "../offline/repository";
 import FocusBar from "./FocusBar.vue";
@@ -54,10 +51,6 @@ const preferences = usePreferences();
 const theme = useTheme();
 const sync = useSync();
 sync.init();
-const OFFLINE_ONLY_PATHS = new Set([
-  "/community",
-  "/track",
-]);
 const route = useRoute();
 const router = useRouter();
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
@@ -75,38 +68,38 @@ interface NavItem {
 }
 
 const adminNav: NavItem[] = [
-  { label: "管理概览", to: "/admin/overview", icon: CalendarCheck2 },
+  { label: "知识库质量", to: "/admin/overview", icon: CalendarCheck2 },
   { label: "知识文档", to: "/admin/documents", icon: BookOpen },
   { label: "构建任务", to: "/admin/tasks", icon: ListChecks },
   { label: "知识缺口", to: "/admin/knowledge-gaps", icon: ClipboardList },
   { label: "问答记录", to: "/admin/messages", icon: MessagesSquare },
   { label: "用户反馈", to: "/admin/feedback", icon: Bell },
-  { label: "聊天治理", to: "/admin/chat-reports", icon: LineChart },
   { label: "学业规则", to: "/admin/academic-rules", icon: GraduationCap },
 ];
 
+const isGovernanceRoute = computed(() => route.path.startsWith("/admin"));
+
 const nav = computed<NavItem[]>(() => {
-  if (auth.isAdmin) return adminNav;
+  if (isGovernanceRoute.value) return adminNav;
   return studentNavGroups.flatMap((g) => g.items).map((item) =>
     item.to === "/plans" ? { ...item, badge: planLines.value.length || undefined } : item,
   );
 });
 
-const hasRail = computed(() => Boolean(route.meta.rail) && auth.isStudent);
+const hasRail = computed(() => Boolean(route.meta.rail) && Boolean(auth.user));
+const canRenderWorkspaceView = computed(
+  () => Boolean(auth.user) || Boolean(route.meta.public) || Boolean(route.meta.systemOffline),
+);
 
 const sectionName = computed(() => {
   const name = String(route.name || "");
-  if (auth.isAdmin) {
-    if (name.startsWith("admin-document") || name.startsWith("admin-version")) return "知识文档";
-    if (name === "admin-tasks") return "构建任务";
-    if (name.startsWith("admin-message")) return "问答记录";
-    if (name === "admin-feedback") return "用户反馈";
-    if (name.startsWith("admin-chat")) return "聊天治理";
-    if (name === "admin-knowledge-gaps") return "知识缺口";
-    if (name === "settings" || name === "settings-tab" || name === "password") return "设置";
-    if (name === "admin-academic-rules") return "学业规则";
-    return "管理概览";
-  }
+  if (name.startsWith("admin-document") || name.startsWith("admin-version")) return "知识文档";
+  if (name === "admin-tasks") return "构建任务";
+  if (name.startsWith("admin-message")) return "问答记录";
+  if (name === "admin-feedback") return "用户反馈";
+  if (name === "admin-knowledge-gaps") return "知识缺口";
+  if (name === "admin-academic-rules") return "学业规则";
+  if (name === "admin-overview") return "知识库质量";
   const map: Record<string, string> = {
     today: "今日学习",
     schedule: "一周安排",
@@ -119,14 +112,10 @@ const sectionName = computed(() => {
     assistant: "AI 助手",
     "assistant-detail": "AI 助手",
     graduation: "毕业自查",
-    track: "成长赛道",
-    "track-compare": "选校对比",
-    community: "学习社区",
     insights: "学习记录",
     "settings-root": "设置中心",
     settings: "设置中心",
     "settings-tab": "设置中心",
-    password: "设置",
     privacy: "隐私设置",
     motion: "动效演示",
   };
@@ -197,7 +186,7 @@ function go(path: string) {
 }
 
 async function loadSideData() {
-  if (!auth.isStudent) return;
+  if (!auth.user) return;
   const db = getActiveLocalDb();
   const nowDate = new Date();
   const shift = (nowDate.getDay() + 6) % 7;
@@ -264,9 +253,8 @@ async function loadSideData() {
   }
 }
 
-async function logout() {
-  await auth.logout();
-  router.push("/login");
+async function reconnectWorkspace() {
+  await auth.bootstrap();
 }
 
 /**
@@ -292,17 +280,17 @@ watch(
   () => route.path,
   () => {
     if (scroller.value) scroller.value.scrollTop = 0;
-    if (auth.isStudent && hasRail.value) void loadSideData();
+    if (auth.user && hasRail.value) void loadSideData();
   },
 );
 
 watch(
-  () => [auth.ready, auth.user?.id, auth.user?.role, auth.sessionGen, getAuthSessionGen()] as const,
-  ([_ready, uid, role]) => {
-    if (uid != null && role) {
+  () => [auth.ready, auth.user?.id, auth.sessionGen, getAuthSessionGen()] as const,
+  ([_ready, uid]) => {
+    if (uid != null) {
       notifications.startPolling({
         userId: uid,
-        role,
+        role: "student",
         authGen: getAuthSessionGen(),
       });
     } else {
@@ -321,7 +309,7 @@ onMounted(async () => {
   firstLoad.value = false;
   clockTimer = window.setInterval(() => (now.value = new Date()), 20000);
   await loadSideData();
-  if (auth.isStudent) {
+  if (auth.user) {
     await focus.refresh();
     focus.startTicking();
   }
@@ -333,7 +321,7 @@ onMounted(async () => {
     <div class="app-window">
       <!-- 左：学习导航 -->
       <aside v-if="!isImmersive" class="nav-panel" aria-label="主导航">
-        <RouterLink class="brand" :to="auth.isAdmin ? '/admin/overview' : '/today'">
+        <RouterLink class="brand" to="/today">
           <span class="brand__mark">
             <GraduationCap :size="18" />
           </span>
@@ -345,11 +333,11 @@ onMounted(async () => {
 
         <div class="nav-gap" />
 
-        <p v-if="auth.isAdmin" class="nav-label">
+        <p v-if="isGovernanceRoute" class="nav-label">
           治理空间 <span class="nav-label__en">GOVERNANCE</span>
         </p>
 
-        <nav v-if="auth.isAdmin" class="nav-group">
+        <nav v-if="isGovernanceRoute" class="nav-group">
           <RouterLink v-for="item in nav" :key="item.to" :to="item.to" class="nav-item" :class="{ 'is-active': isActive(item.to) }">
             <span class="nav-item__icon"><component :is="item.icon" :size="16" /></span>
             <span class="nav-item__label">{{ item.label }}</span>
@@ -366,23 +354,18 @@ onMounted(async () => {
                 class="nav-item"
                 :class="{
                   'is-active': isStudentItemActive(item),
-                  'is-offline': !isOnlineRef && OFFLINE_ONLY_PATHS.has(item.to),
                 }"
               >
                 <span class="nav-item__icon"><component :is="item.icon" :size="16" /></span>
                 <span class="nav-item__label">{{ item.label }}</span>
                 <span class="nav-item__spacer" />
-                <span
-                  v-if="!isOnlineRef && OFFLINE_ONLY_PATHS.has(item.to)"
-                  class="nav-offline-badge"
-                >离线</span>
-                <span v-else-if="isStudentItemActive(item)" class="nav-item__dot" />
+                <span v-if="isStudentItemActive(item)" class="nav-item__dot" />
               </RouterLink>
             </nav>
           </template>
         </template>
 
-        <template v-if="!auth.isAdmin">
+        <template v-if="!isGovernanceRoute">
           <div class="nav-gap" />
 
           <p class="nav-label">
@@ -415,33 +398,28 @@ onMounted(async () => {
           </RouterLink>
         </template>
 
-        <div v-if="auth.isAdmin" class="nav-spacer" />
+        <div v-if="isGovernanceRoute" class="nav-spacer" />
 
         <RouterLink
           class="nav-item nav-quiet"
           :class="{
             'is-active': route.path.startsWith('/settings'),
-            'is-offline': !isOnlineRef && auth.isAdmin,
           }"
           to="/settings"
         >
           <span class="nav-item__icon"><Settings :size="16" /></span>
           <span class="nav-item__label">设置</span>
           <span class="nav-item__spacer" />
-          <span v-if="!isOnlineRef && auth.isAdmin" class="nav-offline-badge">离线</span>
         </RouterLink>
 
         <div class="account">
           <span class="avatar">{{ userInitial }}</span>
           <span class="account__text">
-            <span class="account__name">{{ auth.user?.display_name || "未登录" }}</span>
+            <span class="account__name">{{ auth.user?.display_name || "本地工作区" }}</span>
             <span class="account__meta">
-              {{ auth.user?.department || "" }} · {{ auth.user?.grade || auth.user?.role }}
+              {{ auth.user?.department || auth.school }}<template v-if="auth.user?.grade"> · {{ auth.user.grade }}</template>
             </span>
           </span>
-          <button class="account__out" type="button" aria-label="退出登录" @click="logout">
-            <LogOut :size="13" />
-          </button>
         </div>
       </aside>
 
@@ -458,7 +436,7 @@ onMounted(async () => {
                 <span>{{ dateLabel }}</span>
                 <span class="dot-sep" />
                 <RouterLink
-                  v-if="auth.isStudent"
+                  v-if="auth.user"
                   to="/settings/term"
                   class="topbar__week-link"
                   style="color: inherit; text-decoration: none;"
@@ -466,12 +444,12 @@ onMounted(async () => {
                   <strong>{{ weekLabel }}</strong>
                 </RouterLink>
                 <strong v-else>{{ weekLabel }}</strong>
-                <span v-if="auth.demoMode" class="demo-chip">演示模型</span>
+                <span v-if="auth.isDemo" class="demo-chip">示例库</span>
               </div>
             </div>
             <div class="topbar__tools">
               <button
-                v-if="auth.isStudent"
+                v-if="auth.user"
                 type="button"
                 class="pill sync-pill"
                 aria-label="打开同步状态"
@@ -517,13 +495,40 @@ onMounted(async () => {
             </div>
           </header>
 
+          <div
+            v-if="auth.sessionExpired || auth.staleWorkspace"
+            class="session-expired-banner"
+            role="alert"
+            data-testid="workspace-session-banner"
+          >
+            <span>
+              {{
+                auth.error ||
+                (auth.staleWorkspace
+                  ? "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区。"
+                  : "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开。")
+              }}
+            </span>
+            <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+              重新检测连接
+            </button>
+          </div>
+
           <div ref="scroller" class="main__scroll">
-            <WorkspaceSubnav />
-            <RouterView v-slot="{ Component }">
-              <Transition :name="route.meta.immersive ? 'm-page-flat' : 'm-page'" mode="out-in" @enter="onPageEnter">
-                <component :is="Component" />
-              </Transition>
-            </RouterView>
+            <template v-if="canRenderWorkspaceView">
+              <WorkspaceSubnav />
+              <RouterView v-slot="{ Component }">
+                <Transition :name="route.meta.immersive ? 'm-page-flat' : 'm-page'" mode="out-in" @enter="onPageEnter">
+                  <component :is="Component" />
+                </Transition>
+              </RouterView>
+            </template>
+            <div v-else class="session-empty-state" data-testid="workspace-session-empty">
+              <p>{{ auth.error || "本机会话未建立或已失效，同步已暂停并保留待传数据，请从启动器重新打开。" }}</p>
+              <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+                重新检测连接
+              </button>
+            </div>
           </div>
         </main>
       </section>
@@ -531,14 +536,28 @@ onMounted(async () => {
 
     <CommandPalette ref="palette" />
     <NotificationDrawer />
-    <SyncConflictDrawer v-if="auth.isStudent" />
+    <SyncConflictDrawer v-if="auth.user" />
     <Transition name="m-veil">
-      <FocusBar v-if="auth.isStudent && focus.isActive && route.name !== 'focus'" />
+      <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
     </Transition>
   </div>
 </template>
 
 <style scoped>
+.session-expired-banner {
+  margin: 0 20px 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--v4-ink);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .demo-chip {
   margin-left: 4px;
   padding: 1px 6px;
@@ -621,14 +640,19 @@ onMounted(async () => {
     order: 2;
   }
 }
-.nav-item.is-offline {
-  opacity: 0.62;
-}
-.nav-offline-badge {
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 99px;
-  background: rgba(148, 163, 184, 0.22);
+.session-empty-state {
+  margin: 40px auto;
+  max-width: 480px;
+  padding: 24px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--color-divider);
+  background: var(--v4-surface, rgba(255, 255, 255, 0.72));
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
   color: var(--v4-ink-muted);
 }
 .sync-pill {

@@ -11,7 +11,7 @@ import "./styles/motion.css";
 import "./styles/element.css";
 import App from "./App.vue";
 import { router } from "./router";
-import { onUnauthorized, setCsrf } from "./api/client";
+import { onCsrfRefreshed, onUnauthorized, onWorkspaceStale, setCsrf } from "./api/client";
 import { isTauriRuntime, listenFocusAssistant } from "./api/desktop";
 import { syncDesktopRemindersFromLocal } from "./desktop/reminders";
 import { useAuth } from "./stores/auth";
@@ -22,10 +22,9 @@ import {
   getAuthSessionGen,
   installAuthFetchGuard,
 } from "./offline/network";
-import { createAppUnauthorizedHandler, setSyncHooks } from "./offline/syncEngine";
+import { createAppUnauthorizedHandler, setSyncCsrf, setSyncHooks } from "./offline/syncEngine";
 
-// 入口处应用主题：登录页在 AppShell 之外，不引用 theme store；
-// 若等到 AppShell 才 apply，深色用户退出登录会看到一张亮色登录页。
+// 入口处应用主题
 useTheme();
 
 const app = createApp(App);
@@ -53,7 +52,6 @@ installAuthFetchGuard();
 
 if (isTauriRuntime()) {
   document.documentElement.classList.add("is-desktop-runtime");
-  // M4-A：非阻塞桌面启动初始化——监听 Alt+Space 呼出助手事件，并发起纯本地指纹水合
   void listenFocusAssistant(() => {
     if (router.currentRoute.value.path !== "/assistant") {
       void router.push("/assistant");
@@ -64,6 +62,14 @@ if (isTauriRuntime()) {
 
 let lastPrefsRefreshMs = 0;
 
+onCsrfRefreshed((token) => {
+  setSyncCsrf(token);
+});
+
+onWorkspaceStale(() => {
+  useAuth().handleWorkspaceStale();
+});
+
 setSyncHooks({
   onCsrfRefreshed: (token) => {
     setCsrf(token);
@@ -73,7 +79,7 @@ setSyncHooks({
     if (nowMs - lastPrefsRefreshMs < 300) return;
     lastPrefsRefreshMs = nowMs;
     const auth = useAuth();
-    if (auth.user?.role === "student") {
+    if (auth.user) {
       const authGen = getAuthSessionGen();
       void usePreferences().refreshFromLocal({
         userId: auth.user.id,
@@ -87,36 +93,17 @@ setSyncHooks({
     }
   },
   onAuthExpired: () => {
-    const auth = useAuth();
-    auth.reset({ clearDesktopCredential: true });
-    if (router.currentRoute.value.meta.public) return;
-    const current = router.currentRoute.value.fullPath;
-    router.replace({
-      path: "/login",
-      query: {
-        ...(current && current !== "/" ? { redirect: current } : {}),
-        reason: "expired",
-      },
-    });
+    useAuth().handleSessionExpired();
+  },
+  onWorkspaceStale: () => {
+    useAuth().handleWorkspaceStale();
   },
 });
 
 onUnauthorized(
   createAppUnauthorizedHandler({
     onReset: () => {
-      const auth = useAuth();
-      auth.reset({ clearDesktopCredential: true });
-    },
-    onRedirect: () => {
-      if (router.currentRoute.value.meta.public) return;
-      const current = router.currentRoute.value.fullPath;
-      router.replace({
-        path: "/login",
-        query: {
-          ...(current && current !== "/" ? { redirect: current } : {}),
-          reason: "expired",
-        },
-      });
+      useAuth().handleSessionExpired();
     },
   }),
 );

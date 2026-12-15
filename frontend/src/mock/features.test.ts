@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { demoGraduation, loadGraduation, loadCert } from "./features";
+import { demoGraduation, loadGraduation } from "./features";
 
 describe("mock features determinism", () => {
-  it("loader returns stable deep-equal data", async () => {
+  it("loader returns stable deep-equal graduation data", async () => {
     const a = await loadGraduation();
     const b = await loadGraduation();
     expect(a).toEqual(b);
@@ -11,9 +11,5 @@ describe("mock features determinism", () => {
   it("graduation has 8 requirement items with sourceRef", () => {
     expect(demoGraduation.items).toHaveLength(8);
     expect(demoGraduation.items.every((i) => i.sourceRef.length > 0)).toBe(true);
-  });
-  it("cert shapes present", async () => {
-    const cert = await loadCert();
-    expect(cert.targets.length).toBeGreaterThan(0);
   });
 });

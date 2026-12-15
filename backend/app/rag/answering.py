@@ -159,12 +159,13 @@ def _pick_sentences(text: str, query_tokens: set[str], limit: int = 2) -> list[s
     return sorted(chosen, key=lambda s: text.find(s))
 
 
-def build_answer(query: str, evidence: list[dict], scope: str, llm_override: LLMProvider | None = None) -> dict:
+def build_answer(query: str, evidence: list[dict], scope: str, llm_override: LLMProvider | None = None,
+                 *, prompts: tuple[str, str] | None = None) -> dict:
     if not evidence or not any(item.get("text", "").strip() for item in evidence):
         return {"status": "refused", "answer": "", "citation_ids": [], "reason_code": "NO_EVIDENCE"}
     active_llm = llm_override if llm_override is not None else get_llm()
     if not isinstance(active_llm, MockLLMProvider):
-        system, user = build_prompts(query, evidence)
+        system, user = prompts or build_prompts(query, evidence)
         answer = active_llm.generate(system, user)
         if "NO_EVIDENCE" in answer:
             return {"status": "refused", "answer": "", "citation_ids": [], "reason_code": "NO_EVIDENCE"}
@@ -221,6 +222,9 @@ def validate_citations(result: dict, evidence: list[dict]) -> dict:
     if not cited.issubset(known):
         return {**result, "status": "error", "answer": "", "reason_code": "CITATION_INVALID"}
     return result
+
+
+PROMPT_VERSION = "campus-evidence-v2"
 
 
 def build_prompts(query: str, evidence: list[dict]) -> tuple[str, str]:

@@ -15,7 +15,6 @@ import {
   GraduationCap,
   LayoutGrid,
   Library,
-  MessageSquare,
   Moon,
   Plus,
   RotateCcw,
@@ -149,12 +148,11 @@ const navigations: Item[] = [
   { id: "plans", label: "学习计划", hint: "计划与进度", icon: BookOpen, run: () => go("/plans") },
   { id: "library", label: "学习资料", hint: "个人与校园资料", icon: Library, run: () => go("/library") },
   { id: "assistant", label: "AI 助手", hint: "带来源的回答", icon: Sparkles, run: () => go("/assistant") },
-  { id: "community", label: "学习交流", hint: "实时聊天室", icon: MessageSquare, run: () => go("/community") },
   { id: "insights", label: "学习记录", hint: "统计与复盘", icon: Timer, run: () => go("/insights") },
   { id: "graduation", label: "毕业自查", hint: "学分与学位自查", icon: GraduationCap, run: () => go("/graduation") },
-  { id: "settings", label: "设置中心", hint: "个人资料、偏好与账号", icon: Settings, run: () => go("/settings") },
+  { id: "settings", label: "设置中心", hint: "个人资料与偏好", icon: Settings, run: () => go("/settings") },
   { id: "settings-ai", label: "AI 模型设置", hint: "BYOK / 本机模型 / Mock", icon: Sparkles, run: () => go("/settings/ai") },
-  { id: "settings-security", label: "账号与安全", hint: "修改密码、设备会话与隐私", icon: Shield, run: () => go("/settings/security") },
+  { id: "settings-privacy", label: "隐私与数据", hint: "导出与按范围清理", icon: Shield, run: () => go("/settings/privacy") },
   { id: "design", label: "设计系统", hint: "令牌与组件预览", icon: LayoutGrid, run: () => go("/design") },
 ];
 

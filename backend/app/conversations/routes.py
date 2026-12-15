@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth.service import Actor, require_student
 from app.conversations import service
 from app.core.db import get_db
+from app.core.resource_limits import generation_limiter
 from app.knowledge import service as knowledge
 
 router = APIRouter(tags=["assistant"])
@@ -75,12 +76,14 @@ def list_messages(conversation_id: int, actor: Actor = Depends(require_student),
 def post_message(
     conversation_id: int, payload: MessageInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)
 ):
+    generation_limiter.check(actor, db)
     return service.send_message(actor, db, conversation_id, payload.content, payload.client_request_id)
 
 
 @router.post("/conversations/{conversation_id}/messages/stream")
 def post_message_stream(conversation_id: int, payload: MessageInput,
                         actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    generation_limiter.check(actor, db)
     events = service.stream_message(actor, db, conversation_id, payload.content, payload.client_request_id)
     return StreamingResponse(events, media_type="text/event-stream; charset=utf-8",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
@@ -89,6 +92,7 @@ def post_message_stream(conversation_id: int, payload: MessageInput,
 @router.post("/conversations/{conversation_id}/prepare-retrieval")
 def prepare_retrieval(conversation_id: int, payload: MessageInput,
                       actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+    generation_limiter.check(actor, db)
     return service.prepare_retrieval(actor, db, conversation_id, payload.content, payload.client_request_id)
 
 

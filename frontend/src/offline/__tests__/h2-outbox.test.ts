@@ -377,12 +377,16 @@ describe("h2: Outbox atomicity, coalescing, failure taxonomy & MockSyncServer 10
     expect(rateOps[0].next_retry_at - Date.now()).toBeGreaterThan(8000);
     await db!.sync_outbox.update(rateOps[0].seq!, { next_retry_at: 0 });
 
-    // 403 triggers single fetchMe() CSRF refresh then succeeds
+    // 403 CSRF_INVALID triggers single /system/bootstrap CSRF refresh then succeeds
     const callsBefore403 = server.calls.length;
-    server.nextErrorQueue.push({ target: "push", status: 403 });
+    server.nextErrorQueue.push({
+      target: "push",
+      status: 403,
+      body: { code: "CSRF_INVALID", message: "CSRF token invalid" },
+    });
     await flushOutbox();
     const newCalls = server.calls.slice(callsBefore403);
-    expect(newCalls.filter((c) => c.url.includes("/auth/me"))).toHaveLength(1);
+    expect(newCalls.filter((c) => c.url.includes("/system/bootstrap"))).toHaveLength(1);
     expect(await db!.sync_outbox.count()).toBe(0);
 
     // 401 pauses sync without incrementing retry_count or deleting op

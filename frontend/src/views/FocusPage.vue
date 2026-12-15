@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ArrowLeft, Coffee, History, Pause, Play } from "lucide-vue-next";
 import SlideToConfirm from "../components/SlideToConfirm.vue";
 import { api, ApiError, newIdempotencyKey } from "../api/client";
-import { registerSessionCleanupHook } from "../api/desktop";
 import type { Task, TodayResponse } from "../api/types";
-import { useAuth } from "../stores/auth";
 import { useFocus, playFocusChime } from "../stores/focus";
 import { usePreferences } from "../stores/preferences";
 import { useMagnetic } from "../composables/useMagnetic";
@@ -23,12 +21,10 @@ import { getTodayLocal, updateTaskLocal, type TaskViewModel } from "../offline/r
 import { triggerPushDebounced } from "../offline/syncEngine";
 import { bizDateTimeToUtcIso, toBizDateISO } from "../utils/timeline";
 
-const auth = useAuth();
 const focus = useFocus();
 const preferences = usePreferences();
 const route = useRoute();
 const router = useRouter();
-let unregisterCleanup: (() => void) | null = null;
 
 const minutes = ref(preferences.prefs.pomodoro_minutes || 25);
 const customMinutesOpen = ref(false);
@@ -90,14 +86,6 @@ async function goOnline() {
   await focus.refresh();
   if (unmounted || getAuthSessionGen() !== authGen) return;
   showStaleNotice();
-  if (focus.shareFocusPresence && focus.session?.status === "running") {
-    focus.syncHeartbeatLoop(auth.school);
-  }
-}
-
-function onToggleSharePresence(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked;
-  focus.setShareFocusPresence(checked, auth.school);
 }
 
 function selectPreset(val: number) {
@@ -162,9 +150,6 @@ async function start() {
     finishedCompleted.value = false;
     finishedTask.value = session.task ? { id: session.task.id, title: session.task.title } : null;
     focus.startTicking();
-    if (focus.shareFocusPresence) {
-      focus.syncHeartbeatLoop(auth.school);
-    }
   } catch (err) {
     if (unmounted || getAuthSessionGen() !== authGen || isSessionStaleError(err)) return;
     ElMessage.error((err as ApiError).message || "开始专注失败");
@@ -336,36 +321,12 @@ async function confirmTask(done: boolean) {
   router.push("/today");
 }
 
-watch(
-  () => auth.sessionGen,
-  () => {
-    focus.stopHeartbeat();
-    focus.setShareFocusPresence(false);
-  },
-);
-
-watch(
-  () => auth.school,
-  (nextSchool, prevSchool) => {
-    if (prevSchool !== undefined && nextSchool !== prevSchool) {
-      focus.handleSchoolChange();
-    }
-  },
-);
-
 onMounted(async () => {
   const authGen = getAuthSessionGen();
-  unregisterCleanup = registerSessionCleanupHook(() => {
-    focus.stopHeartbeat();
-    focus.setShareFocusPresence(false);
-  });
   window.addEventListener("online", goOnline);
   await focus.refresh();
   if (unmounted || getAuthSessionGen() !== authGen) return;
   showStaleNotice();
-  if (focus.shareFocusPresence && focus.session?.status === "running") {
-    focus.syncHeartbeatLoop(auth.school);
-  }
   await loadTasks();
   if (unmounted || getAuthSessionGen() !== authGen) return;
   const queryMinutes = Number(route.query.minutes);
@@ -383,9 +344,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unmounted = true;
-  unregisterCleanup?.();
-  unregisterCleanup = null;
-  focus.stopHeartbeat();
   window.removeEventListener("online", goOnline);
 });
 </script>
@@ -464,22 +422,6 @@ onBeforeUnmount(() => {
             </select>
           </label>
 
-          <label class="presence-switch-card" data-testid="focus-presence-toggle">
-            <input
-              type="checkbox"
-              role="switch"
-              class="presence-switch-input"
-              :checked="focus.shareFocusPresence"
-              :aria-checked="focus.shareFocusPresence"
-              data-testid="focus-presence-switch"
-              @change="onToggleSharePresence"
-            />
-            <span class="presence-switch-copy">
-              <span class="presence-switch-title">计入社区在线专注人数</span>
-              <span class="presence-switch-desc">默认关闭；开启后仅在专注进行中每 60 秒上报匿名在线数，不公开姓名或任务内容</span>
-            </span>
-          </label>
-
           <button
             class="btn btn-primary btn-lg"
             type="button"
@@ -531,22 +473,6 @@ onBeforeUnmount(() => {
           </div>
 
           <SlideToConfirm ref="slideRef" :disabled="busy || (offline && !canOfflineFocus)" @confirm="finish" />
-
-          <label class="presence-switch-card" data-testid="focus-presence-toggle">
-            <input
-              type="checkbox"
-              role="switch"
-              class="presence-switch-input"
-              :checked="focus.shareFocusPresence"
-              :aria-checked="focus.shareFocusPresence"
-              data-testid="focus-presence-switch"
-              @change="onToggleSharePresence"
-            />
-            <span class="presence-switch-copy">
-              <span class="presence-switch-title">计入社区在线专注人数</span>
-              <span class="presence-switch-desc">仅计入匿名汇总人数，暂停、完成、换校或退出登录后自动停止</span>
-            </span>
-          </label>
 
           <p class="focus-foot">
             已累计 {{ Math.round(focus.session.accumulated_seconds / 60) }} 分钟 · 目标

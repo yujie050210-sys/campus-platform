@@ -8,6 +8,7 @@ from app.auth.service import Actor, require_student, require_actor
 from app.db.models import IngestionTask, DocumentVersion
 from app.core.db import get_db
 from app.core.errors import invalid
+from app.core.resource_limits import ingestion_slot, read_upload, upload_limiter
 from app.knowledge import service
 from app.knowledge.sources import SOURCE_KINDS, build_source_ref
 
@@ -23,7 +24,7 @@ def get_library(scope: str = "campus", actor: Actor = Depends(require_student), 
 
 
 @router.post("/personal-documents")
-async def upload_personal_document(
+def upload_personal_document(
     response: Response,
     file: UploadFile = File(...),
     title: str = Form(default=""),
@@ -31,27 +32,29 @@ async def upload_personal_document(
     actor: Actor = Depends(require_student),
     db: Session = Depends(get_db),
 ):
-    content = await file.read()
-    use_async = bool(service.settings.redis_url.strip())
-    response.status_code = 202 if use_async else 200
-    return service.ingest_document(
-        actor,
-        db,
-        filename=file.filename or "upload.txt",
-        content=content,
-        title=title or (file.filename or "未命名资料"),
-        category=category,
-        scope="personal",
-        document_id=None,
-        publisher="本人上传",
-        source_url="",
-        published_at=None,
-        effective_at=None,
-        expires_at=None,
-        departments=[],
-        grades=[],
-        dispatch_async=use_async,
-    )
+    upload_limiter.check(actor, db)
+    with ingestion_slot():
+        content = read_upload(file)
+        use_async = bool(service.settings.redis_url.strip())
+        response.status_code = 202 if use_async else 200
+        return service.ingest_document(
+            actor,
+            db,
+            filename=file.filename or "upload.txt",
+            content=content,
+            title=title or (file.filename or "未命名资料"),
+            category=category,
+            scope="personal",
+            document_id=None,
+            publisher="本人上传",
+            source_url="",
+            published_at=None,
+            effective_at=None,
+            expires_at=None,
+            departments=[],
+            grades=[],
+            dispatch_async=use_async,
+        )
 
 
 @router.get("/personal-documents/tasks/{task_id}")
@@ -95,12 +98,11 @@ def pdf_file(document_id: int, request: Request, version: int | None = None,
     service.require_pdf_file(actor, db, document_id, version)
     bus, now = get_bus(), service.clock.now().timestamp()
     key = ("pdf-file", actor.user_id)
-    retry = bus.window_blocked(key, limit=120, window_seconds=60, now=now)
+    retry = bus.window_consume(key, limit=120, window_seconds=60, now=now)
     if retry:
         error = AppError("RATE_LIMITED", "文件请求过于频繁", 429)
         error.headers = {"Retry-After": str(retry)}
         raise error
-    bus.window_hit(key, window_seconds=60, now=now)
     return service.pdf_response(actor, db, document_id, version, request)
 
 

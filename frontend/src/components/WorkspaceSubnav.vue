@@ -8,7 +8,7 @@ const route = useRoute();
 const auth = useAuth();
 
 const activeCluster = computed(() => {
-  if (!auth.isStudent || route.meta.immersive) return null;
+  if (!auth.user || route.meta.immersive) return null;
   return (
     WORKSPACE_SUBNAV_CLUSTERS.find((cluster) =>
       cluster.matchPrefixes.some((prefix) => matchesPathPrefix(route.path, prefix)),

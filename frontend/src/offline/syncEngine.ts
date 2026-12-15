@@ -1,8 +1,9 @@
 import { ElMessage } from "element-plus";
 import {
   apiUrl,
-  getDesktopBearerToken,
+  getWorkspaceContext,
   isDesktopTransportActive,
+  triggerWorkspaceStale,
   waitForSessionHydration,
 } from "../api/client";
 import type {
@@ -191,6 +192,7 @@ let hooks: {
   onAuthExpired?: (userId: number | null) => void;
   onCsrfRefreshed?: (token: string) => void;
   onDataChanged?: () => void;
+  onWorkspaceStale?: () => void;
 } = {};
 
 const subscribers = new Set<(snap: SyncSnapshot) => void>();
@@ -386,14 +388,10 @@ export function createAppUnauthorizedHandler(deps: {
       if (meta.gen !== getAuthSessionGen()) {
         return;
       }
-      if (
-        meta.url === "/api/v1/auth/login" ||
-        meta.url === "/api/v1/auth/register" ||
-        meta.url === "/api/v1/auth/config"
-      ) {
+      if (meta.url === "/api/v1/system/session") {
         return;
       }
-      if (meta.url === "/api/v1/auth/me") {
+      if (meta.url === "/api/v1/system/bootstrap") {
         pauseSyncMemoryOnly();
         markLastUserExpiredIfExists();
         deps.onReset();
@@ -427,7 +425,12 @@ export function createAppUnauthorizedHandler(deps: {
 
 export async function startSyncForUser(
   user: User,
-  options: { bumpPersistedEpoch?: boolean; expectedAuthSessionGen?: number } = {},
+  options: {
+    bumpPersistedEpoch?: boolean;
+    expectedAuthSessionGen?: number;
+    workspaceId?: string;
+    generation?: number;
+  } = {},
 ): Promise<CampusLocalDB | null> {
   installAuthFetchGuard();
   ensureGlobalSyncListeners();
@@ -450,12 +453,14 @@ export async function startSyncForUser(
   clearTimers();
   inFlightPromise = null;
   rerunRequested = false;
-  if (user.role !== "student" || !hasIndexedDB()) {
+  if (!hasIndexedDB()) {
     return null;
   }
   const db = await openUserDb(user.id, {
     bumpPersistedEpoch: options.bumpPersistedEpoch ?? true,
     expectedAuthSessionGen: startGen,
+    workspaceId: options.workspaceId,
+    generation: options.generation,
   });
   if (!db || getAuthSessionGen() !== startGen) {
     return null;
@@ -776,6 +781,9 @@ async function fetchSyncWithCsrfRetry(
   }
   const targetUrl = resolveSyncTargetUrl(url);
   const method = (init.method || "GET").toUpperCase();
+  const fallbackWs = getWorkspaceContext();
+  const wsId = db.workspaceId || fallbackWs.workspaceId;
+  const wsGen = db.workspaceGeneration > 0 ? db.workspaceGeneration : fallbackWs.generation;
 
   const send = async () => {
     const headers: Record<string, string> = {
@@ -784,12 +792,16 @@ async function fetchSyncWithCsrfRetry(
     if (!desktop && method !== "GET" && method !== "HEAD" && syncCsrfToken) {
       headers["X-CSRF-Token"] = syncCsrfToken;
     }
+    if (wsId && !headers["X-Workspace-Id"]) {
+      headers["X-Workspace-Id"] = wsId;
+    }
+    if (wsGen > 0 && !headers["X-Workspace-Generation"]) {
+      headers["X-Workspace-Generation"] = String(wsGen);
+    }
     if (desktop) {
-      const bearer = getDesktopBearerToken();
-      if (bearer && !headers.Authorization) {
-        headers.Authorization = `Bearer ${bearer}`;
-      }
+      // 首版原生认证桥关闭，JS 层不附带明文 Bearer，也不附带 CSRF
       delete headers["X-CSRF-Token"];
+      delete headers.Authorization;
     }
     return globalThis.fetch(targetUrl, {
       ...init,
@@ -801,26 +813,56 @@ async function fetchSyncWithCsrfRetry(
 
   let res = await send();
   if (!isSameAuthContext(db, userId, epoch, authGen)) return res;
-  // M4-A：桌面 Bearer 模式免 CSRF，收到 403 绝不走 Cookie/CSRF /auth/me 重试。
+  // 桌面原生桥未启用 CSRF 通道，收到 403 不走 Web /system/bootstrap CSRF 重试
   if (desktop) {
     return res;
   }
   if (res.status === 403 && method !== "GET") {
-    const meRes = await globalThis.fetch(resolveSyncTargetUrl("/api/v1/auth/me"), {
+    // 仅明确 code === "CSRF_INVALID" 时，同库同代经 GET /system/bootstrap 刷新一次 CSRF 并重试
+    let errorCode = "";
+    try {
+      const clonedText = typeof res.clone === "function" ? await res.clone().text() : "";
+      if (clonedText) {
+        const parsed = JSON.parse(clonedText) as { code?: unknown };
+        if (parsed && typeof parsed.code === "string") {
+          errorCode = parsed.code;
+        }
+      }
+    } catch {
+      errorCode = "";
+    }
+    if (errorCode !== "CSRF_INVALID") {
+      return res;
+    }
+
+    const bootRes = await globalThis.fetch(resolveSyncTargetUrl("/api/v1/system/bootstrap"), {
       method: "GET",
       credentials: "include",
     });
     if (!isSameAuthContext(db, userId, epoch, authGen)) return res;
-    if (meRes.status === 401 || !meRes.ok) {
+    if (bootRes.status === 401 || !bootRes.ok) {
       await handleSync401(db, userId, epoch, authGen);
       return res;
     }
     try {
-      const meJson = (await meRes.json()) as { csrf_token?: string };
+      const bootJson = (await bootRes.json()) as {
+        csrf_token?: string;
+        workspace_id?: string;
+        generation?: number;
+        owner_id?: number;
+      };
       if (!isSameAuthContext(db, userId, epoch, authGen)) return res;
-      if (meJson?.csrf_token) {
-        setSyncCsrf(meJson.csrf_token);
-        hooks.onCsrfRefreshed?.(meJson.csrf_token);
+      const sameWorkspace =
+        (!wsId || !bootJson.workspace_id || bootJson.workspace_id === wsId) &&
+        (!wsGen || !bootJson.generation || bootJson.generation === wsGen) &&
+        (bootJson.owner_id === undefined || bootJson.owner_id === userId);
+      if (!sameWorkspace) {
+        await handleSyncWorkspaceStale(db, userId, epoch, authGen);
+        return res;
+      }
+      if (bootJson?.csrf_token) {
+        setSyncCsrf(bootJson.csrf_token);
+        hooks.onCsrfRefreshed?.(bootJson.csrf_token);
       }
     } catch {
       /* ignore parse failure */
@@ -828,10 +870,73 @@ async function fetchSyncWithCsrfRetry(
     res = await send();
     if (!isSameAuthContext(db, userId, epoch, authGen)) return res;
     if (res.status === 403) {
-      await handleSync401(db, userId, epoch, authGen);
+      let retryCode = "HTTP_403";
+      try {
+        const retryText = typeof res.clone === "function" ? await res.clone().text() : "";
+        if (retryText) {
+          const parsed = JSON.parse(retryText) as { code?: unknown };
+          if (parsed && typeof parsed.code === "string" && parsed.code) {
+            retryCode = parsed.code;
+          }
+        }
+      } catch {
+        retryCode = "HTTP_403";
+      }
+      await handleSync403Pause(db, userId, epoch, authGen, retryCode);
     }
   }
   return res;
+}
+
+async function handleSync403Pause(
+  db: CampusLocalDB,
+  userId: number,
+  epoch: number,
+  authGen: number,
+  errorCode: string,
+): Promise<void> {
+  if (!isSameAuthContext(db, userId, epoch, authGen)) {
+    return;
+  }
+  const pauseToken = ++syncSessionToken;
+  const code = errorCode || "HTTP_403";
+  currentLastError = code;
+  const pausedEpoch = await pauseSyncForAuthWithToken(pauseToken);
+  if (
+    syncSessionToken === pauseToken &&
+    getAuthSessionGen() === authGen &&
+    getActiveLocalDb() === db &&
+    getActiveOfflineUserId() === userId &&
+    getRuntimeAuthEpoch() === pausedEpoch
+  ) {
+    notifyWarning(`同步请求被拒绝（${code}），已暂停同步并保留待传数据`);
+  }
+}
+
+async function handleSyncWorkspaceStale(
+  db: CampusLocalDB,
+  userId: number,
+  epoch: number,
+  authGen?: number,
+): Promise<void> {
+  const expectedAuthGen = authGen ?? getAuthSessionGen();
+  if (!isSameAuthContext(db, userId, epoch, expectedAuthGen)) {
+    return;
+  }
+  const pauseToken = ++syncSessionToken;
+  currentLastError = "WORKSPACE_STALE";
+  const pausedEpoch = await pauseSyncForAuthWithToken(pauseToken);
+  if (
+    syncSessionToken === pauseToken &&
+    getAuthSessionGen() === expectedAuthGen &&
+    getActiveLocalDb() === db &&
+    getActiveOfflineUserId() === userId &&
+    getRuntimeAuthEpoch() === pausedEpoch
+  ) {
+    hooks.onWorkspaceStale?.();
+    triggerWorkspaceStale();
+    notifyWarning("工作区代次已更新，已暂停旧代次同步并保留待传数据，请刷新工作区");
+  }
 }
 
 async function handleSync401(
@@ -1040,8 +1145,12 @@ export async function flushOutbox(
 
     if (res.status === 409) {
       const code = String((bodyJson as { code?: unknown } | null)?.code || "");
-      if (code === "MUTATION_IN_PROGRESS") {
-        await markBatchTransientFailure(db, userId, epoch, batch, "MUTATION_IN_PROGRESS");
+      if (code === "WORKSPACE_STALE") {
+        await handleSyncWorkspaceStale(db, userId, epoch, authGen);
+        break;
+      }
+      if (code === "MUTATION_IN_PROGRESS" || code === "WORKSPACE_BUSY") {
+        await markBatchTransientFailure(db, userId, epoch, batch, code);
         if (isSameAuthContext(db, userId, epoch, authGen)) {
           scheduleRetryTimer(db, userId, epoch, authGen);
         }
@@ -1788,6 +1897,17 @@ export async function reconcileReconcilingOps(
       await handleSync401(db, userId, epoch, authGen);
       return;
     }
+    if (res.status === 409) {
+      try {
+        const body = (await res.json()) as { code?: string };
+        if (body?.code === "WORKSPACE_STALE") {
+          await handleSyncWorkspaceStale(db, userId, epoch, authGen);
+          return;
+        }
+      } catch {
+        /* fall through to error */
+      }
+    }
     if (!res.ok) {
       syncStatus = "error";
       currentLastError = `Reconcile pull HTTP ${res.status}`;
@@ -2005,9 +2125,7 @@ async function reconcileSingleOpWithItemInTx(
       const localNote = String(op.payload.note ?? "").trim();
       const serverNote = String(serverItem.payload.note ?? "").trim();
       const noteDiffers = localNote.length > 0 && localNote !== serverNote;
-      const shareLost =
-        op.payload.share_note === true && serverItem.payload.share_note !== true;
-      if (noteDiffers || shareLost) {
+      if (noteDiffers) {
         await appendConflictInTx(db, {
           id: uuidv7(),
           entity: op.entity,
@@ -2347,6 +2465,17 @@ export async function pullSince(
     if (res.status === 401) {
       await handleSync401(db, userId, epoch, authGen);
       return;
+    }
+    if (res.status === 409) {
+      try {
+        const body = (await res.json()) as { code?: string };
+        if (body?.code === "WORKSPACE_STALE") {
+          await handleSyncWorkspaceStale(db, userId, epoch, authGen);
+          return;
+        }
+      } catch {
+        /* fall through to error */
+      }
     }
     if (!res.ok) {
       syncStatus = "error";
@@ -2855,7 +2984,7 @@ async function overwriteLocalFromPullItemInTx(
       client_uuid: item.client_uuid ?? existingTyped?.client_uuid ?? clientUuid,
       server_id: item.server_id,
       note: String(p.note ?? ""),
-      share_note: Boolean(p.share_note),
+      share_note: false,
       sync_seq: item.sync_seq,
       created_at: String(p.created_at ?? existingTyped?.created_at ?? nowIso),
       local_pending: localPending,

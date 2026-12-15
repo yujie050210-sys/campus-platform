@@ -363,5 +363,9 @@ def test_g10_source_withdrawn_during_generation_and_provider_snapshot(client, db
             stored = independent.get(Message, assistant["id"])
             assert stored.conversation_id == conversation_id
             snapshot = json.loads(stored.config_snapshot_json)
-            assert snapshot == {"provider": "local", "top_k": 5, "chunk_target": 600, "scope": "personal"}
+            assert snapshot["provider"] == "local" and snapshot["scope"] == "personal"
+            assert snapshot["top_k"] == settings.rag_top_k
+            assert snapshot["candidate_k"] == settings.rag_candidate_k
+            assert snapshot["chunking"]["child_target"] == 320 and snapshot["prompt_version"]
+            assert "chunk_target" not in snapshot and "base_url" not in snapshot
             assert "llm_api_key" not in stored.config_snapshot_json

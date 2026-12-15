@@ -139,7 +139,7 @@ def test_pdf_limit_is_per_user_and_returns_429(signed):
     assert client.head(url).status_code == 429
 
 
-def test_campus_kb_flag_and_withdrawal_checked_without_rag_applicability(signed):
+def test_campus_kb_flag_and_withdrawal_checked_with_rag_applicability(signed):
     client, db, actor = signed
     school = db.get(School, 3442)
     if school is None:
@@ -151,6 +151,9 @@ def test_campus_kb_flag_and_withdrawal_checked_without_rag_applicability(signed)
     version.departments_json = '["other department"]'
     db.commit()
     url = f"{API}/library/{doc.id}/file"
+    assert client.get(url).status_code == 404
+    version.departments_json = '[]'
+    db.commit()
     assert client.get(url).status_code == 200
     school.has_campus_kb = False
     db.commit()

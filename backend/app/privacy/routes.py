@@ -13,6 +13,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, audit, hash_password, require_student, verify_password
+from app.conversations.service import message_view
 from app.core.clock import clock, iso
 from app.core.db import get_db
 from app.core.errors import AppError, invalid
@@ -222,12 +223,17 @@ def export_data(actor: Actor = Depends(require_student), db: Session = Depends(g
 
     messages = []
     for conversation in conversations:
-        for message in db.scalars(select(Message).where(Message.conversation_id == conversation.id)):
+        visible = select(Message).where(
+            Message.conversation_id == conversation.id,
+            Message.role.in_(("user", "assistant")), Message.reason_code != "rag_pending",
+        ).order_by(Message.id)
+        for message in db.scalars(visible):
             messages.append(
                 {
                     "conversation_id": conversation.id,
                     "role": message.role,
-                    "content": message.content,
+                    "content": (message_view(db, message, actor=actor)["content"]
+                                if message.role == "assistant" else message.content),
                     "created_at": iso(message.created_at),
                 }
             )
@@ -428,6 +434,7 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
             db.execute(update(IngestionTask).where(IngestionTask.version_id.in_(version_ids)).values(
                 status="canceled", lease_token=None, lease_expires_at=None, updated_at=clock.now().replace(tzinfo=None)))
             if documents:
+                db.execute(version_ids.order_by(DocumentVersion.id).with_for_update()).all()
                 db.execute(delete(DocumentCrossRef).where(DocumentCrossRef.from_version_id.in_(version_ids)))
                 db.execute(delete(DocumentChunk).where(DocumentChunk.version_id.in_(version_ids)))
                 db.execute(delete(DocumentSection).where(DocumentSection.version_id.in_(version_ids)))

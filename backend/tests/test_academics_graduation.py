@@ -196,6 +196,7 @@ def _make_version(
 ):
     document = Document(
         title="合成毕业规则来源", scope=scope, status=document_status,
+        school_id=3442 if scope == "campus" else None,
         owner_id=user.id if scope == "personal" else None,
     )
     db.add(document)

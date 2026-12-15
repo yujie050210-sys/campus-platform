@@ -56,7 +56,7 @@ EXISTING_TEST_SHA256 = {
     "test_database_lifecycle.py": "3c1805ed17a6a3bf36196f83a8667ddc1954cece832f68db67e686e3fbc76e36",
     "test_focus_statistics.py": "b34fb4476463fdd665bf95c545c37fccdebabdb85b28e3d479dd3fbe22a09c03",
     "test_privacy_academics.py": "5374311716f1c29b3b8db2b8a145d8c1208c66902ec36e246e9d6da4351bd1e6",
-    "test_privacy_boundaries.py": "379c597223cdbc4a2ae0cb6622b732b7d3c3729201a7d5f5218eb3cc4678ac18",
+    "test_privacy_boundaries.py": "0fce5675d86e27671bbbd12e92db6d9a1feae310b63a88d1163d1dc44d2501d3",
     "test_privacy_invalidation.py": "c67b7b8ab3195f10a23199ef7733450ab9dc213eefc930934afd6c96c7ee83df",
     "test_registration.py": "314f4fa91669def0ce2f2ff2b47b1b39d1bed05a6200322d0b38cb64839998d6",
     "test_schema_migrations.py": "e4a178771ee784eddfb46fed8398fb0d70f07340e91ef131f82c3d409933c013",

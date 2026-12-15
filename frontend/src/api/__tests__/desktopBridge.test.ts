@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as desktopModule from "../desktop";
 import {
   cancelLocalGatewayChat,
-  clearDesktopToken,
   closeWindow,
+  DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED,
+  DesktopBridgeError,
   getDesktopRuntimeConfig,
   getDesktopUpdateStatus,
+  invokeDesktop,
   isTauriRuntime,
   isWindowMaximized,
   listenDesktopEvent,
   listLocalGatewayModels,
-  loadDesktopToken,
   minimizeWindow,
-  saveDesktopToken,
   startLocalGatewayChat,
   startWindowDrag,
   syncDesktopReminders,
@@ -65,39 +66,13 @@ describe("M4-A desktopBridge (desktop.ts + localGateway.ts Rust IPC)", () => {
     unlisten();
   });
 
-  it("invokes all 10 custom commands and 5 window controls with exact Rust IPC signatures", async () => {
+  it("invokes all enabled custom commands and 5 window controls with exact Rust IPC signatures", async () => {
     const { invoke, win } = installMockTauri();
     expect(isTauriRuntime()).toBe(true);
 
     invoke.mockResolvedValue({ ok: true });
     await getDesktopRuntimeConfig();
     expect(invoke).toHaveBeenLastCalledWith("desktop_get_runtime_config", undefined);
-
-    await saveDesktopToken({ origin: "https://api.campus.edu", token: "tok1", expectedGen: 0 });
-    expect(invoke).toHaveBeenLastCalledWith("desktop_auth_save_token", {
-      origin: "https://api.campus.edu",
-      token: "tok1",
-      expectedGen: 0,
-    });
-
-    await loadDesktopToken("https://api.campus.edu");
-    expect(invoke).toHaveBeenLastCalledWith("desktop_auth_load_token", {
-      origin: "https://api.campus.edu",
-    });
-
-    await clearDesktopToken({
-      origin: "https://api.campus.edu",
-      expectedTokenSha256: "a".repeat(64),
-      expectedGen: 1,
-    });
-    expect(invoke).toHaveBeenLastCalledWith("desktop_auth_clear_token", {
-      origin: "https://api.campus.edu",
-      expectedTokenSha256: "a".repeat(64),
-      expectedGen: 1,
-    });
-    // Ensure force:true is never sent
-    const clearArgs = invoke.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-    expect("force" in clearArgs).toBe(false);
 
     await listLocalGatewayModels({ preset: "ollama", loopback_host: "ipv4" });
     expect(invoke).toHaveBeenLastCalledWith("local_gateway_list_models", {
@@ -146,36 +121,27 @@ describe("M4-A desktopBridge (desktop.ts + localGateway.ts Rust IPC)", () => {
     expect(win.close).toHaveBeenCalledTimes(1);
   });
 
-  it("serializes per-origin credential operations in FIFO order", async () => {
+  it("enforces DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED=false: omits plaintext token wrappers and blocks desktop_auth_* IPC at runtime", async () => {
     const { invoke } = installMockTauri();
-    const order: string[] = [];
-    let releaseFirst!: () => void;
-    invoke.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          order.push("start:save");
-          releaseFirst = () => {
-            order.push("end:save");
-            resolve({ saved: true, token_sha256: "a".repeat(64), gen: 1 });
-          };
-        }),
-    );
-    invoke.mockImplementationOnce(async () => {
-      order.push("start:clear");
-      return { cleared: true, gen: 2 };
-    });
+    expect(DESKTOP_NATIVE_AUTH_BRIDGE_ENABLED).toBe(false);
 
-    const p1 = saveDesktopToken({ origin: "https://api.campus.edu", token: "t1", expectedGen: 0 });
-    const p2 = clearDesktopToken({
-      origin: "https://api.campus.edu",
-      expectedTokenSha256: "a".repeat(64),
-      expectedGen: 1,
-    });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(order).toEqual(["start:save"]);
-    releaseFirst();
-    await Promise.all([p1, p2]);
-    expect(order).toEqual(["start:save", "end:save", "start:clear"]);
+    // No JS plaintext token wrapper functions exported
+    const exportedKeys = Object.keys(desktopModule);
+    expect(exportedKeys).not.toContain("saveDesktopToken");
+    expect(exportedKeys).not.toContain("loadDesktopToken");
+    expect(exportedKeys).not.toContain("clearDesktopToken");
+
+    // Runtime gate in invokeDesktop rejects every desktop_auth_* command without touching Tauri invoke
+    for (const cmd of [
+      "desktop_auth_load_token",
+      "desktop_auth_save_token",
+      "desktop_auth_clear_token",
+    ]) {
+      await expect(invokeDesktop(cmd, { origin: "https://api.campus.edu" })).rejects.toSatisfy(
+        (err: unknown) => err instanceof DesktopBridgeError && err.code === "DESKTOP_NATIVE_AUTH_DISABLED",
+      );
+    }
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("routes localGateway models & streaming chat through Rust IPC and rejects non-preset ports", async () => {

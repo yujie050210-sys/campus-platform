@@ -1,23 +1,15 @@
 import { api } from "./client";
 import type {
   AcademicCalendarCurrentResponse,
-  AuthSessionsResponse,
   LlmPutPayload,
   LlmSettings,
   LlmTestPayload,
   LlmTestResponse,
-  SchoolListResponse,
   SettingsProfile,
   SettingsProfilePatch,
   UserPreferences,
   UserPreferencesPatch,
 } from "./types";
-
-/** Search active schools directory. */
-export function fetchSchools(q = "", limit = 20): Promise<SchoolListResponse> {
-  const qs = new URLSearchParams({ q, limit: String(limit) });
-  return api<SchoolListResponse>(`/schools?${qs.toString()}`);
-}
 
 /** Get current user's settings profile. */
 export function fetchProfile(): Promise<SettingsProfile> {
@@ -78,27 +70,4 @@ export function fetchCalendarCurrent(term?: string): Promise<AcademicCalendarCur
   const trimmed = term?.trim();
   const qs = trimmed ? `?${new URLSearchParams({ term: trimmed }).toString()}` : "";
   return api<AcademicCalendarCurrentResponse>(`/academics/calendar/current${qs}`);
-}
-
-/** Change current user's password (revokes all active sessions). */
-export function changePassword(
-  old_password: string,
-  new_password: string,
-): Promise<{ ok: boolean; relogin_required?: boolean }> {
-  return api<{ ok: boolean; relogin_required?: boolean }>("/auth/password", {
-    method: "PATCH",
-    body: { old_password, new_password },
-  });
-}
-
-/** List current user's active sessions. */
-export function fetchSessions(): Promise<AuthSessionsResponse> {
-  return api<AuthSessionsResponse>("/auth/sessions");
-}
-
-/** Revoke a specific session owned by current user. */
-export function revokeSession(sessionId: number): Promise<{ ok: boolean }> {
-  return api<{ ok: boolean }>(`/auth/sessions/${sessionId}`, {
-    method: "DELETE",
-  });
 }

@@ -122,6 +122,21 @@ class MemoryBus:
                 return 0
             return max(1, window_seconds - int(now - started))
 
+    def window_consume(self, key: tuple, *, limit: int, window_seconds: int, now: float) -> int:
+        """Atomically reserve one request; return zero or seconds until retry."""
+        with self._lock:
+            entry = self._windows.get(key)
+            started, count = entry if entry and now - entry[0] < window_seconds else (now, 0)
+            if count >= limit:
+                return max(1, window_seconds - int(now - started))
+            self._windows[key] = (started, count + 1)
+            self._windows.move_to_end(key)
+            if len(self._windows) > self.capacity:
+                self._cleanup_locked(now, window_seconds)
+                while len(self._windows) > self.capacity:
+                    self._windows.popitem(last=False)
+            return 0
+
     def window_hit(self, key: tuple, *, window_seconds: int, now: float) -> None:
         """记一次命中（首命中开窗/过期重开/追加计数/move_to_end/容量淘汰）。
         V2-1 修复：容量清理调 _cleanup_locked（无锁内部方法），绝不持锁再取锁。"""
@@ -300,6 +315,9 @@ class RedisBus:
         else:
             self._client.hincrby(name, "count", 1)
 
+    def window_consume(self, key: tuple, *, limit: int, window_seconds: int, now: float) -> int:
+        return int(self._client.eval(WINDOW_CONSUME_LUA, 1, self._zkey(key), now, window_seconds, limit))
+
     def cleanup(self, now: float, *, window_seconds: int) -> None:
         for name in self._client.scan_iter(match=f"throttle:{self._ns}:*"):
             started = self._client.hget(name, "start")
@@ -324,6 +342,22 @@ class RedisBus:
         finally:
             self._client.close()
 
+
+WINDOW_CONSUME_LUA = """
+local now=tonumber(ARGV[1])
+local window=tonumber(ARGV[2])
+local limit=tonumber(ARGV[3])
+local start=tonumber(redis.call('HGET',KEYS[1],'start') or '-1')
+local count=tonumber(redis.call('HGET',KEYS[1],'count') or '0')
+if start<0 or now-start>=window then
+ redis.call('HSET',KEYS[1],'start',ARGV[1],'count',1)
+ redis.call('PEXPIRE',KEYS[1],window*1000)
+ return 0
+end
+if count>=limit then return math.max(1,math.ceil(window-(now-start))) end
+redis.call('HINCRBY',KEYS[1],'count',1)
+return 0
+"""
 
 CHAT_LUA = """
 local start=tonumber(redis.call('HGET',KEYS[1],'start') or '-1')

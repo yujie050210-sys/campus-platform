@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.academics import schemas as academic_schemas, service as academic_service
 from app.academics import rules as academic_rules
-from app.auth.service import Actor, require_actor, require_admin
+from app.auth.service import Actor, effective_school_id, require_actor, require_admin
 from app.community import service as chat
 from app.conversations.service import message_view
 from app.core import db_locks
@@ -20,6 +20,7 @@ from app.core.clock import clock, iso
 from app.core.db import get_db
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.core.upload_guard import read_json_body
+from app.core.resource_limits import ingestion_slot, read_upload, upload_limiter
 from app.db.models import (
     AcademicGraduationRule,
     Conversation,
@@ -34,7 +35,7 @@ from app.db.models import (
     User,
 )
 from app.knowledge import service as knowledge
-from app.knowledge.sources import build_source_ref
+from app.knowledge.sources import build_source_ref, require_knowledge_boundary
 from app.study.summary import study_summary
 from app.tracks.service import school_item, replace_school_rules
 
@@ -260,7 +261,8 @@ def list_documents(
     actor: Actor = Depends(_admin),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Document).where(Document.scope == "campus", Document.status == "active")
+    stmt = select(Document).where(Document.scope == "campus", Document.status == "active",
+                                  Document.school_id == effective_school_id(actor))
     if q:
         stmt = stmt.where(Document.title.contains(q))
     if category:
@@ -286,7 +288,7 @@ def list_documents(
 
 
 @router.post("/documents")
-async def create_document(
+def create_document(
     response: Response,
     file: UploadFile = File(...),
     title: str = Form(...),
@@ -301,38 +303,42 @@ async def create_document(
     actor: Actor = Depends(_admin),
     db: Session = Depends(get_db),
 ):
-    use_async = bool(knowledge.settings.redis_url.strip())
-    response.status_code = 202 if use_async else 200
-    return knowledge.ingest_document(
-        actor,
-        db,
-        filename=file.filename or "upload.txt",
-        content=await file.read(),
-        title=title,
-        category=category,
-        scope="campus",
-        document_id=None,
-        publisher=publisher,
-        source_url=source_url,
-        published_at=published_at,
-        effective_at=effective_at,
-        expires_at=expires_at,
-        departments=_loads(departments),
-        grades=_loads(grades),
-        dispatch_async=use_async,
-    )
+    upload_limiter.check(actor, db)
+    with ingestion_slot():
+        content = read_upload(file)
+        use_async = bool(knowledge.settings.redis_url.strip())
+        response.status_code = 202 if use_async else 200
+        return knowledge.ingest_document(
+            actor,
+            db,
+            filename=file.filename or "upload.txt",
+            content=content,
+            title=title,
+            category=category,
+            scope="campus",
+            document_id=None,
+            publisher=publisher,
+            source_url=source_url,
+            published_at=published_at,
+            effective_at=effective_at,
+            expires_at=expires_at,
+            departments=_loads(departments),
+            grades=_loads(grades),
+            dispatch_async=use_async,
+        )
 
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
     document = db.get(Document, document_id)
-    if document is None or document.scope != "campus":
-        raise not_found("文档不存在")
+    if document is None or document.scope != "campus" or document.status != "active":
+        raise not_found(knowledge._MISSING)
+    require_knowledge_boundary(actor, document)
     return knowledge.document_view(db, document)
 
 
 @router.post("/documents/{document_id}/versions")
-async def upload_version(
+def upload_version(
     document_id: int,
     response: Response,
     file: UploadFile = File(...),
@@ -347,28 +353,32 @@ async def upload_version(
     db: Session = Depends(get_db),
 ):
     document = db.get(Document, document_id)
-    if document is None or document.scope != "campus":
-        raise not_found("文档不存在")
-    use_async = bool(knowledge.settings.redis_url.strip())
-    response.status_code = 202 if use_async else 200
-    return knowledge.ingest_document(
-        actor,
-        db,
-        filename=file.filename or "upload.txt",
-        content=await file.read(),
-        title=document.title,
-        category=document.category,
-        scope="campus",
-        document_id=document_id,
-        publisher=publisher,
-        source_url=source_url,
-        published_at=published_at,
-        effective_at=effective_at,
-        expires_at=expires_at,
-        departments=_loads(departments),
-        grades=_loads(grades),
-        dispatch_async=use_async,
-    )
+    if document is None or document.scope != "campus" or document.status != "active":
+        raise not_found(knowledge._MISSING)
+    require_knowledge_boundary(actor, document)
+    upload_limiter.check(actor, db)
+    with ingestion_slot():
+        content = read_upload(file)
+        use_async = bool(knowledge.settings.redis_url.strip())
+        response.status_code = 202 if use_async else 200
+        return knowledge.ingest_document(
+            actor,
+            db,
+            filename=file.filename or "upload.txt",
+            content=content,
+            title=document.title,
+            category=document.category,
+            scope="campus",
+            document_id=document_id,
+            publisher=publisher,
+            source_url=source_url,
+            published_at=published_at,
+            effective_at=effective_at,
+            expires_at=expires_at,
+            departments=_loads(departments),
+            grades=_loads(grades),
+            dispatch_async=use_async,
+        )
 
 
 @router.get("/versions/{version_id}")
@@ -407,6 +417,10 @@ def patch_version(
 def preview_version(version_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
     version = knowledge.require_campus_version(actor, db, version_id)
     document = db.get(Document, version.document_id)
+    if version.status == "withdrawn":
+        return {"version": knowledge.version_view(version, document), "chunks": []}
+    if version.status not in ("ready", "published"):
+        raise not_found(knowledge._MISSING)
     chunks = db.scalars(
         select(DocumentChunk)
         .where(DocumentChunk.version_id == version.id)
@@ -472,7 +486,7 @@ def list_tasks(
         select(IngestionTask)
         .join(DocumentVersion, DocumentVersion.id == IngestionTask.version_id)
         .join(Document, Document.id == DocumentVersion.document_id)
-        .where(Document.scope == "campus")
+        .where(Document.scope == "campus", Document.school_id == effective_school_id(actor))
     )
     if status:
         stmt = stmt.where(IngestionTask.status == status)
@@ -537,7 +551,10 @@ def list_conversations(
     actor: Actor = Depends(_admin),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Conversation).where(Conversation.scope == "campus", Conversation.deleted_at.is_(None))
+    stmt = select(Conversation).join(User, User.id == Conversation.user_id).where(
+        Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+        func.coalesce(User.school_id, 3442) == effective_school_id(actor),
+    )
     if q:
         stmt = stmt.where(Conversation.title.contains(q))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
@@ -576,8 +593,11 @@ def list_conversations(
 
 @router.get("/messages/{conversation_id}")
 def get_conversation(conversation_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
-    conversation = db.get(Conversation, conversation_id)
-    if conversation is None or conversation.scope != "campus" or conversation.deleted_at is not None:
+    conversation = db.scalar(select(Conversation).join(User, User.id == Conversation.user_id).where(
+        Conversation.id == conversation_id, Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+        func.coalesce(User.school_id, 3442) == effective_school_id(actor),
+    ))
+    if conversation is None:
         raise not_found("会话不存在或不在校园问答范围")
     messages = db.scalars(
         select(Message).where(Message.conversation_id == conversation.id,
@@ -585,11 +605,13 @@ def get_conversation(conversation_id: int, actor: Actor = Depends(_admin), db: S
                               Message.role.in_(("user", "assistant"))).order_by(Message.id)
     ).all()
     detail = []
+    usable = knowledge.resolve_access(actor, db, "campus")["usable_version_ids"]
     for message in messages:
-        view = message_view(db, message)
+        view = message_view(db, message, actor=actor)
         records = db.scalars(
             select(RetrievalRecord)
-            .where(RetrievalRecord.message_id == message.id)
+            .join(DocumentChunk, DocumentChunk.id == RetrievalRecord.chunk_id)
+            .where(RetrievalRecord.message_id == message.id, DocumentChunk.version_id.in_(usable))
             .order_by(RetrievalRecord.rank)
         ).all()
         view["retrieval"] = [
@@ -624,7 +646,9 @@ def list_feedback(
         select(Feedback)
         .join(Message, Message.id == Feedback.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
+        .join(User, User.id == Conversation.user_id)
         .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None),
+               func.coalesce(User.school_id, 3442) == effective_school_id(actor),
                Message.reason_code != "rag_pending", Message.role == "assistant")
     )
     if status:
@@ -645,7 +669,7 @@ def list_feedback(
                 "id": record.id,
                 "message_id": record.message_id,
                 "question": conversation.title if conversation else "",
-                "answer_preview": (message.content or "")[:160] if message else "",
+                "answer_preview": message_view(db, message, actor=actor)["content"][:160] if message else "",
                 "rating": record.rating,
                 "issue_type": record.issue_type,
                 "comment": record.comment,
@@ -667,7 +691,9 @@ def patch_feedback(
     record = db.get(Feedback, feedback_id)
     message = db.get(Message, record.message_id) if record is not None else None
     conversation = db.get(Conversation, message.conversation_id) if message is not None else None
+    owner = db.get(User, conversation.user_id) if conversation is not None else None
     if (record is None or conversation is None or conversation.scope != "campus"
+            or owner is None or (owner.school_id or 3442) != effective_school_id(actor)
             or conversation.deleted_at is not None or message.reason_code == "rag_pending"
             or message.role != "assistant"):
         raise not_found("反馈不存在")

@@ -222,7 +222,6 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
                 by_kind: {
                   ddl_due: 2,
                   class_soon: 1,
-                  community_reply: 0,
                   campus_doc: 0,
                   system: 0,
                 },
@@ -329,7 +328,6 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
           by_kind: {
             ddl_due: 99,
             class_soon: 0,
-            community_reply: 0,
             campus_doc: 0,
             system: 0,
           },
@@ -350,16 +348,15 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
     notif.reset();
   });
 
-  it("caches student recent 50 notifications + unread_count offline, keeps drawer readonly offline, and restarts polling on same-user relogin", async () => {
+  it("caches recent 50 notifications + unread_count offline, keeps drawer readonly offline, and restarts polling on generation switch", async () => {
     freshTestPinia();
     trackTestUserId(1);
-    trackTestUserId(9);
     const auth = useAuth();
     const notif = useNotifications();
-    const db = (await openUserDb(1))!;
     setNavigatorOnline(true);
 
     let unreadSeq = 0;
+    let bootGeneration = 1;
     const fiftyFiveItems = Array.from({ length: 55 }, (_, i) => ({
       id: 100 - i,
       kind: "ddl_due" as const,
@@ -372,24 +369,36 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
       created_at: "2026-11-29T10:00:00Z",
     }));
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/api/v1/auth/login") && init?.method === "POST") {
+      if (url.endsWith("/api/v1/system/bootstrap")) {
         return new Response(
           JSON.stringify({
-            user: {
-              id: 1,
-              username: "stu1",
-              role: "student",
+            auth_mode: "local",
+            workspace_id: "ws-notif-1",
+            generation: bootGeneration,
+            owner_id: 1,
+            is_demo: false,
+            profile: {
               display_name: "Stu 1",
               department: "CS",
               grade: "2023",
+              major: "",
+              graduation_year: null,
+              school_id: 3442,
+              school_name: "重庆文理学院",
             },
+            capabilities: {
+              study: true,
+              govern: true,
+              sync: true,
+              demo_reset: false,
+              desktop_gateway: false,
+            },
+            generation_model: { provider: "mock", model: "mock-extractive-v1" },
+            embedding_model: { provider: "hash", model: "mock-hash-bigram-v1", dimension: 256 },
             csrf_token: `csrf-${unreadSeq}`,
-            demo_mode: false,
-            model_provider: "mock",
-            app_name: "app",
-            school: "cqu",
+            expires_at: "2026-12-16T04:00:00Z",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -402,7 +411,6 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
             by_kind: {
               ddl_due: unreadSeq === 1 ? 6 : 9,
               class_soon: 0,
-              community_reply: 0,
               campus_doc: 0,
               system: 0,
             },
@@ -433,8 +441,14 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url.endsWith("/api/v1/focus/current")) {
-        return new Response(JSON.stringify({ focus: null }), {
+      if (url.endsWith("/api/v1/focus/current") || url.endsWith("/api/v1/focus/sessions/current")) {
+        return new Response(JSON.stringify({ session: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/sync/pull")) {
+        return new Response(JSON.stringify({ items: [], next_cursor: 0, has_more: false }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -445,25 +459,28 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
     await router.push("/design");
     await router.isReady();
 
-    // First login as user 1 (Mount AppShell to verify reactive same-user relogin watcher too)
-    await auth.login("stu1", "pw1");
+    // First bootstrap for workspace gen 1
+    await auth.bootstrap();
     const shellWrap = mount(AppShell, {
       global: { plugins: [router, ElementPlus] },
     });
     await vi.waitFor(() => expect(notif.remoteUnreadCount).toBe(6));
 
     await notif.fetchList({ reset: true });
+    const db = (await openUserDb(1, { workspaceId: "ws-notif-1", generation: 1 }))!;
     const snap = await db.cached_snapshots.get("notifications:recent");
     expect(snap).toBeDefined();
     const cachedData = snap!.data as { items: unknown[]; unread_count: number };
     expect(cachedData.items).toHaveLength(50);
     expect(cachedData.unread_count).toBe(6);
 
-    // Same-user re-login without changing user.id (1 -> 1) MUST restart polling with new authGen & refresh count!
-    await auth.login("stu1", "pw2");
+    // Switching workspace generation (1 -> 2) with same owner_id MUST restart polling with new authGen & refresh count!
+    bootGeneration = 2;
+    await auth.bootstrap();
     await vi.waitFor(() => expect(notif.remoteUnreadCount).toBe(9));
 
-    // Offline student hydrates from notifications:recent and renders readonly cards in drawer
+    // Offline hydrate from notifications:recent and render readonly cards in drawer
+    await notif.fetchList({ reset: true });
     setNavigatorOnline(false);
     notif.items = [];
     notif.remoteUnreadCount = 0;
@@ -484,18 +501,14 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
     const readonlyBtns = document.body.querySelectorAll("button.notif-card.is-readonly");
     expect(readonlyBtns.length).toBeGreaterThan(0);
     expect((readonlyBtns[0] as HTMLButtonElement).disabled).toBe(true);
+    // Ensure retired community_reply tab is not rendered
+    expect(document.body.textContent).not.toContain("社区回复");
 
     shellWrap.unmount();
     drawerWrap.unmount();
     notif.reset();
-
-    // Admin touches ZERO Dexie for notifications
-    setNavigatorOnline(true);
-    const openSpy = vi.spyOn(CampusLocalDB.prototype, "open");
-    const genAdmin = bumpAuthSessionGen();
-    notif.startPolling({ userId: 9, role: "admin", authGen: genAdmin });
-    await notif.fetchList({ reset: true });
-    expect(openSpy).not.toHaveBeenCalled();
+    await CampusLocalDB.delete("campus_local_w_ws-notif-1_g1_u1").catch(() => {});
+    await CampusLocalDB.delete("campus_local_w_ws-notif-1_g2_u1").catch(() => {});
   });
 
   it("renders bell badge, drawer sync shortcut, remote markRead + safe route navigation", async () => {
@@ -566,7 +579,6 @@ describe("notifications store, offline snapshot cache, same-user relogin & deep-
             by_kind: {
               ddl_due: 1,
               class_soon: 0,
-              community_reply: 0,
               campus_doc: 0,
               system: 1,
             },

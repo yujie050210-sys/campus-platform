@@ -5,25 +5,72 @@ export interface User {
   display_name: string;
   department: string;
   grade: string;
+  major?: string;
+  graduation_year?: number | null;
+  school_id?: number;
+  school_name?: string;
 }
 
-export interface MeResponse {
-  user: User;
-  csrf_token: string;
-  demo_mode: boolean;
-  model_provider: string;
-  app_name: string;
-  school: string;
-  /** 仅登录/注册响应带会话到期时间；/auth/me 不返回该字段。 */
-  expires_at?: string;
-  /** M4-A：桌面登录/注册（X-Client-Mode: desktop）返回 12h opaque Bearer Token。 */
+export interface WorkspaceProfile {
+  display_name: string;
+  department: string;
+  grade: string;
+  major: string;
+  graduation_year: number | null;
+  school_id: number;
+  school_name: string;
+}
+
+export interface WorkspaceCapabilities {
+  study: boolean;
+  govern: boolean;
+  sync: boolean;
+  demo_reset: boolean;
+  desktop_gateway: boolean;
+}
+
+export interface WorkspaceGenerationModel {
+  provider: string;
+  model: string;
+}
+
+export interface WorkspaceEmbeddingModel {
+  provider: string;
+  model: string;
+  dimension: number;
+}
+
+/** POST /api/v1/system/session 票据兑换响应。 */
+export interface SystemSessionResponse {
+  workspace_id: string;
+  generation: number;
+  csrf_token?: string;
+  expires_at: string;
   session_token?: string;
 }
 
-/** GET /auth/config：未登录首屏可读的最小公开配置（非敏感白名单）。 */
-export interface ConfigResponse {
-  demo_mode: boolean;
-  model_provider: string;
+/** GET /api/v1/system/bootstrap 工作区启动引导响应。 */
+export interface SystemBootstrapResponse {
+  auth_mode: "local";
+  workspace_id: string;
+  generation: number;
+  owner_id: number;
+  is_demo: boolean;
+  profile: WorkspaceProfile;
+  capabilities: WorkspaceCapabilities;
+  generation_model: WorkspaceGenerationModel;
+  embedding_model: WorkspaceEmbeddingModel;
+  csrf_token?: string;
+  expires_at: string;
+}
+
+/** POST /api/v1/system/demo/reset 示例库重置响应。 */
+export interface DemoResetResponse {
+  ok: boolean;
+  workspace_id: string;
+  generation: number;
+  is_demo: boolean;
+  replayed: boolean;
 }
 
 export interface Task {
@@ -481,13 +528,6 @@ export interface FeedCheckinRetractResponse {
   ok?: boolean;
   retracted?: boolean;
   message?: ChatMessage;
-}
-
-export interface FocusHeartbeatResponse {
-  ok?: boolean;
-  focus_online?: number | null;
-  degraded?: boolean;
-  revoked?: boolean;
 }
 
 export interface AdminOverview {
@@ -1086,38 +1126,31 @@ export interface CachedUserProfile {
   department: string;
   grade: string;
   expired: boolean;
-  /** M4-A P1-01：桌面端当前会话 Token 的非敏感 SHA-256 摘要，仅用于冷启动指纹一致性比对（严禁存明文）。 */
+  workspace_id?: string;
+  generation?: number;
+  is_demo?: boolean;
+  major?: string;
+  graduation_year?: number | null;
+  school_id?: number;
+  school_name?: string;
+  /** M4-A P1-01：历史兼容字段（首版桌面原生认证桥关闭，不再持久化明文令牌）。 */
   token_fingerprint?: string;
 }
 
 /* ---------- M3-B Settings, Calendar & Notifications Types ---------- */
-
-export interface SchoolItem {
-  id: number;
-  name: string;
-  province: string;
-  city: string;
-  has_campus_kb: boolean;
-}
-
-export interface SchoolListResponse {
-  items: SchoolItem[];
-}
-
-export type TargetTrackValue = "" | "kaoyan" | "competition" | "cert";
 
 export interface SettingsProfile {
   username: string;
   display_name: string;
   department: string;
   grade: string;
-  role: "student" | "admin";
+  role?: "student" | "admin";
   school_id: number | null;
   school_name: string | null;
   major: string;
   graduation_year: number | null;
-  school_verified_type: string;
-  target_track: TargetTrackValue;
+  school_verified_type?: string;
+  target_track?: string;
 }
 
 export interface SettingsProfilePatch {
@@ -1126,8 +1159,6 @@ export interface SettingsProfilePatch {
   grade?: string;
   major?: string;
   graduation_year?: number | null;
-  target_track?: TargetTrackValue;
-  school_id?: number;
 }
 
 export interface PreferencePeriod {
@@ -1199,19 +1230,6 @@ export interface LlmTestResponse {
   code?: string;
 }
 
-export interface AuthSessionItem {
-  id: number;
-  user_agent: string;
-  ip_hint: string;
-  created_at: string;
-  expires_at: string;
-  is_current: boolean;
-}
-
-export interface AuthSessionsResponse {
-  items: AuthSessionItem[];
-}
-
 export interface AcademicCalendarCurrentResponse {
   term: string | null;
   today: string;
@@ -1226,7 +1244,6 @@ export interface AcademicCalendarCurrentResponse {
 export type NotificationKind =
   | "ddl_due"
   | "class_soon"
-  | "community_reply"
   | "campus_doc"
   | "system";
 

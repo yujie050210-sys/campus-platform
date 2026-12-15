@@ -32,7 +32,7 @@ describe("M4-A LibraryReaderPage.desktop & PdfHighlightViewer (V7 desktop Bearer
     vi.restoreAllMocks();
   });
 
-  it("derives desktop absolute PDF file URL, passes withCredentials:false + Bearer header + D10 flags, and triggers unauthorized on 401", async () => {
+  it("derives desktop absolute PDF file URL, passes withCredentials:false + zero JS Bearer + D10 flags, and triggers unauthorized on 401", async () => {
     resetDesktopClientStateForTests({
       desktopMode: true,
       frontendBuildOrigin: "https://api.campus.edu",
@@ -75,7 +75,8 @@ describe("M4-A LibraryReaderPage.desktop & PdfHighlightViewer (V7 desktop Bearer
     const params = getDocumentMock.mock.calls[0][0];
     expect(params.url).toBe("https://api.campus.edu/api/v1/library/42/file?version=9");
     expect(params.withCredentials).toBe(false);
-    expect(params.httpHeaders).toEqual({ Authorization: "Bearer pdf-bearer-token" });
+    // Golf §2：首版原生认证桥关闭，JS 不向 pdf.js 注入明文 Bearer 头
+    expect(params.httpHeaders).toBeUndefined();
     // M3-D D10 security params remain intact
     expect(params.isEvalSupported).toBe(false);
     expect(params.enableXfa).toBe(false);

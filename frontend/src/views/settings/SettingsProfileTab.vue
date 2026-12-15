@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { fetchProfile, fetchSchools, patchProfile } from "../../api/settings";
-import type { SchoolItem, SettingsProfile, SettingsProfilePatch, TargetTrackValue } from "../../api/types";
+import { fetchProfile, patchProfile } from "../../api/settings";
+import type { SettingsProfile, SettingsProfilePatch } from "../../api/types";
 import {
   getActiveLocalDb,
   getActiveOfflineUserId,
@@ -27,25 +27,14 @@ const loading = ref(true);
 const saving = ref(false);
 const offlineReadOnly = ref(false);
 
-const username = ref(auth.user?.username ?? "");
 const displayName = ref(auth.user?.display_name ?? "");
 const department = ref(auth.user?.department ?? "");
 const grade = ref(auth.user?.grade ?? "");
-const major = ref("");
-const graduationYear = ref("");
-const targetTrack = ref<TargetTrackValue>("");
-const schoolId = ref<number | null>(null);
-const schoolName = ref<string | null>(null);
-const schoolVerifiedType = ref("");
-const schoolVerifiedLabel = computed(() => {
-  if (schoolVerifiedType.value === "official") return "官方认证（official）";
-  if (schoolVerifiedType.value === "self_selected") return "自主选择（self_selected）";
-  return schoolVerifiedType.value || "未提供认证信息";
-});
-
-const schoolQuery = ref("");
-const schools = ref<SchoolItem[]>([]);
-const schoolLoading = ref(false);
+const major = ref(auth.profile?.major ?? auth.user?.major ?? "");
+const graduationYear = ref(
+  auth.profile?.graduation_year != null ? String(auth.profile.graduation_year) : "",
+);
+const schoolName = ref<string | null>(auth.profile?.school_name ?? auth.school ?? null);
 
 let unmounted = false;
 onBeforeUnmount(() => {
@@ -53,38 +42,12 @@ onBeforeUnmount(() => {
 });
 
 function applyProfile(profile: SettingsProfile) {
-  username.value = profile.username;
   displayName.value = profile.display_name;
   department.value = profile.department;
   grade.value = profile.grade;
   major.value = profile.major || "";
   graduationYear.value = profile.graduation_year != null ? String(profile.graduation_year) : "";
-  targetTrack.value = profile.target_track ?? "";
-  schoolId.value = profile.school_id;
-  schoolName.value = profile.school_name;
-  schoolVerifiedType.value = profile.school_verified_type || "";
-}
-
-async function searchSchools() {
-  if (auth.isAdmin || !isEffectiveOnline()) return;
-  const gen = getAuthSessionGen();
-  schoolLoading.value = true;
-  try {
-    const res = await fetchSchools(schoolQuery.value.trim(), 20);
-    if (unmounted || getAuthSessionGen() !== gen) return;
-    schools.value = res.items;
-  } catch {
-    /* ignore transient search error */
-  } finally {
-    if (!unmounted && getAuthSessionGen() === gen) {
-      schoolLoading.value = false;
-    }
-  }
-}
-
-function selectSchool(school: SchoolItem) {
-  schoolId.value = school.id;
-  schoolName.value = school.name;
+  schoolName.value = profile.school_name || auth.school || null;
 }
 
 async function loadProfile() {
@@ -92,8 +55,7 @@ async function loadProfile() {
   offlineReadOnly.value = false;
   const gen = getAuthSessionGen();
   const uid = auth.user?.id ?? null;
-  const isStudent = auth.user?.role === "student";
-  const db = isStudent ? getActiveLocalDb() : null;
+  const db = getActiveLocalDb();
   const epoch = getRuntimeAuthEpoch();
 
   try {
@@ -103,7 +65,6 @@ async function loadProfile() {
         if (unmounted || getAuthSessionGen() !== gen) return;
         applyProfile(profile);
         if (
-          isStudent &&
           uid != null &&
           db &&
           getActiveLocalDb() === db &&
@@ -122,8 +83,8 @@ async function loadProfile() {
       }
     }
 
-    // Student offline fallback: read cached snapshot read-only
-    if (isStudent && db && getActiveOfflineUserId() === uid) {
+    // Offline fallback: read cached snapshot read-only
+    if (db && getActiveOfflineUserId() === uid) {
       offlineReadOnly.value = true;
       const snap = await getSnapshot<SettingsProfile>(db, PROFILE_SNAPSHOT_KEY).catch(() => null);
       if (unmounted || getAuthSessionGen() !== gen) return;
@@ -160,27 +121,18 @@ async function save() {
     parsedGradYear = n;
   }
 
-  const patch: SettingsProfilePatch = auth.isAdmin
-    ? {
-        display_name: cleanName,
-        department: department.value.trim(),
-      }
-    : {
-        display_name: cleanName,
-        department: department.value.trim(),
-        grade: grade.value.trim(),
-        major: major.value.trim(),
-        graduation_year: parsedGradYear,
-        target_track: targetTrack.value,
-      };
-  if (!auth.isAdmin && schoolId.value != null && Number.isInteger(schoolId.value)) {
-    patch.school_id = schoolId.value;
-  }
+  // Golf §3 白名单：仅发送 display_name/department/grade/major/graduation_year
+  const patch: SettingsProfilePatch = {
+    display_name: cleanName,
+    department: department.value.trim(),
+    grade: grade.value.trim(),
+    major: major.value.trim(),
+    graduation_year: parsedGradYear,
+  };
 
   const gen = getAuthSessionGen();
   const uid = auth.user?.id ?? null;
-  const isStudent = auth.user?.role === "student";
-  const db = isStudent ? getActiveLocalDb() : null;
+  const db = getActiveLocalDb();
   const epoch = getRuntimeAuthEpoch();
 
   saving.value = true;
@@ -188,16 +140,8 @@ async function save() {
     const updated = await patchProfile(patch);
     if (unmounted || getAuthSessionGen() !== gen) return;
     applyProfile(updated);
-    if (auth.user) {
-      auth.user = {
-        ...auth.user,
-        display_name: updated.display_name,
-        department: updated.department,
-        grade: updated.grade,
-      };
-    }
+    auth.applyProfileUpdate(updated);
     if (
-      isStudent &&
       uid != null &&
       db &&
       getActiveLocalDb() === db &&
@@ -219,9 +163,6 @@ async function save() {
 
 onMounted(() => {
   void loadProfile();
-  if (!auth.isAdmin && isEffectiveOnline()) {
-    void searchSchools();
-  }
 });
 </script>
 
@@ -229,14 +170,14 @@ onMounted(() => {
   <section class="card settings-card">
     <header class="row-between">
       <div>
-        <h2 class="tagline">个人资料与所属学校</h2>
-        <p class="caption">用于个性化课表校历匹配、毕业自查条件与赛道建议。</p>
+        <h2 class="tagline">本地画像与学籍信息</h2>
+        <p class="caption">院系与年级用于匹配适用校规版本与毕业自查条件；学校由当前实例配置决定。</p>
       </div>
-      <span class="tag tag-blue">{{ auth.isAdmin ? "管理员" : "学生" }}</span>
+      <span class="tag tag-blue">{{ auth.isDemo ? "示例工作区" : "本机工作区" }}</span>
     </header>
 
     <p v-if="offlineReadOnly || !online" class="notif-banner" role="status">
-      离线模式：个人资料仅支持只读查看，联网后可编辑并同步学校。
+      离线模式：个人资料仅支持只读查看，联网后可编辑保存。
     </p>
 
     <p v-if="loading" class="caption">正在加载个人资料…</p>
@@ -244,12 +185,8 @@ onMounted(() => {
     <form v-else class="form-grid" @submit.prevent="save">
       <div class="settings-grid-2">
         <label class="field">
-          <span>账号</span>
-          <input :value="username" class="input" type="text" disabled />
-        </label>
-        <label class="field">
-          <span>学校认证类型</span>
-          <input :value="schoolVerifiedLabel" class="input" type="text" readonly />
+          <span>所属学校（实例配置）</span>
+          <input :value="schoolName || auth.school" class="input" type="text" readonly />
         </label>
         <label class="field">
           <span>显示名称</span>
@@ -271,17 +208,18 @@ onMounted(() => {
             :disabled="!online || offlineReadOnly"
           />
         </label>
-        <label v-if="!auth.isAdmin" class="field">
+        <label class="field">
           <span>年级</span>
           <input
             v-model="grade"
             class="input"
             type="text"
             maxlength="16"
+            placeholder="例如 2023级"
             :disabled="!online || offlineReadOnly"
           />
         </label>
-        <label v-if="!auth.isAdmin" class="field">
+        <label class="field">
           <span>专业</span>
           <input
             v-model="major"
@@ -291,7 +229,7 @@ onMounted(() => {
             :disabled="!online || offlineReadOnly"
           />
         </label>
-        <label v-if="!auth.isAdmin" class="field">
+        <label class="field">
           <span>预计毕业年份</span>
           <input
             v-model="graduationYear"
@@ -303,55 +241,6 @@ onMounted(() => {
             :disabled="!online || offlineReadOnly"
           />
         </label>
-      </div>
-
-      <label v-if="!auth.isAdmin" class="field">
-        <span>目标成长赛道</span>
-        <select
-          v-model="targetTrack"
-          class="input"
-          :disabled="!online || offlineReadOnly"
-        >
-          <option value="">暂未选定</option>
-          <option value="kaoyan">考研升学</option>
-          <option value="competition">学科竞赛</option>
-          <option value="cert">证书考证</option>
-        </select>
-      </label>
-
-      <div class="field">
-        <span>所属高校（当前：{{ schoolName || "未绑定学校" }}）</span>
-        <template v-if="!auth.isAdmin">
-          <div class="row">
-            <input
-              v-model="schoolQuery"
-              class="input"
-              type="text"
-              placeholder="输入学校名称关键字搜索"
-              :disabled="!online || offlineReadOnly"
-            />
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              :disabled="!online || offlineReadOnly || schoolLoading"
-              @click="searchSchools"
-            >
-              {{ schoolLoading ? "搜索中…" : "搜索学校" }}
-            </button>
-          </div>
-          <div v-if="schools.length > 0 && online && !offlineReadOnly" class="school-picker">
-            <button
-              v-for="item in schools"
-              :key="item.id"
-              type="button"
-              class="notif-tab"
-              :class="{ 'is-active': schoolId === item.id }"
-              @click="selectSchool(item)"
-            >
-              {{ item.name }}（{{ item.city }}）
-            </button>
-          </div>
-        </template>
       </div>
 
       <div class="row">
@@ -366,12 +255,3 @@ onMounted(() => {
     </form>
   </section>
 </template>
-
-<style scoped>
-.school-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-</style>

@@ -17,7 +17,7 @@ describe("M4-A ImportDialog.desktop (V7 authenticated Blob template download)", 
     vi.restoreAllMocks();
   });
 
-  it("intercepts template download click on desktop and fetches authenticated Blob via apiOrigin + Bearer + credentials:omit", async () => {
+  it("intercepts template download click on desktop and fetches Blob via apiOrigin + credentials:omit + redirect:error + zero JS Bearer", async () => {
     setActivePinia(createPinia());
     resetDesktopClientStateForTests({
       desktopMode: true,
@@ -76,9 +76,8 @@ describe("M4-A ImportDialog.desktop (V7 authenticated Blob template download)", 
     expect(url).toBe("https://api.campus.edu/api/v1/academics/templates/schedule");
     expect((init as RequestInit).credentials).toBe("omit");
     expect((init as RequestInit).redirect).toBe("error");
-    expect(((init as RequestInit).headers as Record<string, string>).Authorization).toBe(
-      "Bearer tpl-bearer",
-    );
+    // Golf §2：首版原生认证桥关闭，JS 不附带明文 Bearer 头
+    expect(((init as RequestInit).headers as Record<string, string>).Authorization).toBeUndefined();
     expect(createObjUrl).toHaveBeenCalled();
     expect(revokeObjUrl).toHaveBeenCalled();
 

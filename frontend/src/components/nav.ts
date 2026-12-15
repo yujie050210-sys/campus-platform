@@ -4,9 +4,7 @@ import {
   CalendarCheck2,
   CalendarDays,
   ListChecks,
-  MessagesSquare,
   Sparkles,
-  Target,
 } from "lucide-vue-next";
 
 export type NavItem = {
@@ -48,14 +46,6 @@ export const studentNavGroups: { label: string; en: string; items: NavItem[] }[]
       },
       { label: "知识库", to: "/library", icon: BookOpen, matchPrefixes: ["/library"] },
       { label: "AI 助手", to: "/assistant", icon: Sparkles, matchPrefixes: ["/assistant"] },
-    ],
-  },
-  {
-    label: "我的",
-    en: "MINE",
-    items: [
-      { label: "成长赛道", to: "/track", icon: Target, matchPrefixes: ["/track"] },
-      { label: "学习社区", to: "/community", icon: MessagesSquare, matchPrefixes: ["/community"] },
     ],
   },
 ];

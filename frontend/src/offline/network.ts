@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { getActiveApiOrigin, isDesktopTransportActive } from "../api/client";
+import { ApiError, getActiveApiOrigin, isDesktopTransportActive } from "../api/client";
 import type { CachedUserProfile, User } from "../api/types";
 
 export const LAST_USER_STORAGE_KEY = "campus.offline.last_user";
@@ -10,9 +10,7 @@ const AUTH_FETCH_RAW_SYMBOL = Symbol.for("campus.offline.authFetchRaw");
 const AUTH_FETCH_OWNER_SYMBOL = Symbol.for("campus.offline.authFetchOwner");
 const MODULE_GUARD_OWNER = Symbol("campus.offline.authFetchGuardOwner");
 const AUTH_ABORT_EXCLUDED_PATHS = new Set([
-  "/api/v1/auth/config",
-  "/api/v1/auth/login",
-  "/api/v1/auth/register",
+  "/api/v1/system/session",
 ]);
 
 export class SessionStaleAbortError extends Error {
@@ -24,23 +22,15 @@ export class SessionStaleAbortError extends Error {
   }
 }
 
-export class AuthFormUnauthorizedError extends Error {
-  readonly code: string;
-  readonly status = 401;
-  readonly requestId: string;
-  readonly detail: Record<string, unknown>;
-
+export class AuthFormUnauthorizedError extends ApiError {
   constructor(
     code = "REQUEST_FAILED",
     message = "请求失败（401）",
     requestId = "",
     detail: Record<string, unknown> = {},
   ) {
-    super(message);
+    super(code, message, 401, requestId, detail);
     this.name = "ApiError";
-    this.code = code;
-    this.requestId = requestId;
-    this.detail = detail;
   }
 }
 
@@ -461,6 +451,27 @@ export function readLastUser(): CachedUserProfile | null {
       grade: typeof parsed.grade === "string" ? parsed.grade : "",
       expired: parsed.expired === true,
     };
+    if (typeof parsed.workspace_id === "string" && parsed.workspace_id.trim()) {
+      profile.workspace_id = parsed.workspace_id.trim();
+    }
+    if (typeof parsed.generation === "number" && Number.isInteger(parsed.generation) && parsed.generation > 0) {
+      profile.generation = parsed.generation;
+    }
+    if (typeof parsed.is_demo === "boolean") {
+      profile.is_demo = parsed.is_demo;
+    }
+    if (typeof parsed.major === "string") {
+      profile.major = parsed.major;
+    }
+    if (typeof parsed.graduation_year === "number" || parsed.graduation_year === null) {
+      profile.graduation_year = parsed.graduation_year;
+    }
+    if (typeof parsed.school_id === "number") {
+      profile.school_id = parsed.school_id;
+    }
+    if (typeof parsed.school_name === "string") {
+      profile.school_name = parsed.school_name;
+    }
     if (typeof parsed.token_fingerprint === "string" && SHA256_HEX_RE.test(parsed.token_fingerprint)) {
       profile.token_fingerprint = parsed.token_fingerprint;
     }
@@ -470,7 +481,13 @@ export function readLastUser(): CachedUserProfile | null {
   }
 }
 
-export function saveLastUser(user: User, expired = false, tokenFingerprint?: string): void {
+export function saveLastUser(
+  user: User,
+  expired = false,
+  workspaceOrFingerprint?:
+    | string
+    | { workspace_id?: string; generation?: number; is_demo?: boolean; token_fingerprint?: string },
+): void {
   if (!user || typeof user.id !== "number") return;
   try {
     const profile: CachedUserProfile = {
@@ -482,8 +499,35 @@ export function saveLastUser(user: User, expired = false, tokenFingerprint?: str
       grade: user.grade || "",
       expired: Boolean(expired),
     };
-    if (typeof tokenFingerprint === "string" && SHA256_HEX_RE.test(tokenFingerprint)) {
-      profile.token_fingerprint = tokenFingerprint;
+    if (typeof user.major === "string") profile.major = user.major;
+    if (user.graduation_year !== undefined) profile.graduation_year = user.graduation_year;
+    if (typeof user.school_id === "number") profile.school_id = user.school_id;
+    if (typeof user.school_name === "string") profile.school_name = user.school_name;
+
+    if (typeof workspaceOrFingerprint === "string") {
+      if (SHA256_HEX_RE.test(workspaceOrFingerprint)) {
+        profile.token_fingerprint = workspaceOrFingerprint;
+      }
+    } else if (workspaceOrFingerprint && typeof workspaceOrFingerprint === "object") {
+      if (typeof workspaceOrFingerprint.workspace_id === "string" && workspaceOrFingerprint.workspace_id.trim()) {
+        profile.workspace_id = workspaceOrFingerprint.workspace_id.trim();
+      }
+      if (
+        typeof workspaceOrFingerprint.generation === "number" &&
+        Number.isInteger(workspaceOrFingerprint.generation) &&
+        workspaceOrFingerprint.generation > 0
+      ) {
+        profile.generation = workspaceOrFingerprint.generation;
+      }
+      if (typeof workspaceOrFingerprint.is_demo === "boolean") {
+        profile.is_demo = workspaceOrFingerprint.is_demo;
+      }
+      if (
+        typeof workspaceOrFingerprint.token_fingerprint === "string" &&
+        SHA256_HEX_RE.test(workspaceOrFingerprint.token_fingerprint)
+      ) {
+        profile.token_fingerprint = workspaceOrFingerprint.token_fingerprint;
+      }
     }
     localStorage.setItem(LAST_USER_STORAGE_KEY, JSON.stringify(profile));
   } catch {

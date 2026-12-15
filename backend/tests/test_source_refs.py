@@ -86,6 +86,7 @@ def _make_version(
     document = Document(
         title="合成来源资料",
         scope=scope,
+        school_id=3442 if scope == "campus" else None,
         owner_id=user.id if scope == "personal" else None,
         status=document_status,
     )
@@ -443,7 +444,7 @@ def test_c8_campus_source_can_be_read_by_another_student(
 
     assert response.status_code == 200, response.text
     projection = response.json()
-    assert projection["source_id"] == version.id
+    assert projection["source_id"] == (version.id if version_status == "published" else None)
     assert projection["scope"] == "campus"
     expected = {
         "published": (True, None),

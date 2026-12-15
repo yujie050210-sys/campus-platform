@@ -45,7 +45,7 @@ export interface WeekInfo {
 
 export interface PreferencesSessionContext {
   userId: number;
-  role: "student" | "admin";
+  role?: "student" | "admin";
   authGen: number;
   offlineOnly?: boolean;
 }
@@ -250,16 +250,17 @@ export const usePreferences = defineStore("preferences", () => {
   async function hydrate(ctx: PreferencesSessionContext): Promise<void> {
     if (getAuthSessionGen() !== ctx.authGen) return;
     ownerUserId.value = ctx.userId;
-    ownerRole.value = ctx.role;
+    ownerRole.value = ctx.role ?? "student";
     loading.value = true;
 
-    const capturedDb = ctx.role === "student" ? getActiveLocalDb() : null;
+    const activeDbNow = getActiveLocalDb();
+    const capturedDb =
+      activeDbNow && getActiveOfflineUserId() === ctx.userId ? activeDbNow : null;
     const capturedEpoch = getRuntimeAuthEpoch();
 
     try {
-      // Students hydrate cached local preferences + calendar snapshot first
+      // Hydrate cached local preferences + calendar snapshot first
       if (
-        ctx.role === "student" &&
         capturedDb &&
         getActiveOfflineUserId() === ctx.userId
       ) {
@@ -297,7 +298,6 @@ export const usePreferences = defineStore("preferences", () => {
         applyAppearanceFromPrefs(prefs.value);
         loaded.value = true;
         if (
-          ctx.role === "student" &&
           capturedDb &&
           getActiveLocalDb() === capturedDb &&
           getActiveOfflineUserId() === ctx.userId &&
@@ -317,7 +317,6 @@ export const usePreferences = defineStore("preferences", () => {
       if (calRes.status === "fulfilled" && isValidCalendarResponse(calRes.value)) {
         calendar.value = calRes.value;
         if (
-          ctx.role === "student" &&
           capturedDb &&
           getActiveLocalDb() === capturedDb &&
           getActiveOfflineUserId() === ctx.userId &&
@@ -346,10 +345,10 @@ export const usePreferences = defineStore("preferences", () => {
    */
   async function refreshFromLocal(ctx: {
     userId: number;
-    role: "student" | "admin";
+    role?: "student" | "admin";
     authGen: number;
   }): Promise<void> {
-    if (ctx.role !== "student" || !isSameContext(ctx)) return;
+    if (!isSameContext(ctx)) return;
     const db = getActiveLocalDb();
     if (!db || getActiveOfflineUserId() !== ctx.userId) return;
     const [localPref, localCalSnap] = await Promise.all([
@@ -370,18 +369,19 @@ export const usePreferences = defineStore("preferences", () => {
   }
 
   async function refreshCalendar(
-    ctx: { userId: number; role: "student" | "admin"; authGen: number },
+    ctx: { userId: number; role?: "student" | "admin"; authGen: number },
     term?: string,
   ): Promise<void> {
     if (!isEffectiveOnline() || !isSameContext(ctx)) return;
-    const capturedDb = ctx.role === "student" ? getActiveLocalDb() : null;
+    const activeDbNow = getActiveLocalDb();
+    const capturedDb =
+      activeDbNow && getActiveOfflineUserId() === ctx.userId ? activeDbNow : null;
     const capturedEpoch = getRuntimeAuthEpoch();
     try {
       const cal = await fetchCalendarCurrent(term);
       if (!isSameContext(ctx) || !isValidCalendarResponse(cal)) return;
       calendar.value = cal;
       if (
-        ctx.role === "student" &&
         capturedDb &&
         getActiveLocalDb() === capturedDb &&
         getActiveOfflineUserId() === ctx.userId &&
@@ -402,23 +402,27 @@ export const usePreferences = defineStore("preferences", () => {
 
   async function updatePreferences(
     patch: UserPreferencesPatch,
-    ctx: { userId: number; role: "student" | "admin"; authGen: number },
+    ctx: { userId: number; role?: "student" | "admin"; authGen: number },
   ): Promise<{ saved: "online" | "offline" | "stale" }> {
     if (getAuthSessionGen() !== ctx.authGen) return { saved: "stale" };
     ownerUserId.value = ctx.userId;
-    ownerRole.value = ctx.role;
+    ownerRole.value = ctx.role ?? "student";
 
-    const capturedDb = ctx.role === "student" ? getActiveLocalDb() : null;
+    const activeDbNow = getActiveLocalDb();
+    const capturedDb =
+      activeDbNow && getActiveOfflineUserId() === ctx.userId ? activeDbNow : null;
     const capturedEpoch = getRuntimeAuthEpoch();
 
-    const contextIsCurrent = () => isSameContext(ctx) && (ctx.role !== "student" || (
-      capturedDb !== null && getActiveLocalDb() === capturedDb &&
-      getActiveOfflineUserId() === ctx.userId && getRuntimeAuthEpoch() === capturedEpoch
-    ));
+    const contextIsCurrent = () =>
+      isSameContext(ctx) &&
+      (capturedDb === null ||
+        (getActiveLocalDb() === capturedDb &&
+          getActiveOfflineUserId() === ctx.userId &&
+          getRuntimeAuthEpoch() === capturedEpoch));
     let pendingRemains = false;
     let queuedPatch = patch;
     if (!contextIsCurrent()) return { saved: "stale" };
-    if (ctx.role === "student" && capturedDb && isEffectiveOnline()) {
+    if (capturedDb && isEffectiveOnline()) {
       const local = await getPreferencesLocal(capturedDb);
       if (!contextIsCurrent()) return { saved: "stale" };
       if (local && local.local_pending > 0) {
@@ -458,7 +462,6 @@ export const usePreferences = defineStore("preferences", () => {
         loaded.value = true;
 
         if (
-          ctx.role === "student" &&
           capturedDb &&
           getActiveLocalDb() === capturedDb &&
           getActiveOfflineUserId() === ctx.userId &&
@@ -480,15 +483,11 @@ export const usePreferences = defineStore("preferences", () => {
         if (isSessionStaleError(err) || !contextIsCurrent()) {
           return { saved: "stale" };
         }
-        if (ctx.role !== "student" || !isNetworkError(err)) {
+        if (!capturedDb || !isNetworkError(err)) {
           throw err;
         }
-        // Student network failure seamlessly falls through to local outbox path
+        // Network failure seamlessly falls through to local outbox path
       }
-    }
-
-    if (ctx.role !== "student") {
-      throw new Error("管理端偏好设置需要联网保存");
     }
 
     if (
