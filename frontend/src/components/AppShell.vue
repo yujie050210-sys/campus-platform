@@ -2,9 +2,9 @@
 /**
  * A 版暖屿悬浮壳：左图标栏（今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置）
  * + 中部主工作区 + 右栏（本地画像 / 下节课或最近阅读 / 专注环 / 资料更新，窄屏收进抽屉）。
- * 初版不做位移动效与液态玻璃模糊，预留 CSS 变量便于后续演进。
+ * 液态玻璃只放在壳层（磨砂板 + 指针描边 + 边缘折射带 + 指针光斑），正文与课表保持实底。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   Command,
@@ -43,6 +43,7 @@ import WorkspaceSubnav from "./WorkspaceSubnav.vue";
 import RightRailPanel from "./RightRailPanel.vue";
 import ProfileDrawer from "./ProfileDrawer.vue";
 import { isNavItemActive, PRIMARY_RAIL_ITEMS, type NavItem } from "./nav";
+import { usePointerGlow } from "../composables/usePointerGlow";
 
 const auth = useAuth();
 const focus = useFocus();
@@ -62,6 +63,22 @@ const timetable = ref<AcademicTimetableResponse | null>(null);
 const scroller = ref<HTMLElement | null>(null);
 const profileOpen = ref(false);
 const railDrawerOpen = ref(false);
+const windowEl = ref<HTMLElement | null>(null);
+const rimEl = ref<HTMLElement | null>(null);
+const glowEl = ref<HTMLElement | null>(null);
+const railNavEl = ref<HTMLElement | null>(null);
+const railLensEl = ref<HTMLElement | null>(null);
+/**
+ * /focus 是 100vh 的暗色页（6px 位移会在底边露出页面底色），阅读页窄屏有 position: fixed 的底部面板
+ * （页面根做 transform 时它会以页面为参照定位）：这两页只做 opacity。
+ */
+const pageTransition = computed(() =>
+  route.name === "focus" || route.name === "library-doc" ? "m-page-flat" : "m-page",
+);
+/** 旧页是否正在淡出：淡出期间不回顶（否则旧页会先跳到顶部再消失），等新页进场再回顶。 */
+const pageLeaving = ref(false);
+
+usePointerGlow(windowEl, rimEl, glowEl);
 
 const isImmersive = computed(() => Boolean(route.meta.immersive));
 const showRightRail = computed(() => Boolean(auth.user) && !isImmersive.value);
@@ -136,6 +153,46 @@ let clockTimer = 0;
 
 function isRailActive(item: NavItem): boolean {
   return isNavItemActive(item, route.path);
+}
+
+/**
+ * 左栏滑块：位置取自当前激活项（只过渡 translate，200ms --ease-standard）。
+ * 设置项在底部，不在主导航里：主导航无激活项时滑块隐藏。
+ * 尺寸不参与过渡，只在数值变化时直接写一次。
+ */
+let lensW = 0;
+let lensH = 0;
+function placeRailLens() {
+  const nav = railNavEl.value;
+  const lens = railLensEl.value;
+  if (!nav || !lens) return;
+  const active = nav.querySelector<HTMLElement>(".icon-rail__item.is-active");
+  if (!active) {
+    lens.style.opacity = "0";
+    return;
+  }
+  const navRect = nav.getBoundingClientRect();
+  const rect = active.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  lens.style.opacity = "1";
+  if (rect.width !== lensW || rect.height !== lensH) {
+    lensW = rect.width;
+    lensH = rect.height;
+    lens.style.width = `${lensW}px`;
+    lens.style.height = `${lensH}px`;
+  }
+  lens.style.transform = `translate(${Math.round(rect.left - navRect.left)}px, ${Math.round(rect.top - navRect.top)}px)`;
+}
+
+/** 新页进场：先把滚动条回顶，再把焦点交给新页标题。 */
+function onPageEnter() {
+  if (scroller.value) scroller.value.scrollTop = 0;
+  if (document.querySelector(".el-overlay")) return;
+  const main = document.querySelector<HTMLElement>(".main");
+  if (!main) return;
+  const target = main.querySelector<HTMLElement>("h1[data-page-title]") ?? main;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
 
 function go(path: string) {
@@ -246,9 +303,20 @@ watch(
   () => route.path,
   () => {
     railDrawerOpen.value = false;
-    if (scroller.value) scroller.value.scrollTop = 0;
+    // 换页时旧页正在淡出，等新页进场再回顶；同组件换参数（没有转场）时直接回顶。
+    void nextTick(() => {
+      if (!pageLeaving.value && scroller.value) scroller.value.scrollTop = 0;
+    });
     if (auth.user && !isImmersive.value) void loadSideData();
   },
+);
+
+watch(
+  () => [route.path, isImmersive.value] as const,
+  () => {
+    void nextTick(placeRailLens);
+  },
+  { immediate: true },
 );
 
 watch(
@@ -274,6 +342,13 @@ onBeforeUnmount(() => {
 
 onMounted(async () => {
   clockTimer = window.setInterval(() => (now.value = new Date()), 20000);
+  // 首次定位不滑：先关掉过渡，放到位置后再打开。
+  const lens = railLensEl.value;
+  if (lens) lens.style.transition = "none";
+  placeRailLens();
+  void nextTick(() => {
+    if (lens) lens.style.transition = "";
+  });
   await loadSideData();
   if (auth.user) {
     await focus.refresh();
@@ -284,20 +359,31 @@ onMounted(async () => {
 
 <template>
   <div class="shell" :class="{ 'shell--immersive': isImmersive }">
-    <div class="app-window" :class="{ 'app-window--no-rail': !showRightRail }">
+    <div
+      ref="windowEl"
+      class="app-window"
+      :class="{ 'app-window--no-rail': !showRightRail }"
+    >
+      <!-- 液态玻璃的三个无子节点叶子：指针描边 / 边缘折射带 / 指针光斑（样式在 v4.css） -->
+      <div v-if="!isImmersive" ref="rimEl" class="app-window__rim" aria-hidden="true" />
+      <div v-if="!isImmersive" class="app-window__edge" aria-hidden="true" />
+      <div v-if="!isImmersive" ref="glowEl" class="app-window__glow" aria-hidden="true" />
+
       <!-- 左图标栏：今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置 -->
       <aside v-if="!isImmersive" class="icon-rail" aria-label="主导航" data-testid="primary-icon-rail">
         <RouterLink class="icon-rail__logo" to="/today" aria-label="返回今日">
           <GraduationCap :size="22" />
         </RouterLink>
 
-        <nav class="icon-rail__nav">
+        <nav ref="railNavEl" class="icon-rail__nav">
+          <span ref="railLensEl" class="icon-rail__lens" aria-hidden="true" />
           <RouterLink
             v-for="item in PRIMARY_RAIL_ITEMS"
             :key="item.to"
             :to="item.to"
             class="icon-rail__item"
             :class="{ 'is-active': isRailActive(item) }"
+            :aria-current="isRailActive(item) ? 'page' : undefined"
             :data-testid="`rail-nav-${item.to.slice(1)}`"
           >
             <component :is="item.icon" :size="20" class="icon-rail__ico" />
@@ -445,7 +531,15 @@ onMounted(async () => {
             <template v-if="canRenderWorkspaceView">
               <WorkspaceSubnav />
               <RouterView v-slot="{ Component }">
-                <component :is="Component" />
+                <Transition
+                  :name="pageTransition"
+                  mode="out-in"
+                  @before-leave="pageLeaving = true"
+                  @after-leave="pageLeaving = false"
+                  @enter="onPageEnter"
+                >
+                  <component :is="Component" />
+                </Transition>
               </RouterView>
             </template>
             <div v-else class="session-empty-state" data-testid="workspace-session-empty">
@@ -469,15 +563,16 @@ onMounted(async () => {
       </aside>
     </div>
 
-    <!-- 窄屏右栏抽屉 -->
+    <!-- 窄屏右栏抽屉：遮罩自带一层磨砂（无子节点的 ::before），面板实底 -->
     <Teleport to="body">
-      <div
-        v-if="railDrawerOpen && showRightRail"
-        class="rail-drawer-backdrop"
-        data-testid="right-rail-drawer"
-        @click.self="railDrawerOpen = false"
-      >
-        <div class="rail-drawer-sheet" role="dialog" aria-modal="true" aria-label="侧栏抽屉">
+      <Transition name="rail-veil">
+        <div
+          v-if="railDrawerOpen && showRightRail"
+          class="rail-drawer-backdrop glass-overlay"
+          data-testid="right-rail-drawer"
+          @click.self="railDrawerOpen = false"
+        >
+          <div class="rail-drawer-sheet" role="dialog" aria-modal="true" aria-label="侧栏抽屉">
           <div class="rail-drawer-sheet__head">
             <strong>工作台侧栏</strong>
             <button
@@ -500,8 +595,9 @@ onMounted(async () => {
             "
             @navigate="railDrawerOpen = false"
           />
+          </div>
         </div>
-      </div>
+      </Transition>
     </Teleport>
 
     <!-- 本地画像编辑抽屉 -->
@@ -525,76 +621,96 @@ onMounted(async () => {
 <style scoped>
 /* 左图标栏（A 版 84px 暖色凹槽） */
 .icon-rail {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 12px 0;
-  border-radius: 28px;
+  padding: 14px 0 12px;
+  border-radius: 32px;
   background: var(--well);
-  border: 1px solid var(--well-line);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   min-height: 0;
 }
 
 .icon-rail__logo {
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   border-radius: 16px;
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #ff8a5e, #f2643d 55%, #d64c27);
-  color: #fff;
-  box-shadow: 0 10px 20px -10px var(--accent-glow);
+  background: var(--accent-grad);
+  color: var(--accent-ink);
+  box-shadow: 0 10px 22px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
   flex: none;
 }
 
 .icon-rail__nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .icon-rail__item {
   position: relative;
-  width: 62px;
-  height: 54px;
-  border-radius: 18px;
+  z-index: 1;
+  width: 60px;
+  height: 56px;
+  border-radius: 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
   color: var(--ink-3);
-  font-size: 11.5px;
-  font-weight: 550;
-  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  transition: color var(--dur-base) var(--ease);
 }
 
 .icon-rail__item:hover {
   color: var(--ink);
-  background: var(--card-solid);
 }
 
 .icon-rail__item.is-active {
   color: var(--accent-deep);
-  background: var(--card-solid);
-  border-color: var(--accent-line);
-  box-shadow: var(--shadow);
   font-weight: 650;
 }
 
-.icon-rail__item.is-active::before {
+/* 滑块：只过渡 transform（200ms --ease-standard）与 opacity。
+   尺寸不做过渡（附录 B：transition width/height 直接打回）：主导航各项等尺寸，直接赋值即可。 */
+.icon-rail__lens {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 60px;
+  height: 56px;
+  border-radius: 20px;
+  background: var(--lens);
+  box-shadow: inset 0 1px 0 var(--card-line), inset 0 0 0 1px var(--card-edge), var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--dur-base) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.icon-rail__lens::before {
   content: "";
   position: absolute;
   left: 50%;
-  top: -3px;
+  top: -5px;
   width: 18px;
   height: 3px;
   margin-left: -9px;
-  border-radius: 99px;
+  border-radius: 3px;
   background: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow);
 }
 
 .icon-rail__label {
@@ -606,19 +722,23 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .icon-rail__focus {
-  width: 46px;
-  height: 46px;
-  border-radius: 16px;
+  width: 52px;
+  height: 52px;
+  border-radius: 18px;
   display: grid;
   place-items: center;
   border: 0;
-  color: #fff;
-  background: linear-gradient(180deg, #ff8a5e, #f2643d 60%, #d64c27);
-  box-shadow: 0 10px 20px -10px var(--accent-glow);
+  color: var(--accent-ink);
+  background: var(--accent-grad);
+  box-shadow: 0 12px 24px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.icon-rail__settings {
+  height: 52px;
 }
 
 .topbar__heading-row {
@@ -653,6 +773,9 @@ onMounted(async () => {
   color: var(--accent-deep);
 }
 
+/* 遮罩的磨砂在无子节点的 ::before 上（v4.css 的 .glass-overlay::before）。
+   实测：祖先 opacity < 1 时后代的磨砂整块消失，所以根节点只过渡 background-color，
+   淡入淡出写在 ::before（磨砂板）和面板上。 */
 .rail-drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -660,17 +783,67 @@ onMounted(async () => {
   background: var(--scrim);
   display: flex;
   justify-content: flex-end;
+  transition: background-color var(--dur-veil) var(--ease);
+}
+
+.rail-drawer-backdrop::before {
+  transition: opacity var(--dur-veil) var(--ease);
 }
 
 .rail-drawer-sheet {
+  position: relative;
   width: min(320px, 90vw);
   height: 100%;
-  background: var(--shell-bg);
+  background: var(--shell-solid);
   border-left: 1px solid var(--line-2);
+  box-shadow: var(--shell-shadow);
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition:
+    opacity var(--dur-slow) var(--ease-enter),
+    transform var(--dur-slow) var(--ease-enter);
+}
+
+.rail-veil-enter-from {
+  background-color: transparent;
+}
+
+.rail-veil-enter-from::before {
+  opacity: 0;
+}
+
+.rail-veil-enter-from .rail-drawer-sheet {
+  opacity: 0;
+  transform: translateX(var(--shift-ceiling));
+}
+
+.rail-veil-leave-active {
+  transition: background-color var(--dur-page) var(--ease-exit);
+}
+
+.rail-veil-leave-active::before {
+  transition: opacity var(--dur-page) var(--ease-exit);
+}
+
+.rail-veil-leave-active .rail-drawer-sheet {
+  transition:
+    opacity var(--dur-page) var(--ease-exit),
+    transform var(--dur-page) var(--ease-exit);
+}
+
+.rail-veil-leave-to {
+  background-color: transparent;
+}
+
+.rail-veil-leave-to::before {
+  opacity: 0;
+}
+
+.rail-veil-leave-to .rail-drawer-sheet {
+  opacity: 0;
+  transform: translateX(var(--shift-ceiling));
 }
 
 .rail-drawer-sheet__head {
@@ -696,7 +869,7 @@ onMounted(async () => {
   margin: 0 20px 10px;
   padding: 10px 14px;
   border-radius: 14px;
-  border: 1px solid rgba(217, 154, 26, 0.4);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   background: var(--color-warning-bg);
   color: var(--ink);
   font-size: 12.5px;
@@ -711,7 +884,7 @@ onMounted(async () => {
   max-width: 480px;
   padding: 24px 20px;
   border-radius: var(--r-lg);
-  border: 1px solid var(--line-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   background: var(--card-solid);
   text-align: center;
   display: flex;
@@ -751,10 +924,10 @@ onMounted(async () => {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 99px;
+  border-radius: var(--r-pill);
   background: var(--bad);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -810,6 +983,7 @@ onMounted(async () => {
     width: 54px;
     height: 44px;
     border-radius: 12px;
+    flex: none;
   }
   .icon-rail__foot {
     margin-top: 0;
@@ -820,6 +994,9 @@ onMounted(async () => {
     width: 38px;
     height: 38px;
     border-radius: 12px;
+  }
+  .icon-rail__settings {
+    height: 44px;
   }
 }
 </style>

@@ -229,16 +229,11 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 0 4px 0 12px;
   user-select: none;
-  background: rgba(244, 248, 253, 0.88);
-  border-bottom: 1px solid rgba(47, 114, 200, 0.12);
-  color: var(--v4-ink, #102438);
+  /* 窗口外框：A 版暗色瓦片面（亮 / 暗主题都是深色），文字走 --on-dark，不再写主题分支 */
+  background: var(--color-tile);
+  border-bottom: 1px solid color-mix(in srgb, var(--on-dark) 10%, transparent);
+  color: var(--on-dark);
   font-size: 12px;
-}
-
-:root[data-theme="dark"] .desktop-titlebar {
-  background: rgba(12, 22, 34, 0.92);
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-  color: #e6eef7;
 }
 
 .desktop-titlebar__brand {
@@ -253,7 +248,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--v4-accent, #2f72c8);
+  color: var(--accent-light);
 }
 
 .desktop-titlebar__title {
@@ -265,21 +260,18 @@ onBeforeUnmount(() => {
 }
 
 .desktop-titlebar__badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(47, 114, 200, 0.14);
-  color: var(--v4-accent, #2f72c8);
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent-light);
   white-space: nowrap;
 }
 
 .desktop-titlebar__badge--warn {
-  background: rgba(217, 119, 6, 0.16);
-  color: #b45309;
-}
-
-:root[data-theme="dark"] .desktop-titlebar__badge--warn {
-  color: #fbbf24;
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  /* 标题栏在亮 / 暗主题下都是深色瓦片，--warn 的亮色值直接压上来会偏暗，掺一点 --on-dark 提亮 */
+  color: color-mix(in srgb, var(--warn) 55%, var(--on-dark));
 }
 
 .desktop-titlebar__blocked {
@@ -288,14 +280,10 @@ onBeforeUnmount(() => {
   gap: 6px;
   max-width: 48%;
   padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(245, 158, 11, 0.14);
-  color: #92400e;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: color-mix(in srgb, var(--warn) 55%, var(--on-dark));
   font-size: 11px;
-}
-
-:root[data-theme="dark"] .desktop-titlebar__blocked {
-  color: #fde68a;
 }
 
 .desktop-titlebar__blocked-text {
@@ -309,17 +297,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 3px;
   border: 0;
-  background: rgba(255, 255, 255, 0.65);
-  color: inherit;
-  border-radius: 4px;
-  padding: 1px 6px;
-  font-size: 10.5px;
+  background: color-mix(in srgb, var(--on-dark) 12%, transparent);
+  color: var(--on-dark);
+  border-radius: var(--r-pill);
+  padding: 1px 8px;
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
-:root[data-theme="dark"] .desktop-titlebar__blocked-btn {
-  background: rgba(255, 255, 255, 0.12);
+.desktop-titlebar__blocked-btn:hover {
+  background: color-mix(in srgb, var(--on-dark) 22%, transparent);
 }
 
 .desktop-titlebar__controls {
@@ -339,19 +328,21 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
 .desktop-titlebar__ctrl:hover {
-  background: rgba(15, 23, 42, 0.08);
+  background: color-mix(in srgb, var(--on-dark) 12%, transparent);
 }
 
-:root[data-theme="dark"] .desktop-titlebar__ctrl:hover {
-  background: rgba(255, 255, 255, 0.1);
+.desktop-titlebar__ctrl:active {
+  transform: scale(var(--press-scale-sm));
 }
 
 .desktop-titlebar__ctrl--close:hover {
-  background: #dc2626;
-  color: #fff;
+  background: var(--bad);
+  color: var(--on-dark);
 }
 </style>

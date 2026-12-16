@@ -118,7 +118,7 @@ async function submit() {
   <Teleport to="body">
     <div
       v-if="open"
-      class="profile-backdrop"
+      class="profile-backdrop glass-overlay"
       data-testid="profile-drawer-backdrop"
       @click.self="emit('close')"
     >
@@ -280,6 +280,7 @@ async function submit() {
 }
 
 .profile-drawer {
+  position: relative;
   width: min(420px, 94vw);
   height: 100%;
   background: var(--card-solid);
@@ -314,8 +315,8 @@ async function submit() {
   place-items: center;
   font-size: 18px;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(145deg, #ff8a5e, #f2643d 60%, #c9431f);
+  color: var(--accent-ink);
+  background: var(--accent-grad);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
@@ -368,7 +369,7 @@ async function submit() {
 .grade-chip.is-active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 

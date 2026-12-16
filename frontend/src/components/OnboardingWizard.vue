@@ -433,8 +433,8 @@ function finishToToday() {
       transparent 1px,
       transparent 9px
     );
-  border: 1px solid var(--accent-line);
-  box-shadow: var(--shadow);
+  border: 0;
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--card-line);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -483,21 +483,30 @@ function finishToToday() {
   height: 32px;
   padding: 0 12px 0 8px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--line-2);
+  border: 0;
   background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink-2);
   font-size: 12.5px;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.ob-steps li button:hover {
+  color: var(--ink);
 }
 
 .ob-steps li.is-active button {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-grad);
+  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
 .ob-steps li.is-done button {
-  border-color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 40%, transparent);
   color: var(--good);
 }
 
@@ -509,7 +518,11 @@ function finishToToday() {
   place-items: center;
   font-size: 11px;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.25);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.ob-steps li.is-active .ob-steps__num {
+  background: color-mix(in srgb, var(--accent-ink) 16%, transparent);
 }
 
 .ob-panel {
@@ -543,15 +556,24 @@ function finishToToday() {
   height: 26px;
   padding: 0 11px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--line-2);
+  border: 0;
   background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink-2);
   font-size: 12px;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.ob-chip:hover {
+  color: var(--ink);
 }
 
 .ob-chip.is-on {
   background: var(--accent-soft);
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   color: var(--accent-deep);
   font-weight: 600;
 }
@@ -565,8 +587,8 @@ function finishToToday() {
 .ob-box {
   padding: 14px;
   border-radius: var(--r-md);
-  background: var(--card-solid);
-  border: 1px solid var(--line);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -592,8 +614,9 @@ function finishToToday() {
   gap: 8px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--well);
+  border-radius: var(--r-sm);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -610,16 +633,21 @@ function finishToToday() {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  border: 0;
   background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
   font-size: 13px;
   text-align: left;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 
 .ob-prompt-btn:hover {
-  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .ob-actions {
@@ -631,9 +659,9 @@ function finishToToday() {
 
 .ob-error {
   padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
   font-size: 12.5px;
 }
 

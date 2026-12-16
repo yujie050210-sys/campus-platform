@@ -291,38 +291,41 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   display: flex;
   flex-direction: column;
   gap: 10px;
-  color: var(--v3-ink, #0f172a);
-  font-size: 13.5px;
-  line-height: 1.8;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.9;
   word-break: break-word;
 }
 
 .wiki-md__empty {
-  color: var(--v3-muted2, #64748b);
-  font-size: 12.5px;
+  color: var(--ink-3);
+  font-size: 13px;
 }
 
 .wiki-md__h1 {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
-  margin: 6px 0 2px;
+  line-height: 1.4;
+  margin: 8px 0 2px;
 }
 
 .wiki-md__h2 {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 650;
-  margin: 6px 0 2px;
+  line-height: 1.45;
+  margin: 8px 0 2px;
 }
 
 .wiki-md__h3 {
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 650;
-  margin: 4px 0 2px;
+  line-height: 1.5;
+  margin: 6px 0 2px;
 }
 
 .wiki-md__p {
   margin: 0;
-  color: var(--v3-soft, #334155);
+  color: var(--ink-2);
 }
 
 .wiki-md__list {
@@ -331,35 +334,38 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: var(--v3-soft, #334155);
+  color: var(--ink-2);
 }
 
 .wiki-md__quote {
   margin: 0;
-  padding: 8px 12px;
-  border-left: 3px solid var(--v3-accent, #2563eb);
-  background: var(--v3-cite-bg, rgba(37, 99, 235, 0.06));
-  border-radius: 6px;
-  color: var(--v3-soft, #334155);
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--ink-2);
 }
 
 .wiki-md__code-inline {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(148, 163, 184, 0.18);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .wiki-md__pre {
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.06);
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
 }
 
 .wiki-md__backlink,
@@ -367,19 +373,35 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   display: inline-flex;
   align-items: center;
   border: 0;
-  border-radius: 99px;
-  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  padding: 1px 8px;
   margin: 0 2px;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
   cursor: pointer;
-  background: var(--v3-cite-bg, rgba(37, 99, 235, 0.1));
-  color: var(--v3-accent, #2563eb);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   font-family: inherit;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.wiki-md__backlink:hover,
+.wiki-md__pageref:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .wiki-md__pageref {
-  background: rgba(16, 185, 129, 0.12);
-  color: #047857;
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
+}
+
+.wiki-md__pageref:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--good) 24%, transparent);
 }
 
 .wiki-md__pageref:disabled {
@@ -389,23 +411,30 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
 
 .wiki-md__table-wrap {
   overflow-x: auto;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .wiki-md__table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .wiki-md__table th,
 .wiki-md__table td {
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  padding: 6px 8px;
+  padding: 8px 10px;
   text-align: left;
+  border-bottom: 1px solid var(--line);
 }
 
 .wiki-md__table th {
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--well);
   font-weight: 600;
+  color: var(--ink-2);
+}
+
+.wiki-md__table tbody tr:last-child td {
+  border-bottom: 0;
 }
 </style>

@@ -45,14 +45,16 @@ async function finish() {
 </template>
 
 <style scoped>
+/* 专注条是全站预算里的第 3 层磨砂（壳体 1 + 浮层 1 + 专注条 1）。
+   它不带任何淡入淡出（v-if 直接出现 / 消失），所以磨砂始终有效。 */
 .focus-bar {
   position: sticky;
   bottom: 0;
   z-index: 35;
-  background: var(--nav-frost);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border-top: 1px solid var(--nav-frost-border);
+  background: var(--shell-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border-top: 1px solid var(--line-2);
 }
 
 .focus-bar__inner {

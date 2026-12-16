@@ -348,7 +348,8 @@ defineExpose({ openPalette });
 <template>
   <Teleport to="body">
     <Transition name="palette" @after-leave="restoreFocus">
-      <div v-if="open" class="palette-layer" @click.self="close">
+      <div v-if="open" class="palette-layer glass-overlay" @click.self="close">
+        <div class="palette-slot">
         <div
           ref="panelRef"
           class="palette"
@@ -399,42 +400,60 @@ defineExpose({ openPalette });
             <span class="muted">速记直接加入待办，失败重试不会重复创建</span>
           </footer>
         </div>
+        </div>
       </div>
     </Transition>
   </Teleport>
 </template>
 
 <style scoped>
+/* 根节点永不淡入淡出（只过渡 background-color）：祖先 opacity < 1 会让后代的磨砂整块消失（实测）。
+   遮罩磨砂在 .palette-layer::before，面板玻璃在 .palette-slot::before，淡入淡出各写在自己身上。 */
 .palette-layer {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background-color: rgba(0, 0, 0, 0.32);
+  background-color: var(--scrim);
   display: flex;
   justify-content: center;
   align-items: flex-start;
   padding: 12vh 16px 16px;
+  transition: background-color var(--dur-veil) var(--ease);
 }
 
-/* 模糊层必须是无子元素的伪元素：面板要做 transform（§9.5-1）。
-   放在 .palette-layer 本体上会让面板的 translateY + scale 命中「后代」一侧。 */
 .palette-layer::before {
   content: "";
   position: absolute;
   inset: 0;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--glass-scrim-blur));
+  -webkit-backdrop-filter: blur(var(--glass-scrim-blur));
   pointer-events: none;
+  transition: opacity var(--dur-veil) var(--ease);
+}
+
+/* 面板玻璃板：与面板同形的无子节点兄弟，面板做位移时它不动。 */
+.palette-slot {
+  position: relative;
+  z-index: 1;
+  width: min(640px, 100%);
+}
+
+.palette-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 30px;
+  background: var(--shell-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: var(--shell-shadow), inset 0 0 0 1px var(--shell-line), inset 0 1.5px 0 0 var(--shell-hi);
+  pointer-events: none;
+  transition: opacity var(--dur-slow) var(--ease-enter);
 }
 
 .palette {
   position: relative;
-  z-index: 1;
-  width: min(640px, 100%);
-  background-color: var(--color-card);
-  border: 1px solid var(--color-hairline);
-  border-radius: 18px;
-  box-shadow: var(--product-shadow);
+  border-radius: 30px;
   overflow: hidden;
   /* 常驻 transition：进场 280ms / 退场在 .palette-leave-active 里压到 180ms。
      不能写在 -enter-active 上——遮罩 160ms 结束时 Vue 会摘掉 enter-active，
@@ -574,16 +593,13 @@ kbd {
   flex: 1;
 }
 
-.palette-enter-active {
-  transition: opacity 160ms var(--ease-standard);
+/* 根节点只过渡底色；遮罩磨砂板、面板玻璃板、面板内容各自淡入（进场 160 / 280 / 280ms）。 */
+.palette-enter-from {
+  background-color: transparent;
 }
 
-.palette-leave-active {
-  transition: opacity 180ms var(--ease-exit);
-}
-
-.palette-enter-from,
-.palette-leave-to {
+.palette-enter-from::before,
+.palette-enter-from .palette-slot::before {
   opacity: 0;
 }
 
@@ -593,13 +609,31 @@ kbd {
   transform: translateY(calc(-1 * var(--shift-md))) scale(var(--enter-scale));
 }
 
+.palette-leave-active {
+  transition: background-color var(--dur-page) var(--ease-exit);
+}
+
+.palette-leave-active::before,
+.palette-leave-active .palette-slot::before {
+  transition: opacity var(--dur-page) var(--ease-exit);
+}
+
+.palette-leave-to {
+  background-color: transparent;
+}
+
+.palette-leave-to::before,
+.palette-leave-to .palette-slot::before {
+  opacity: 0;
+}
+
 .palette-leave-to .palette {
   opacity: 0;
 }
 
 .palette-leave-active .palette {
   transition-timing-function: var(--ease-exit);
-  transition-duration: 180ms;
+  transition-duration: var(--dur-page);
 }
 
 @media (prefers-reduced-motion: reduce) {

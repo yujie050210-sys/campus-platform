@@ -84,6 +84,13 @@ function coursesOf(date: string): TimelineCourseBlock[] {
   });
 }
 
+/** 课程色：同一门课（按课程名，与课表页同一算法）稳定落在 --c1…--c8 之一，不随列内位置变。 */
+function courseColorVar(course: TimelineCourseBlock): string {
+  let hash = 0;
+  for (const ch of course.course_name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  return `var(--c${(hash % 8) + 1})`;
+}
+
 /** 周数据按 scheduled_date 分组；拖拽成功/失败只改动这张映射。 */
 function tasksOf(date: string): Task[] {
   return byDate.value[date] || [];
@@ -480,6 +487,7 @@ onMounted(load);
                 v-for="c in coursesOf(day.date)"
                 :key="c.key"
                 class="course-chip"
+                :style="{ '--c': courseColorVar(c) }"
                 :title="`${c.course_name} ${c.startTime ? c.startTime + '-' + c.endTime : c.sectionLabel}`"
               >
                 {{ c.startTime || c.sectionLabel }} {{ c.course_name }}
@@ -561,167 +569,328 @@ onMounted(load);
 .strip {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 12px 16px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
   margin-bottom: 16px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
   flex-wrap: wrap;
+}
+
+.strip .mono {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .strip__sep {
   width: 1px;
   height: 14px;
-  background: var(--color-hairline);
+  background: var(--line-2);
 }
 
+/* ---------- 七列周视图：每列一张卡，今日列换成强调浅底 ---------- */
 .week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
   align-items: stretch;
   padding-bottom: 4px;
 }
 
 .col {
-  border: 1px solid var(--v4-glass-stroke);
-  border-radius: 14px;
-  background: var(--v4-glass-weak);
-  box-shadow: 0 6px 16px rgba(43, 82, 117, 0.06);
-  min-height: 320px;
   min-width: 0;
-  overflow: hidden;
+  min-height: 320px;
   display: flex;
   flex-direction: column;
-  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 
 .col.is-today {
-  border-color: var(--v4-accent-line);
-  background: rgba(255, 255, 255, 0.52);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent-line);
 }
 
 .col.is-drag {
-  background: var(--v4-accent-soft);
-  border-color: var(--v4-accent-line);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent);
 }
 
 .col__head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 9px 11px;
-  border-bottom: 1px solid var(--color-divider);
-  background: var(--color-card);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .col__label {
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 13px;
+  color: var(--ink-2);
 }
 
 .col__day {
-  font-size: 15px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
   font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.col.is-today .col__label,
+.col.is-today .col__day {
+  color: var(--accent-deep);
 }
 
 .col__head .tag {
   margin-left: auto;
-  font-size: 10px;
-}
-
-.col__empty {
-  margin: auto 0;
-  text-align: center;
-  font-size: 11px;
-  color: var(--color-muted);
-  border: 1px dashed var(--color-hairline);
-  border-radius: 8px;
-  padding: 10px 6px;
-}
-
-.col__empty {
-  margin: auto 0;
-  text-align: center;
-  font-size: 11px;
-  color: var(--color-muted);
-  border: 1px dashed var(--color-hairline);
-  border-radius: 8px;
-  padding: 10px 6px;
 }
 
 .col__body {
+  flex: 1;
+  min-width: 0;
+  min-height: 268px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px;
-  min-height: 268px;
-  flex: 1;
-  min-width: 0;
+  padding: 10px;
 }
 
+.col__empty {
+  margin: auto 0;
+  padding: 12px 8px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 课程条：左侧课程色竖条 + 时间 + 课程名（课程色由模板按课程名算好，写在行内 --c 上） */
+.col__courses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.course-chip {
+  --c: var(--accent);
+  display: block;
+  padding: 5px 8px 5px 11px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c) 16%, var(--card-solid));
+  box-shadow: inset 3px 0 0 var(--c);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 行内没有 --c 时的兜底（理论上不会走到）：固定用主色，而不是按位置轮换。 */
+
+/* ---------- 任务卡 ---------- */
 .task {
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.5);
-  padding: 7px 8px;
   min-width: 0;
+  padding: 10px 10px 9px;
+  border-radius: var(--r-sm);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   cursor: grab;
-  transition: transform 120ms var(--ease), box-shadow 120ms var(--ease);
+  transition: box-shadow var(--dur-fast) var(--ease);
 }
 
 .task:hover {
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 0 0 1px var(--accent-line), var(--shadow);
 }
 
 .task:active {
   cursor: grabbing;
-  transform: scale(0.98);
 }
 
 .task.done {
-  opacity: 0.6;
+  opacity: 0.62;
 }
 
 .task.moved {
-  border-style: dashed;
-  border-color: var(--color-warning);
+  box-shadow: inset 0 0 0 1px var(--warn);
 }
 
 .task__head {
   display: flex;
   align-items: flex-start;
-  gap: 4px;
+  gap: 6px;
 }
 
 .task__grip {
-  color: var(--color-chip);
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 3px;
+  color: var(--ink-4);
 }
 
+.task__title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.45;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.task__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.task__plan {
+  font-family: var(--font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.task__nudge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ink-3);
+  transition:
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.task__nudge:hover {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.task__link {
+  border: 0;
+  background: transparent;
+  margin-left: auto;
+  padding: 0;
+  font-size: 12px;
+  color: var(--accent-deep);
+}
+
+.task__link:hover {
+  color: var(--accent);
+}
+
+/* ---------- 速记草稿 ---------- */
+.capture {
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.capture__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.capture__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture .caption {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capture__x {
+  display: flex;
+  border: 0;
+  background: transparent;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  color: var(--ink-3);
+}
+
+.capture__x:hover {
+  color: var(--bad);
+}
+
+/* ---------- 待排池 ---------- */
 .backlog-panel {
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  padding: 12px 14px;
   margin-bottom: 14px;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 
 .backlog-panel.is-drag {
-  border-color: var(--v4-accent-line);
-  background: var(--v4-accent-soft);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent);
 }
 
 .backlog-panel__head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   flex-wrap: wrap;
+}
+
+.backlog-panel__head strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
 }
 
 .backlog-list {
@@ -733,139 +902,20 @@ onMounted(load);
 .backlog-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border: 1px solid var(--color-hairline);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.7);
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--r-pill);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 13px;
   cursor: grab;
-  font-size: 12px;
 }
 
 .backlog-item__title {
-  font-weight: 500;
-}
-
-.col__courses {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 4px;
-}
-
-.course-chip {
-  font-size: 10.5px;
-  line-height: 1.3;
-  padding: 3px 6px;
-  border-radius: 6px;
-  background: rgba(45, 118, 210, 0.1);
-  color: var(--color-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task__nudge {
-  border: 1px solid var(--color-hairline);
-  background: transparent;
-  border-radius: 4px;
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 1.4;
-  cursor: pointer;
-  color: var(--color-muted);
-}
-
-.task__nudge:hover {
-  color: var(--color-ink);
-  border-color: var(--color-ink);
-}
-
-.task__title {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--color-ink);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.task__meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  font-size: 10px;
-  color: var(--color-muted);
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.task__plan {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task__foot {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  flex-wrap: wrap;
-}
-
-.task__foot .tag {
-  font-size: 10px;
-  padding: 1px 5px;
-}
-
-.task__link {
-  border: 0;
-  background: transparent;
-  font-size: 10px;
-  color: var(--color-primary);
-  padding: 0;
-  margin-left: auto;
-}
-
-.capture {
-  border: 1px dashed var(--color-primary);
-  border-radius: 8px;
-  padding: 6px 8px;
-  min-width: 0;
-  background: var(--color-info-bg);
-}
-
-.capture__head {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.capture__title {
-  font-size: 12px;
-  color: var(--color-ink);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.capture .caption {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.capture__x {
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
-  padding: 0;
-  display: flex;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
 }
 
 .banner {
@@ -873,12 +923,12 @@ onMounted(load);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
-  padding: 12px 16px;
-  font-size: 13px;
   margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+  font-size: 13px;
 }
 
 .draft-note {
@@ -888,70 +938,16 @@ onMounted(load);
 
 .draft-note code {
   font-family: var(--font-mono);
-  font-size: 11px;
-  background: var(--color-parchment);
-  padding: 1px 4px;
-  border-radius: 4px;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--well);
 }
 
 @media (max-width: 1180px) {
   .week {
-    grid-template-columns: repeat(7, minmax(150px, 1fr));
+    grid-template-columns: repeat(7, minmax(168px, 1fr));
     overflow-x: auto;
   }
-}
-</style>
-
-<style scoped>
-/* 深色场景：今日列不能再用白色底，否则浅字压浅底 */
-:root[data-theme="dark"] .col {
-  background: rgba(255, 255, 255, 0.02);
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.40);
-}
-
-:root[data-theme="dark"] .col.is-today {
-  background: rgba(79, 148, 242, 0.10);
-  border-color: rgba(79, 148, 242, 0.38);
-}
-
-:root[data-theme="dark"] .col__head {
-  background: transparent;
-  border-bottom-color: rgba(255, 255, 255, 0.07);
-}
-
-:root[data-theme="dark"] .col__label {
-  color: #98a2ac;
-}
-
-:root[data-theme="dark"] .col__day {
-  color: var(--v4-ink);
-}
-
-:root[data-theme="dark"] .task {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-:root[data-theme="dark"] .task__grip {
-  color: #59646f;
-}
-
-:root[data-theme="dark"] .task__title {
-  color: var(--v4-ink);
-}
-
-:root[data-theme="dark"] .task__meta {
-  color: #7c8794;
-}
-
-:root[data-theme="dark"] .capture {
-  background: rgba(79, 148, 242, 0.08);
-  border-color: rgba(79, 148, 242, 0.35);
-}
-
-:root[data-theme="dark"] .col__empty {
-  border-color: rgba(255, 255, 255, 0.10);
-  color: #7c8794;
 }
 </style>

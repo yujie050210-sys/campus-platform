@@ -828,12 +828,131 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.upload-card,
+/* ---- 顶部提示条 ---- */
+.offline-banner,
+.error-banner {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.offline-banner,
+.compile-bar__notice {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.error-banner {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+/* ---- 检索 / 上传 / 编译卡（输入框留在 --well 上） ---- */
 .compile-bar {
   margin-bottom: 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.upload-card {
+  margin-bottom: 20px;
+}
+
+/* 上传卡：标题与说明在左，控件在右 */
+.upload-card {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.upload-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.upload-copy .tagline {
+  color: var(--ink);
+}
+
+.upload-card > .fine-print {
+  flex: 1 0 100%;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.upload-controls {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.upload-controls .input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.pick {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.offline-search-results {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.plain-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hit-link {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.hit-link:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+
+.hit-link strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hit-link .caption {
+  margin-top: 3px;
 }
 
 .compile-bar__row,
@@ -842,129 +961,167 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 10px 16px;
 }
 
-.compile-bar__notice,
-.offline-banner {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  border-radius: var(--radius-md);
+.compile-bar__row strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.compile-bar__notice {
   padding: 10px 14px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
-  margin-bottom: 12px;
+  line-height: 1.6;
 }
 
-.upload-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
+.compile-bar__status {
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 
-.hit-link--btn {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
-  width: 100%;
-  font: inherit;
-  color: inherit;
+.compile-bar__status strong {
+  color: var(--ink);
 }
 
-.pick {
-  justify-self: start;
-  justify-content: flex-start;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
+/* ---- 文档卡（A 版 .doc：书脊色条 + 标题 / 元信息 / 标签 + 底部操作行） ---- */
 .doc-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .doc-card {
+  --c: var(--c1);
+  position: relative;
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
   align-items: flex-start;
-  padding: 20px;
+  gap: 12px 14px;
+  padding: 18px 20px 14px 22px;
+  overflow: hidden;
+  transition: box-shadow var(--dur-base) var(--ease);
 }
 
+.doc-card:hover {
+  box-shadow:
+    var(--shadow-hover),
+    inset 0 0 0 1px var(--card-edge),
+    inset 0 1px 0 var(--card-line);
+}
+
+/* 书脊：只用 --c1…--c8 的纯 CSS 渐变，按卡片顺序循环取色 */
+.doc-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 45%, transparent));
+}
+
+.doc-card:nth-child(8n + 1) { --c: var(--c1); }
+.doc-card:nth-child(8n + 2) { --c: var(--c2); }
+.doc-card:nth-child(8n + 3) { --c: var(--c3); }
+.doc-card:nth-child(8n + 4) { --c: var(--c4); }
+.doc-card:nth-child(8n + 5) { --c: var(--c5); }
+.doc-card:nth-child(8n + 6) { --c: var(--c6); }
+.doc-card:nth-child(8n + 7) { --c: var(--c7); }
+.doc-card:nth-child(8n + 8) { --c: var(--c8); }
+
 .doc-select-checkbox {
-  margin-top: 9px;
+  flex: 0 0 auto;
   width: 16px;
   height: 16px;
+  margin-top: 4px;
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
+.doc-select-checkbox:disabled {
+  cursor: not-allowed;
+}
+
 .doc-icon {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border-radius: var(--radius-sm);
-  background: var(--color-parchment);
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-muted-80);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c) 16%, var(--card-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 22%, transparent);
+  color: var(--c);
 }
 
 .doc-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .doc-title-row h3 {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--ink);
 }
 
 .doc-card .caption {
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .scope-row {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 6px;
   margin-top: 8px;
 }
 
 .doc-actions {
+  flex: 1 0 100%;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  flex: 0 0 auto;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.doc-actions > .caption {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .error-text {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
   color: var(--color-danger);
-}
-
-.error-banner {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
-  padding: 12px 16px;
-  font-size: 13px;
-  margin-bottom: 16px;
 }
 
 @media (max-width: 833px) {
-  .upload-controls {
-    grid-template-columns: minmax(0, 1fr);
+  .upload-card {
+    flex-direction: column;
+    align-items: stretch;
   }
+
+  .upload-copy,
+  .upload-controls {
+    flex: 1 1 auto;
+  }
+
   .doc-card {
-    flex-wrap: wrap;
+    padding: 16px 16px 12px 18px;
+  }
+
+  .doc-actions > .caption {
+    margin-right: 0;
+    flex: 1 0 100%;
   }
 }
 </style>

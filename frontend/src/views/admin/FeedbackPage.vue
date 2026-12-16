@@ -277,7 +277,8 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 14px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
 }
 
 .list {
@@ -306,11 +307,12 @@ onMounted(load);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  border-radius: var(--radius-pill);
-  padding: 3px 9px;
-  background: var(--color-parchment);
-  color: var(--color-muted-80);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--r-pill);
+  padding: 3px 10px;
+  background: var(--well);
+  color: var(--ink-2);
 }
 
 .rating.down {
@@ -329,10 +331,10 @@ onMounted(load);
 }
 
 .answer {
-  font-size: 13px;
-  color: var(--color-muted);
-  line-height: 1.65;
-  border-left: 2px solid var(--color-divider);
+  font-size: 13.5px;
+  color: var(--ink-3);
+  line-height: 1.7;
+  border-left: 2px solid var(--line-2);
   padding-left: 12px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -351,19 +353,20 @@ onMounted(load);
 .comment {
   margin-top: 12px;
   font-size: 13px;
-  color: var(--color-ink);
-  background: var(--color-pearl);
-  border-radius: var(--radius-sm);
+  color: var(--ink);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: var(--r-sm);
   padding: 10px 12px;
 }
 
 .resolved {
   margin-top: 12px;
-  background: var(--color-success-bg);
-  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  border-radius: var(--r-sm);
   padding: 10px 12px;
   font-size: 13px;
-  color: var(--color-success);
+  color: var(--good);
 }
 
 .resolved p {
@@ -390,26 +393,28 @@ onMounted(load);
 }
 
 .banner {
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   margin-bottom: 16px;
 }
 
 .banner-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 4px 0;
+  padding: 16px 4px 0;
 }
 </style>

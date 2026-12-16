@@ -420,7 +420,7 @@ onMounted(async () => {
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 24px;
+  gap: 20px;
   align-items: start;
 }
 
@@ -440,9 +440,8 @@ onMounted(async () => {
 
 .section-head h2 {
   font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.2px;
+  font-size: 18px;
+  font-weight: 650;
 }
 
 .chunks {
@@ -452,9 +451,10 @@ onMounted(async () => {
 }
 
 .chunk {
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
+  border-radius: var(--r-md);
+  padding: 16px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .chunk__head {
@@ -477,8 +477,8 @@ onMounted(async () => {
 
 .chunk__body {
   font-size: 14px;
-  line-height: 1.68;
-  color: var(--color-muted-80);
+  line-height: 1.8;
+  color: var(--ink-2);
   white-space: pre-wrap;
 }
 
@@ -497,13 +497,13 @@ onMounted(async () => {
 }
 
 .facts dt {
-  color: var(--color-muted);
-  font-size: 12px;
+  color: var(--ink-3);
+  font-size: 12.5px;
   margin-bottom: 2px;
 }
 
 .facts dd {
-  color: var(--color-ink);
+  color: var(--ink);
   word-break: break-all;
 }
 
@@ -514,26 +514,44 @@ onMounted(async () => {
 }
 
 .chip {
-  border: 1px solid var(--color-hairline);
-  background: var(--color-canvas);
-  border-radius: var(--radius-pill);
-  padding: 4px 10px;
-  font-size: 11px;
-  color: var(--color-muted-80);
+  border: 0;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: var(--r-pill);
+  padding: 6px 13px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
-.chip.is-on {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+.chip:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+}
+
+.chip.is-on,
+.chip.is-on:hover:not(:disabled) {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .locked-hint {
   display: flex;
   gap: 6px;
   align-items: flex-start;
-  background: var(--color-parchment);
-  border-radius: var(--radius-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: var(--r-sm);
   padding: 10px 12px;
   margin-bottom: 14px;
 }
@@ -554,7 +572,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   margin-bottom: 16px;
@@ -562,13 +580,15 @@ onMounted(async () => {
 }
 
 .banner-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 @media (max-width: 1023px) {

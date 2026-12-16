@@ -426,45 +426,82 @@ onMounted(load);
 .eval-report {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .eval-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 12px 16px;
   flex-wrap: wrap;
+}
+
+.eval-head .tagline {
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.eval-head .caption {
+  margin-top: 4px;
+  max-width: 760px;
+}
+
+.eval-head code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink-2);
 }
 
 .eval-cli-hint {
   font-family: var(--font-mono);
   font-size: 12px;
-  padding: 6px 12px;
-  border-radius: 10px;
+  padding: 8px 14px;
+  border-radius: var(--r-sm);
   background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   color: var(--ink-2);
 }
 
 .eval-error {
   padding: 12px 16px;
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
   background: var(--color-danger-bg);
   color: var(--color-danger);
   font-size: 13px;
+  line-height: 1.6;
 }
 
+/* 元数据：一条卡内四格 */
 .eval-meta {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .eval-meta__item {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  gap: 6px;
+  padding: 16px 18px;
+  border-left: 1px solid var(--line);
+}
+
+.eval-meta__item:first-child {
+  border-left: 0;
+}
+
+.eval-meta__item strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
 }
 
 .eval-sha {
@@ -476,47 +513,73 @@ onMounted(load);
 .eval-gen-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 18px;
+}
+
+.eval-gen-grid .caption + .caption {
+  margin-top: 4px;
 }
 
 .eval-items__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 12px 16px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .eval-items__filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .eval-items__filters .select {
-  width: 150px;
+  flex: 0 0 156px;
 }
 
-.is-selected {
+/* 逐题表：题号 / 版本 / Rank 用等宽数字 */
+[data-testid="eval-items-section"] td.mono,
+[data-testid="eval-items-section"] td.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.is-selected td {
   background: var(--accent-soft);
 }
 
 .tag-ok {
   background: var(--color-success-bg);
   color: var(--color-success);
+  box-shadow: none;
 }
 
 .tag-warn {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: none;
 }
 
 @media (max-width: 900px) {
   .eval-meta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .eval-meta__item:nth-child(2n + 1) {
+    border-left: 0;
+  }
+
+  .eval-meta__item:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+
   .eval-gen-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eval-items__filters .select {
+    flex: 1 1 140px;
   }
 }
 </style>

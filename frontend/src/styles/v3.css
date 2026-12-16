@@ -47,5 +47,5 @@
 .v3-stepnum.done { background: var(--v3-step-done-bg); color: var(--v3-ok); }
 .v3-stepnum.cur { background: var(--v3-accent); color: #fff; }
 .v3-stepnum.todo { background: var(--v3-step-todo-bg); color: var(--v3-muted2); }
-.v3-cite { display: inline-flex; gap: 5px; align-items: center; padding: 2px 9px; border-radius: 99px; background: var(--v3-cite-bg); font-size: 9.5px; color: var(--v3-soft); }
+.v3-cite { display: inline-flex; gap: 5px; align-items: center; padding: 2px 9px; border-radius: 99px; background: var(--v3-cite-bg); font-size: 11px; color: var(--v3-soft); }
 .v3-suggest { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: var(--v3-r-card); background: var(--v3-tint); }

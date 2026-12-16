@@ -181,6 +181,7 @@ onMounted(() => load(true));
               <div class="bar-track">
                 <div
                   class="bar"
+                  :class="{ 'is-peak': day.focus_seconds === maxFocus }"
                   :style="{ height: `${Math.max(4, (day.focus_seconds / maxFocus) * 100)}%` }"
                   :title="`${day.date}：${Math.round(day.focus_seconds / 60)} 分钟`"
                 />
@@ -237,70 +238,102 @@ onMounted(() => load(true));
 </template>
 
 <style scoped>
+/* ---------- 查询条 ---------- */
 .filters {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px;
-  padding: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
 }
 
 .filters .input {
-  width: 160px;
+  width: 168px;
 }
 
+.error-banner {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 10%, var(--card-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  color: var(--bad);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* ---------- KPI：五张凹槽卡 + 大号等宽数字 ---------- */
 .stats-band {
-  margin-top: 24px;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 1px solid var(--color-hairline);
-  border-bottom: 1px solid var(--color-hairline);
-  padding: 20px 0;
+  gap: 12px;
+  margin-top: 16px;
 }
 
 .stats-band > div {
-  padding: 0 24px;
-  border-left: 1px solid var(--color-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  transition: box-shadow var(--dur-fast) var(--ease);
 }
 
-.stats-band > div:first-child {
-  border-left: 0;
-  padding-left: 0;
+.stats-band > div:hover {
+  box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--card-line);
 }
 
 .stat-label {
-  font-size: 12px;
-  color: var(--color-muted);
-  margin-bottom: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
 }
 
+/* 「专注时长」可能出「12 小时 30 分钟」这种长值：窄列里允许折行，text-wrap: balance
+   让它断成「12 小时 / 30 分钟」而不是留一个孤字。 */
 .stat-value {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-size: 28px;
   font-weight: 600;
-  letter-spacing: -0.4px;
-  line-height: 1.1;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-wrap: balance;
 }
 
 .stat-value span {
-  font-size: 12px;
+  margin-left: 4px;
+  font-family: var(--font);
+  font-size: 12.5px;
   font-weight: 400;
-  color: var(--color-muted);
-  margin-left: 3px;
+  letter-spacing: 0;
+  color: var(--ink-3);
 }
 
+/* ---------- 柱状图：--chart-grid 网格线，--bar / --seq3 柱色 ---------- */
 .chart-card {
-  margin-top: 24px;
+  margin-top: 16px;
 }
 
+/* 网格线画在 .bars 的背景里（0/25/50/75/100% 共五道），柱体盖在网格线之上。
+   标签区固定 40px（两行 16px + 两道 4px 间距），所以轨道高 = 容器高 − 40px，
+   网格线的平铺高度与起点都按这个值算，柱高百分比与网格线才是同一刻度。 */
 .bars {
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  height: 200px;
-  margin-top: 24px;
+  height: 220px;
+  margin-top: 20px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+  background-image: linear-gradient(var(--chart-grid) 1px, transparent 1px);
+  background-size: 100% calc((100% - 40px) / 4);
+  background-position: 0 0;
 }
 
 .bar-col {
@@ -310,111 +343,151 @@ onMounted(() => load(true));
   align-items: center;
   gap: 4px;
   height: 100%;
+  min-width: 0;
 }
 
 .bar-track {
   flex: 1;
   width: 100%;
-  max-width: 44px;
+  max-width: 40px;
   display: flex;
   align-items: flex-end;
-  border-bottom: 1px solid var(--color-divider);
   overflow: hidden;
 }
 
-/* 高度由外层给（静态），增长只走 transform：30 根柱同时跑 scaleY 不掉帧 */
+/* 高度由外层给（静态）；增长只走 transform。圆角取小值，避免 4% 矮柱被压成椭圆 */
 .bar {
   width: 100%;
-  background-color: var(--color-primary);
+  background-color: var(--bar);
   border-radius: 3px 3px 0 0;
   transform-origin: bottom center;
   transform: scaleY(0);
-  transition: transform var(--dur-deliberate) var(--ease-standard);
+  transition:
+    transform var(--dur-slow) var(--ease),
+    background-color var(--dur-fast) var(--ease);
 }
 
 .bars.is-ready .bar {
   transform: scaleY(1);
 }
 
+/* 峰值柱与 hover 只换底色，不位移不缩放 */
+.bar.is-peak,
+.bar:hover {
+  background-color: var(--seq3);
+}
+
 .bar-label {
-  font-size: 10px;
-  color: var(--color-muted);
+  height: 16px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-3);
 }
 
 .bar-value {
-  font-size: 10px;
-  color: var(--color-muted-80);
+  height: 16px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--ink-2);
 }
 
+.bar-col:hover .bar-value {
+  color: var(--accent-deep);
+}
+
+/* ---------- 记录列表 ---------- */
 .lower {
-  margin-top: 24px;
+  margin-top: 16px;
 }
 
 .record-list {
   list-style: none;
   padding: 0;
-  margin: 12px 0 0;
+  margin: 8px 0 0;
 }
 
 .record-list li {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--color-divider);
+  min-height: 52px;
+  padding: 10px;
+  margin: 0 -10px;
+  border-radius: var(--r-sm);
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
-.record-list li:first-child {
-  border-top: 0;
+.record-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.record-list li:hover {
+  background: var(--well);
 }
 
 .record-title {
   font-size: 14px;
+  font-weight: 550;
   line-height: 1.5;
+  color: var(--ink);
 }
 
 .next {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 24px;
-  font-size: 14px;
+  gap: 6px;
+  margin-top: 20px;
+  padding: 10px 18px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
-.error-banner {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
-  padding: 12px 16px;
-  font-size: 13px;
-  margin-top: 16px;
+.next:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-deep);
+}
+
+.next:active {
+  transform: scale(var(--press-scale));
 }
 
 @media (max-width: 1023px) {
   .stats-band {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 20px 0;
-  }
-  .stats-band > div:nth-child(4) {
-    border-left: 0;
-    padding-left: 0;
   }
 }
 
 @media (max-width: 734px) {
   .stats-band {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
+
   .stats-band > div {
-    padding: 0 12px;
+    padding: 14px;
   }
-  .stats-band > div:nth-child(odd) {
-    border-left: 0;
-    padding-left: 0;
+
+  .stat-value {
+    font-size: 26px;
   }
+
   .filters .input {
     width: 100%;
+  }
+
+  .record-list li {
+    margin: 0;
+    padding: 10px 0;
+    border-radius: 0;
   }
 }
 </style>

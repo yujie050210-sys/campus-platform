@@ -158,8 +158,15 @@ onMounted(load);
 .meta-band {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  padding: 20px 24px;
+  gap: 12px;
+  padding: 16px;
+}
+
+.meta-item {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .meta-item span {
@@ -168,13 +175,15 @@ onMounted(load);
 }
 
 .meta-value {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.2px;
+  color: var(--ink);
 }
 
 .section {
-  margin-top: 40px;
+  margin-top: 28px;
 }
 
 .section-head {
@@ -188,15 +197,14 @@ onMounted(load);
 
 .section-head h2 {
   font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.3px;
+  font-size: 18px;
+  font-weight: 650;
 }
 
 .scope-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .scope-card {
@@ -204,8 +212,10 @@ onMounted(load);
 }
 
 .scope-card__ver {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-size: 13px;
-  color: var(--color-primary);
+  color: var(--accent-deep);
   font-weight: 600;
 }
 

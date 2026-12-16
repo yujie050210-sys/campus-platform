@@ -47,6 +47,11 @@ if (localStorage.getItem("motion") === "off") {
   document.documentElement.dataset.motion = "off";
 }
 
+// 「关闭透明效果」：关掉全部 backdrop-filter 与折射带，壳层退回实底（见 tokens.css 末尾）。
+if (localStorage.getItem("transparency") === "off") {
+  document.documentElement.dataset.transparency = "off";
+}
+
 attachNetworkListeners();
 installAuthFetchGuard();
 

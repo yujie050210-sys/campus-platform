@@ -185,8 +185,10 @@ watch(
 .source-panel {
   width: 360px;
   flex: 0 0 360px;
-  border-left: 1px solid var(--color-hairline);
-  background: var(--color-canvas);
+  /* 抽屉本体：实底卡面 + A 版抽屉阴影；磨砂由壳层统一加，这里不写 backdrop-filter。 */
+  background: var(--card-solid);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shell-shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -200,18 +202,19 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: 1px solid var(--line);
 }
 
 .source-eyebrow {
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: var(--color-muted);
+  color: var(--ink-3);
 }
 
 .source-no {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+  color: var(--ink);
 }
 
 .source-body {
@@ -223,10 +226,11 @@ watch(
 .source-title {
   font-family: var(--font-display);
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.3;
   margin: 12px 0 16px;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.01em;
+  color: var(--ink);
 }
 
 .meta {
@@ -234,7 +238,7 @@ watch(
   gap: 10px;
   margin: 0 0 20px;
   padding-bottom: 18px;
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: 1px solid var(--line);
 }
 
 .meta div {
@@ -245,24 +249,25 @@ watch(
 }
 
 .meta dt {
-  color: var(--color-muted);
+  color: var(--ink-3);
 }
 
 .meta dd {
   margin: 0;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .quote-block {
-  background: var(--color-parchment);
-  border-radius: var(--radius-md);
+  background: var(--well);
+  border-radius: var(--r-md);
   padding: 16px;
+  box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--well-line);
 }
 
 .quote-label {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--color-muted);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
   margin-bottom: 8px;
 }
 
@@ -270,7 +275,7 @@ watch(
   margin: 0;
   font-size: 14px;
   line-height: 1.75;
-  color: var(--color-ink);
+  color: var(--ink);
   white-space: pre-wrap;
 }
 
@@ -279,7 +284,7 @@ watch(
 }
 
 .alert {
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 14px;
   font-size: 13px;
   margin-bottom: 16px;
@@ -296,22 +301,24 @@ watch(
 }
 
 .alert--warning {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .alert--muted {
-  background: var(--color-parchment);
-  color: var(--color-muted-80);
+  background: var(--well);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .demo-note {
   display: inline-block;
-  font-size: 11px;
-  color: var(--color-warning);
-  background: var(--color-warning-bg);
-  padding: 3px 8px;
-  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
   margin-bottom: 8px;
 }
 
@@ -321,7 +328,7 @@ watch(
 }
 
 .error-text {
-  color: var(--color-danger);
+  color: var(--bad);
   font-size: 13px;
 }
 
@@ -334,8 +341,8 @@ watch(
     z-index: 45;
     width: min(440px, 92vw);
     flex: none;
-    border-left: 1px solid var(--color-hairline);
-    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.12);
+    border-radius: var(--r-xl) 0 0 var(--r-xl);
+    box-shadow: var(--drawer-shadow, var(--shell-shadow)), inset 1px 0 0 var(--line), inset 0 1px 0 var(--card-line);
   }
 }
 
@@ -343,6 +350,7 @@ watch(
   .source-panel {
     top: 96px;
     width: 100vw;
+    border-radius: 0;
   }
 }
 </style>

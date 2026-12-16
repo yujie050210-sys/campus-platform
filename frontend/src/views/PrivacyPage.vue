@@ -402,7 +402,7 @@ async function remove() {
   padding-left: 18px;
   font-size: 14px;
   line-height: 1.8;
-  color: var(--color-muted-80);
+  color: var(--ink-2);
 }
 
 .scope-list {
@@ -410,8 +410,8 @@ async function remove() {
   flex-direction: column;
   gap: 10px;
   padding: 12px 0;
-  border-top: 1px solid var(--color-divider);
-  border-bottom: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 
 .scope-option {
@@ -421,18 +421,18 @@ async function remove() {
 .scope-impact {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
   line-height: 1.5;
 }
 
 .danger-block {
-  border-color: rgba(180, 35, 24, 0.24);
+  box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--bad) 26%, transparent), inset 0 1px 0 var(--card-line);
 }
 
 .delete-result {
   padding-top: 12px;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -454,7 +454,7 @@ async function remove() {
 }
 
 .delete-result-row dt {
-  color: var(--color-muted-80);
+  color: var(--ink-2);
 }
 
 .delete-result-row dd {

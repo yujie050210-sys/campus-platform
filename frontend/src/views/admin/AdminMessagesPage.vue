@@ -131,8 +131,8 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px;
-  margin-bottom: 20px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
   flex-wrap: wrap;
 }
 
@@ -143,15 +143,15 @@ onMounted(load);
 .conv-link {
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .conv-link:hover {
-  color: var(--color-primary);
+  color: var(--accent-deep);
 }
 
 .banner {
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   margin-bottom: 16px;
@@ -160,13 +160,14 @@ onMounted(load);
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 4px 0;
+  padding: 16px 4px 0;
 }
 
 @media (max-width: 734px) {

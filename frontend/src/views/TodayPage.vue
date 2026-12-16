@@ -1262,24 +1262,14 @@ onMounted(() => {
   gap: 20px;
 }
 
+/* 票根：深炭渐变由 v4.css 的 .board__aside 提供，这里不覆盖底色，只留排版。 */
 .today-hero-aside {
   position: relative;
   overflow: hidden;
-  padding: 18px;
+  padding: 20px 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background-color: var(--card-solid);
-  background-image:
-    radial-gradient(130% 100% at 100% 100%, var(--accent-soft), transparent 64%),
-    repeating-linear-gradient(
-      125deg,
-      var(--well) 0px,
-      var(--well) 1px,
-      transparent 1px,
-      transparent 8px
-    );
-  border-left: 1px solid var(--line);
 }
 
 .hero-aside__tag {
@@ -1288,20 +1278,20 @@ onMounted(() => {
   gap: 5px;
   font-size: 11.5px;
   font-weight: 650;
-  color: var(--accent-deep);
+  color: var(--accent-light);
 }
 
 .hero-aside__title {
   font-size: 16px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--on-dark);
   line-height: 1.35;
   padding-right: 44px;
 }
 
 .hero-aside__meta {
   font-size: 12px;
-  color: var(--ink-3);
+  color: color-mix(in srgb, var(--on-dark) 72%, transparent);
   line-height: 1.5;
   padding-right: 48px;
 }
@@ -1313,7 +1303,7 @@ onMounted(() => {
   gap: 4px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--accent-deep);
+  color: var(--accent-light);
 }
 
 .hero-aside__cta {
@@ -1329,8 +1319,8 @@ onMounted(() => {
   height: 58px;
   padding: 8px 18px 12px 14px;
   border-radius: 22px 0 0 0;
-  background: linear-gradient(145deg, #ff8a5e, #f2643d);
-  color: #fff;
+  background: var(--accent-grad);
+  color: var(--accent-ink);
   display: grid;
   place-items: center;
   font-size: 12.5px;
@@ -1391,42 +1381,32 @@ onMounted(() => {
   z-index: 1;
 }
 
-:root[data-theme="dark"] .metric-band.is-bloom::after {
-  mix-blend-mode: screen;
-}
-
-.checkin-btn:disabled {
-  opacity: 0.62;
-  cursor: default;
-}
-
 .t-row.is-course {
-  opacity: 0.72;
-  background: rgba(45, 118, 210, 0.06);
-  border-radius: 10px;
+  background: var(--well);
 }
 
 .t-status--course {
-  background: rgba(45, 118, 210, 0.12);
-  color: var(--color-primary);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink-3);
 }
 
 .conflict-pill {
   display: inline-block;
   margin-left: 6px;
   padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--color-warning-bg, rgba(245, 158, 11, 0.15));
-  color: var(--color-warning, #b45309);
-  font-size: 10.5px;
+  border-radius: var(--r-pill);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: 11px;
 }
 
 .conflict-warn {
   font-size: 12px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.14);
-  color: #9a6700;
+  border-radius: var(--r-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 
 .ddl-rail {
@@ -1458,17 +1438,17 @@ onMounted(() => {
 }
 
 .ddl-item__badge {
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--color-pearl);
-  color: var(--color-muted);
+  border-radius: var(--r-pill);
+  background: var(--well);
+  color: var(--ink-3);
   flex-shrink: 0;
 }
 
 .ddl-item__badge.is-urgent {
-  background: rgba(245, 158, 11, 0.15);
-  color: #9a6700;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 
 .ddl-item__badge.is-overdue {

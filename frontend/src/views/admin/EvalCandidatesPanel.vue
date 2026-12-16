@@ -725,27 +725,30 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-hairline);
-  background: var(--color-pearl);
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   font-size: 13px;
+  color: var(--ink-2);
 }
 
 .banner {
-  border-radius: var(--radius-md);
-  padding: 10px 14px;
+  border-radius: var(--r-md);
+  padding: 12px 16px;
   font-size: 13px;
 }
 
 .banner-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .eval-list {
@@ -757,7 +760,8 @@ onBeforeUnmount(() => {
 .eval-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  padding: 20px;
 }
 
 .eval-card__head {
@@ -778,9 +782,9 @@ onBeforeUnmount(() => {
 .status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -802,15 +806,16 @@ onBeforeUnmount(() => {
 
 .status-pill--primary,
 .status-pill--info {
-  background: var(--color-pearl);
-  color: var(--color-primary);
-  border: 1px solid var(--color-hairline);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .status-pill--neutral,
 .status-pill--muted {
-  background: var(--color-parchment);
-  color: var(--color-muted);
+  background: var(--well);
+  color: var(--ink-3);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .eval-question {
@@ -821,11 +826,11 @@ onBeforeUnmount(() => {
 }
 
 .eval-bad-answer {
-  font-size: 12px;
-  color: var(--color-muted);
-  border-left: 2px solid var(--color-divider);
-  padding-left: 10px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  border-left: 2px solid var(--line-2);
+  padding-left: 12px;
+  line-height: 1.6;
 }
 
 .eval-meta {
@@ -836,29 +841,32 @@ onBeforeUnmount(() => {
 }
 
 .eval-golden {
-  font-size: 12.5px;
-  color: var(--color-ink);
-  background: var(--color-pearl);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
 }
 
 .eval-alert {
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
   color: var(--color-danger);
   background: var(--color-danger-bg);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
 }
 
 .eval-edit-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-hairline);
-  background: var(--color-pearl);
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .edit-row {
@@ -870,9 +878,10 @@ onBeforeUnmount(() => {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--color-muted);
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .eval-actions {

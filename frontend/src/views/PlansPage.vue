@@ -417,62 +417,67 @@ onMounted(load);
 
 <style scoped>
 .error-banner {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
+  margin-bottom: 16px;
   padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
   font-size: 13px;
 }
 
+/* ---------- 计划卡 ---------- */
 .plan-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 
 .plan-card {
-  border: 1px solid var(--v4-glass-stroke);
-  border-radius: 16px;
-  padding: 18px 20px;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  cursor: pointer;
+  transition: box-shadow var(--dur-fast) var(--ease);
 }
 
 .plan-card:hover {
-  border-color: var(--v4-accent-line);
-  box-shadow: 0 10px 24px rgba(43, 82, 117, 0.10);
+  box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--card-line);
 }
 
 .plan-head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
 .plan-code {
   flex: 0 0 auto;
-  min-width: 30px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 6px;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(47, 114, 200, 0.08);
-  color: var(--v4-accent);
-  font-size: 8.5px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent-deep);
+  font-family: var(--num);
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
 
 .plan-card h2 {
   font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
   letter-spacing: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -480,74 +485,112 @@ onMounted(load);
 }
 
 .goal {
-  font-size: 11.5px;
-  color: var(--color-muted);
+  font-size: 13px;
   line-height: 1.6;
+  color: var(--ink-2);
 }
 
+/* 起止 / 每日可用 / 任务：凹槽 kv；起止占满一行，日期区间不被挤断 */
 .plan-meta {
-  display: flex;
-  gap: 22px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin: 0;
 }
 
+.plan-meta > div {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+}
+
+.plan-meta > div:first-child {
+  grid-column: 1 / -1;
+}
+
 .plan-meta dt {
-  font-size: 9px;
-  color: var(--color-muted);
-  margin-bottom: 3px;
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-bottom: 2px;
 }
 
 .plan-meta dd {
   margin: 0;
-  font-size: 11.5px;
-  color: var(--v4-ink);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .progress {
-  height: 3px;
-  background: rgba(46, 86, 123, 0.12);
-  border-radius: 999px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   overflow: hidden;
 }
 
 .progress span {
   display: block;
   height: 100%;
-  background: var(--color-primary);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
 }
 
 .go {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .plan-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 2px;
 }
 
+/* ---------- 未归属计划的任务：每行一条凹槽行（对齐原型 .sched 的写法） ---------- */
 .unplanned {
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .plain-list {
   list-style: none;
   padding: 0;
   margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .plain-list li {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0;
-  border-top: 1px solid var(--color-divider);
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   font-size: 14px;
+  color: var(--ink);
+}
+
+.plain-list .caption {
+  flex: 0 0 auto;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 833px) {
   .plan-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-meta {
     grid-template-columns: minmax(0, 1fr);
   }
 }

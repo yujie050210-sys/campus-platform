@@ -186,32 +186,34 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 14px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
 }
 
 .doc-link {
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .doc-link:hover {
-  color: var(--color-primary);
+  color: var(--accent-deep);
 }
 
 .progress {
   width: 96px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--color-divider);
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   overflow: hidden;
 }
 
 .progress span {
   display: block;
   height: 100%;
-  background: var(--color-primary);
-  border-radius: 2px;
+  background: var(--accent);
+  border-radius: var(--r-pill);
 }
 
 .progress span.failed {
@@ -220,34 +222,36 @@ onMounted(load);
 
 .reason {
   max-width: 220px;
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .banner {
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   margin-bottom: 16px;
 }
 
 .banner-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .pager {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 4px 0;
+  padding: 16px 4px 0;
 }
 </style>

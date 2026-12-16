@@ -490,7 +490,7 @@ onBeforeUnmount(() => {
       </div>
       <button
         type="button"
-        class="btn btn--soft"
+        class="btn btn-quiet btn-sm"
         @click="emit('fallback-chunks', '离线模式未缓存 PDF 原件')"
       >
         切换切片视图
@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
         <div class="pdf-viewer__nav">
           <button
             type="button"
-            class="btn btn--soft"
+            class="btn btn-quiet btn-sm"
             :disabled="currentPage <= 1 || loading"
             @click="goPage(currentPage - 1)"
           >
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
           </span>
           <button
             type="button"
-            class="btn btn--soft"
+            class="btn btn-quiet btn-sm"
             :disabled="currentPage >= totalPages || loading"
             @click="goPage(currentPage + 1)"
           >
@@ -523,10 +523,10 @@ onBeforeUnmount(() => {
 
         <div class="pdf-viewer__controls">
           <span v-if="sourceMode === 'offline'" class="pdf-viewer__badge">离线缓存原件</span>
-          <button type="button" class="btn btn--soft" :disabled="loading" @click="zoom(-0.2)">-</button>
+          <button type="button" class="btn btn-quiet btn-sm" :disabled="loading" @click="zoom(-0.2)">-</button>
           <span class="pdf-viewer__scale">{{ Math.round(scale * 100) }}%</span>
-          <button type="button" class="btn btn--soft" :disabled="loading" @click="zoom(0.2)">+</button>
-          <button type="button" class="btn btn--soft" :disabled="loading" @click="rotateCw">
+          <button type="button" class="btn btn-quiet btn-sm" :disabled="loading" @click="zoom(0.2)">+</button>
+          <button type="button" class="btn btn-quiet btn-sm" :disabled="loading" @click="rotateCw">
             旋转 90°
           </button>
         </div>
@@ -540,7 +540,7 @@ onBeforeUnmount(() => {
         <span>{{ errorText }}</span>
         <button
           type="button"
-          class="btn btn--soft"
+          class="btn btn-quiet btn-sm"
           @click="emit('fallback-chunks', errorText)"
         >
           返回切片视图
@@ -571,7 +571,7 @@ onBeforeUnmount(() => {
 .pdf-viewer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .pdf-viewer__toolbar {
@@ -581,8 +581,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: var(--v3-r-card, 12px);
-  background: var(--v3-glass, rgba(255, 255, 255, 0.8));
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .pdf-viewer__nav,
@@ -594,27 +595,31 @@ onBeforeUnmount(() => {
 
 .pdf-viewer__page-ind,
 .pdf-viewer__scale {
-  font-size: 12px;
-  color: var(--v3-ink, #0f172a);
+  font-family: var(--num);
+  font-size: 12.5px;
+  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   min-width: 56px;
   text-align: center;
 }
 
 .pdf-viewer__badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 99px;
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  white-space: nowrap;
 }
 
 .pdf-viewer__notice {
-  font-size: 12px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--color-warning-bg, #fef3c7);
-  color: var(--color-warning, #b45309);
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .pdf-viewer__error,
@@ -623,25 +628,28 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--v3-r-card, 12px);
-  background: var(--color-warning-bg, #fef3c7);
-  color: var(--color-warning, #92400e);
-  font-size: 12.5px;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--r-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .pdf-viewer__fallback p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .pdf-viewer__stage {
   position: relative;
   overflow: auto;
-  padding: 12px;
-  border-radius: var(--v3-r-card, 12px);
-  background: rgba(15, 23, 42, 0.05);
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   min-height: 360px;
   display: flex;
   justify-content: center;
@@ -650,19 +658,21 @@ onBeforeUnmount(() => {
 
 .pdf-viewer__canvas-wrap {
   position: relative;
+  /* 纸面固定为白色：PDF 画布本身不透明，页面在暗色主题下也保持白纸。 */
   background: #fff;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow);
 }
 
 .pdf-viewer__canvas {
   display: block;
 }
 
+/* 引用定位高亮：功能色（琥珀），几何由内联 style 决定，这里只管颜色。 */
 .pdf-viewer__bbox {
   position: absolute;
   pointer-events: none;
-  border: 2px solid #f59e0b;
-  background: rgba(250, 204, 21, 0.28);
+  border: 2px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
   border-radius: 3px;
   box-sizing: border-box;
 }
@@ -673,8 +683,9 @@ onBeforeUnmount(() => {
   right: 16px;
   font-size: 12px;
   padding: 4px 10px;
-  border-radius: 99px;
-  background: rgba(15, 23, 42, 0.78);
-  color: #fff;
+  border-radius: var(--r-pill);
+  background: var(--focus-card-bg);
+  color: var(--on-dark);
+  box-shadow: var(--shadow);
 }
 </style>

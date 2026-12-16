@@ -404,21 +404,23 @@ onMounted(load);
 
 .grad-title {
   margin: 0;
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-size: 22px;
   font-weight: 700;
-  color: var(--v3-ink);
+  letter-spacing: -0.01em;
+  color: var(--ink);
 }
 
 .grad-profile {
   margin: 4px 0 0;
   font-size: 12.5px;
-  color: var(--v3-muted);
+  color: var(--ink-3);
 }
 
 .grad-loading {
   margin: 0 0 8px;
   font-size: 13px;
-  color: var(--v3-muted);
+  color: var(--ink-3);
 }
 
 .grad-error {
@@ -426,20 +428,20 @@ onMounted(load);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
 }
 
 .grad-empty-banner {
-  border-radius: var(--radius-md);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
-  background: rgba(217, 140, 35, 0.12);
-  color: var(--v3-warn2);
-  border: 1px solid rgba(217, 140, 35, 0.25);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .branch-grid {
@@ -464,36 +466,37 @@ onMounted(load);
 
 .branch-card__title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--v3-ink);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
 }
 
 .grades-card__count {
-  font-size: 12px;
-  color: var(--v3-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
 }
 
 .status-pill {
   padding: 2px 10px;
-  border-radius: 99px;
+  border-radius: var(--r-pill);
   font-size: 12px;
   font-weight: 600;
 }
 
 .status-pill--met {
-  background: rgba(34, 139, 94, 0.14);
-  color: var(--v3-ok);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
 }
 
 .status-pill--unmet {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
 }
 
 .status-pill--unknown {
-  background: rgba(120, 132, 148, 0.14);
-  color: var(--v3-muted);
+  background: var(--well);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .branch-card__rule {
@@ -501,25 +504,46 @@ onMounted(load);
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
-  color: var(--v3-soft);
+  font-size: 12.5px;
+  color: var(--ink-2);
   margin-bottom: 8px;
 }
 
 .branch-card__reason {
   margin: 0 0 10px;
   font-size: 12.5px;
-  color: var(--v3-warn2);
+  color: var(--warn);
 }
 
 .warn-badge {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 99px;
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  font-size: 11px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+  font-size: 11.5px;
   font-weight: 600;
+}
+
+/* 表格外框：.v3-table（v3.css）给了 r-lg 圆角 + 卡片描边，这里只压掉它的行高/网格，
+   让本表的 5 列网格（.branch-table__* / .grades-table__*）生效 */
+.branch-table,
+.grades-table {
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+}
+
+.branch-table .v3-table__row,
+.grades-table .v3-table__row {
+  display: grid;
+  height: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.branch-table .v3-table__row:last-child,
+.grades-table .v3-table__row:last-child {
+  border-bottom: 0;
 }
 
 .branch-table__head,
@@ -529,52 +553,54 @@ onMounted(load);
   grid-template-columns: minmax(0, 1.8fr) 68px 62px 62px 62px;
   gap: 8px;
   align-items: center;
-  padding: 8px 12px;
+  padding: 10px 12px;
 }
 
 .branch-table__head,
 .grades-table__head {
-  font-size: 11px;
-  color: var(--v3-muted2);
-  border-bottom: 1px solid var(--v3-track);
+  font-size: 12px;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
 }
 
 .branch-table__totals {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  border-top: 1px solid var(--v3-track);
-  color: var(--v3-ink);
+  border-top: 1px solid var(--line-2);
+  color: var(--ink);
 }
 
 .branch-table__empty {
   padding: 14px 12px;
   margin: 0;
   font-size: 12.5px;
-  color: var(--v3-muted);
+  color: var(--ink-3);
 }
 
 .req-name {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 13px;
-  color: var(--v3-ink);
+  font-size: 13.5px;
+  color: var(--ink);
 }
 
 .req-reason {
-  font-size: 11px;
-  color: var(--v3-warn2);
+  font-size: 12px;
+  color: var(--warn);
 }
 
 .req-status {
-  font-size: 12px;
-  color: var(--v3-soft);
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 
 .req-num {
-  font-size: 12px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   text-align: right;
-  color: var(--v3-ink);
+  color: var(--ink);
 }
 
 .grades-table__head,
@@ -592,25 +618,26 @@ onMounted(load);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
 .grades-table__row:hover {
-  background: rgba(255, 255, 255, 0.35);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 
 .grade-course-name {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: var(--v3-ink);
+  color: var(--ink);
 }
 
 .grade-attempt-tag {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
-  color: var(--v3-muted);
+  color: var(--ink-3);
 }
 
 .grade-source {
@@ -619,13 +646,13 @@ onMounted(load);
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--v3-soft);
+  color: var(--ink-2);
 }
 
 .attempts-panel {
   padding: 6px 12px 10px 24px;
-  background: rgba(120, 132, 148, 0.06);
-  border-top: 1px dashed var(--v3-track);
+  background: var(--card-solid);
+  border-top: 1px dashed var(--line-2);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -635,8 +662,8 @@ onMounted(load);
   display: grid;
   grid-template-columns: 110px 90px 80px 90px minmax(0, 1fr);
   gap: 8px;
-  font-size: 12px;
-  color: var(--v3-soft);
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 
 @media (max-width: 833px) {

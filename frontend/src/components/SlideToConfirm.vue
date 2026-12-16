@@ -343,9 +343,11 @@ defineExpose({ reset });
   width: 100%;
   max-width: 320px;
   height: 52px;
-  border-radius: var(--radius-pill);
-  background-color: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  border-radius: var(--r-pill);
+  /* 两个使用点（FocusPage / MotionDemoPage）都是暗色瓦片底：
+     轨道用暗底上读得清的面，不写字面色；白色透明度是固定深色面上的例外 */
+  background-color: color-mix(in srgb, var(--on-dark) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-dark) 18%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -358,7 +360,7 @@ defineExpose({ reset });
 }
 
 .slide-confirm:focus-visible {
-  outline: 2px solid var(--color-primary-on-dark);
+  outline: 2px solid var(--accent-light);
   outline-offset: 3px;
 }
 
@@ -368,8 +370,9 @@ defineExpose({ reset });
 }
 
 .slide-confirm__label {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.8);
+  font-size: 13.5px;
+  font-weight: 550;
+  color: color-mix(in srgb, var(--on-dark) 82%, transparent);
   pointer-events: none;
   /* 默认 1；只有「真实拖拽中」按进度淡出。
      armed 是程序置位、没有拖拽进度，若也用 --p 驱动文案会淡到看不见 —— 所以下面强制回 1。 */
@@ -386,7 +389,7 @@ defineExpose({ reset });
 .slide-confirm.is-armed .slide-confirm__label,
 .slide-confirm.is-locked .slide-confirm__label {
   opacity: 1;
-  color: #fff;
+  color: var(--on-dark);
 }
 
 .slide-confirm__thumb {
@@ -396,8 +399,8 @@ defineExpose({ reset });
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background-color: #fff;
-  color: #1d1d1f;
+  background-color: var(--on-dark);
+  color: var(--color-tile);
   display: grid;
   place-items: center;
   /* 松手 / tap 归位：弹簧曲线，过冲 ≤4% */
@@ -414,17 +417,17 @@ defineExpose({ reset });
 }
 
 .slide-confirm.is-armed .slide-confirm__thumb {
-  background-color: rgba(255, 255, 255, 0.9);
+  background-color: var(--accent-light);
 }
 
 .slide-confirm.is-locked .slide-confirm__thumb {
-  background-color: var(--color-primary-on-dark);
-  color: #fff;
+  background-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .slide-hint {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.42);
+  font-size: 12px;
+  color: color-mix(in srgb, var(--on-dark) 46%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -180,8 +180,15 @@ onMounted(load);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 16px;
-  padding: 18px 24px;
-  margin-bottom: 28px;
+  padding: 20px 24px;
+  margin-bottom: 20px;
+}
+
+.stat {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .stat span {
@@ -190,8 +197,11 @@ onMounted(load);
 }
 
 .stat__value {
-  font-size: 18px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
   font-weight: 600;
+  color: var(--ink);
 }
 
 .thread {
@@ -202,15 +212,15 @@ onMounted(load);
 }
 
 .turn {
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  padding: 18px 20px;
-  background: var(--color-canvas);
+  border-radius: var(--r-lg);
+  padding: 20px 22px;
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .turn.user {
-  background: var(--color-parchment);
-  border-color: transparent;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .turn__head {
@@ -228,8 +238,8 @@ onMounted(load);
 
 .turn__body {
   font-size: 14px;
-  line-height: 1.7;
-  color: var(--color-muted-80);
+  line-height: 1.8;
+  color: var(--ink-2);
 }
 
 .para {
@@ -242,7 +252,7 @@ onMounted(load);
 
 .para-strong {
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .para-list {
@@ -255,15 +265,15 @@ onMounted(load);
 }
 
 .cite-mark {
-  color: var(--color-primary);
-  font-size: 10px;
+  color: var(--accent-deep);
+  font-size: 11px;
   margin-left: 1px;
   vertical-align: super;
 }
 
 .cites {
-  margin-top: 14px;
-  border-top: 1px solid var(--color-divider);
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
   padding-top: 12px;
 }
 
@@ -281,12 +291,12 @@ onMounted(load);
 }
 
 .cite-no {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  font-size: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 11px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -295,9 +305,9 @@ onMounted(load);
 }
 
 .cite-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .retrieval {
@@ -306,14 +316,14 @@ onMounted(load);
 
 .feedback {
   margin-top: 12px;
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
 }
 
 .boundary {
-  margin-top: 28px;
+  margin-top: 24px;
   max-width: 860px;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
   padding-top: 14px;
 }
 

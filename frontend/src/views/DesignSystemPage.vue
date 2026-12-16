@@ -251,9 +251,9 @@ onMounted(readTokens);
             <p class="caption">浅底无描边，用于内嵌说明。</p>
           </article>
           <article class="tile-dark">
-            <h3 class="tagline" style="color: #fff">暗色瓦片</h3>
-            <p class="caption" style="color: #ccc">沉浸区块，标题与进度常放这里。</p>
-            <p class="row" style="margin-top: 10px; color: #2997ff; font-size: 13px">
+            <h3 class="tagline">暗色瓦片</h3>
+            <p class="caption">沉浸区块，标题与进度常放这里。</p>
+            <p class="row tile-dark__note">
               <Check :size="13" /> 对比度按暗底重算
             </p>
           </article>
@@ -354,10 +354,10 @@ onMounted(readTokens);
 .current-mode code,
 .hint code {
   font-family: var(--font-mono);
-  font-size: 11px;
-  background: var(--color-parchment);
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 12px;
+  background: var(--well);
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
 }
 
 .block {
@@ -366,51 +366,51 @@ onMounted(readTokens);
 
 .block__title {
   font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--color-muted);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+  color: var(--ink);
   margin-bottom: 14px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: 1px solid var(--line);
 }
 
 .swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
 }
 
 .swatch {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
-  padding: 10px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .swatch__chip {
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
-  border: 1px solid var(--color-divider);
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line-2);
   flex-shrink: 0;
 }
 
 .swatch__name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .swatch__value {
-  font-size: 10px;
-  color: var(--color-muted);
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .swatch .caption {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .type-list {
@@ -425,12 +425,12 @@ onMounted(readTokens);
   gap: 18px;
   align-items: baseline;
   padding-bottom: 10px;
-  border-bottom: 1px dashed var(--color-divider);
+  border-bottom: 1px dashed var(--line-2);
 }
 
 .type-row__spec {
-  font-size: 10px;
-  color: var(--color-muted);
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .type-note {
@@ -454,8 +454,8 @@ onMounted(readTokens);
 .radius-box {
   width: 54px;
   height: 54px;
-  background: var(--color-parchment);
-  border: 1px solid var(--color-hairline);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
 .space-list {
@@ -472,9 +472,9 @@ onMounted(readTokens);
 
 .space-bar {
   height: 10px;
-  background: var(--color-primary);
-  opacity: 0.28;
-  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.3;
+  border-radius: var(--r-pill);
   min-width: 2px;
 }
 
@@ -493,9 +493,9 @@ onMounted(readTokens);
 }
 
 .motion-sub {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--color-muted);
+  color: var(--ink-2);
   margin-bottom: 8px;
 }
 
@@ -510,7 +510,7 @@ onMounted(readTokens);
   align-items: baseline;
   gap: 10px;
   padding: 6px 0;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
   font-size: 13px;
 }
 
@@ -520,16 +520,16 @@ onMounted(readTokens);
 
 .token-list code {
   font-family: var(--font-mono);
-  font-size: 11px;
-  background-color: var(--color-parchment);
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 12px;
+  background-color: var(--well);
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
   white-space: nowrap;
 }
 
 .token-list .num {
-  font-size: 11px;
-  color: var(--color-muted);
+  font-size: 12px;
+  color: var(--ink-3);
   white-space: nowrap;
 }
 
@@ -542,9 +542,9 @@ onMounted(readTokens);
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 24px;
   padding: 20px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  background-color: var(--color-card);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
   margin-bottom: 12px;
 }
 
@@ -560,11 +560,22 @@ onMounted(readTokens);
   font-size: 13px;
 }
 
+/* 暗色瓦片内的说明：底色由 .tile-dark 决定，这里只给暗底上读得清的字色 */
+.tile-dark .caption {
+  color: var(--color-body-muted);
+}
+
+.tile-dark__note {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--accent-light);
+}
+
 /* demo 用的勾选框与生产页同一套规则（终态是普通 CSS，不是 keyframes） */
 .demo-check {
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   border: 1.5px solid var(--color-control-border);
   background-color: transparent;
   color: transparent;
@@ -586,9 +597,9 @@ onMounted(readTokens);
 }
 
 .demo-check.checked {
-  background-color: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .demo-check.checked svg {
@@ -599,8 +610,8 @@ onMounted(readTokens);
 .demo-progress {
   width: 100%;
   height: 6px;
-  border-radius: 999px;
-  background-color: var(--color-divider);
+  border-radius: var(--r-pill);
+  background-color: var(--well);
   overflow: hidden;
 }
 
@@ -608,8 +619,8 @@ onMounted(readTokens);
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 999px;
-  background-color: var(--color-primary);
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
   transform-origin: left center;
   transition: transform var(--dur-deliberate) var(--ease-standard);
 }

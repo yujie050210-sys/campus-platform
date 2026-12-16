@@ -520,92 +520,105 @@ onMounted(() => load(true));
 .back {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
-  font-size: 10.5px;
-  padding: 0;
+  gap: 6px;
   margin-bottom: 12px;
+  padding: 6px 10px 6px 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 550;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
 }
 
 .back:hover {
-  color: var(--color-primary);
+  color: var(--accent-deep);
+  background: var(--well);
 }
 
+/* ---------- 计划头 ---------- */
 .plan-head {
   display: flex;
   justify-content: space-between;
-  gap: 24px;
   align-items: flex-start;
+  gap: 24px;
   flex-wrap: wrap;
 }
 
 .eyebrow {
-  font-size: 8.5px;
-  letter-spacing: 0.14em;
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--color-muted);
-  margin-bottom: 6px;
+  color: var(--ink-3);
+  margin-bottom: 8px;
 }
 
 .plan-title-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
 .plan-code {
   flex: 0 0 auto;
-  min-width: 32px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 7px;
+  min-width: 36px;
+  height: 26px;
+  padding: 0 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(47, 114, 200, 0.08);
-  border: 1px solid var(--v4-accent-line);
-  color: var(--v4-accent);
-  font-size: 9px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent-deep);
+  font-family: var(--num);
+  font-size: 12px;
   font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 h1 {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.2px;
-  line-height: 1.2;
-  color: var(--v4-ink);
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--ink);
 }
 
 .goal {
-  margin-top: 6px;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: var(--color-muted);
+  margin-top: 8px;
   max-width: 640px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
 }
 
 .meta-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 12px;
+  margin-top: 12px;
   flex-wrap: wrap;
 }
 
 .meta-row .caption {
-  font-size: 10px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
 }
 
+/* 进度条：首帧 scaleX(0)，数据到达后长到目标值（由脚本加 .is-ready） */
 .progress-bar {
-  height: 3px;
-  background: rgba(46, 86, 123, 0.12);
-  border-radius: 999px;
-  margin: 14px 0 16px;
+  height: 8px;
+  margin: 18px 0 18px;
+  border-radius: var(--r-pill);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   overflow: hidden;
 }
 
@@ -613,12 +626,12 @@ h1 {
   display: block;
   height: 100%;
   width: 100%;
-  min-width: 6px;
-  background-color: var(--color-primary);
-  border-radius: 999px;
+  min-width: 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent-grad);
   transform-origin: left center;
   transform: scaleX(0);
-  transition: transform var(--dur-deliberate) var(--ease-standard);
+  transition: transform var(--dur-slow) var(--ease);
 }
 
 .progress-bar.is-ready span {
@@ -628,118 +641,118 @@ h1 {
 .add-row {
   display: flex;
   gap: 8px;
-  padding: 10px;
-  margin-bottom: 16px;
+  padding: 12px;
+  margin-bottom: 18px;
 }
 
 .add-row .date {
-  width: 160px;
-  flex: 0 0 160px;
+  width: 168px;
+  flex: 0 0 168px;
 }
 
+/* ---------- 按天分组 ---------- */
 .day-group {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 
 .day-label {
-  font-size: 10.5px;
-  color: var(--color-muted);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   font-weight: 600;
-  margin-bottom: 6px;
-  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  letter-spacing: 0.02em;
+  margin-bottom: 8px;
 }
 
 .day-card {
-  padding: 2px 16px;
+  padding: 4px 16px;
 }
 
 .task-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+  min-height: 52px;
   padding: 10px 0;
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
 }
 
 .task-row:first-child {
   border-top: 0;
 }
 
-/* Check Draw：与 TodayPage 同一套（勾号是普通 CSS 终态，不是 keyframes） */
+/* 22px 圆角勾选框：已勾选是普通 CSS 终态（强调实底 + 深色勾），不靠 keyframes */
 .check {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-  border-radius: 999px;
-  border: 1.5px solid var(--color-control-border);
-  background-color: transparent;
-  color: transparent;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  color: transparent;
   transition:
-    background-color var(--dur-instant) var(--ease-standard),
-    border-color var(--dur-instant) var(--ease-standard),
-    color var(--dur-instant) var(--ease-standard);
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
 .check svg {
   opacity: 0;
-  transform: scale(0.6);
-  transition:
-    transform var(--dur-fast) var(--ease-spring),
-    opacity var(--dur-fast) var(--ease-standard);
+  transition: opacity var(--dur-fast) var(--ease);
 }
 
 .check.checked svg {
   opacity: 1;
-  transform: scale(1);
 }
 
 @media (hover: hover) {
   .check:hover {
-    border-color: var(--color-primary);
-    color: var(--color-primary);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+    color: var(--accent);
   }
 }
 
 .check.checked {
-  background-color: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
 }
 
 .task-title {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.45;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+  color: var(--ink);
 }
 
 .task-title.done {
-  color: var(--color-muted);
+  color: var(--ink-3);
   text-decoration: line-through;
+  text-decoration-color: var(--ink-4);
 }
 
 .task-meta {
   display: flex;
-  gap: 6px;
-  margin-top: 3px;
   align-items: center;
   gap: 10px;
-  align-items: center;
-  margin-top: 5px;
+  margin-top: 4px;
   flex-wrap: wrap;
 }
 
 .task-actions {
   display: flex;
-  gap: 2px;
+  gap: 4px;
 }
 
 .reschedule {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 6px;
 }
 
 .reschedule .input {
@@ -758,17 +771,17 @@ h1 {
 }
 
 .error-banner {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
-  padding: 12px 16px;
-  font-size: 13px;
   margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+  font-size: 13px;
 }
 
 @media (max-width: 734px) {
   h1 {
-    font-size: 28px;
+    font-size: 20px;
   }
   .add-row {
     flex-wrap: wrap;

@@ -326,7 +326,7 @@ onMounted(async () => {
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 24px;
+  gap: 20px;
   align-items: start;
 }
 
@@ -336,40 +336,47 @@ onMounted(async () => {
   align-items: flex-start;
   padding: 14px 18px;
   font-size: 13px;
-  color: var(--color-muted-80);
-  margin-bottom: 20px;
+  color: var(--ink-2);
+  margin-bottom: 16px;
 }
 
 .dropzone {
-  border: 1.5px dashed var(--color-chip);
-  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--line-2);
+  border-radius: var(--r-lg);
   padding: 36px 24px;
   text-align: center;
-  background: var(--color-pearl);
+  background: var(--well);
   cursor: pointer;
   transition:
-    border-color var(--dur-base) var(--ease-standard),
-    background-color var(--dur-base) var(--ease-standard);
-  color: var(--color-muted);
+    border-color var(--dur-base) var(--ease),
+    background-color var(--dur-base) var(--ease),
+    color var(--dur-base) var(--ease);
+  color: var(--ink-3);
 }
 
 .dropzone:hover,
 .dropzone.is-dragging {
-  border-color: var(--color-primary);
-  background: var(--color-info-bg);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .dropzone.has-file {
   border-style: solid;
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.dropzone svg {
+  color: var(--accent);
 }
 
 .dropzone__title {
   margin-top: 10px;
   font-size: 15px;
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .chips {
@@ -379,30 +386,33 @@ onMounted(async () => {
 }
 
 .chip {
-  border: 1px solid var(--color-hairline);
-  background: var(--color-canvas);
-  border-radius: var(--radius-pill);
-  padding: 5px 12px;
-  font-size: 12px;
-  color: var(--color-muted-80);
+  border: 0;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: var(--r-pill);
+  padding: 6px 13px;
+  font-size: 12.5px;
+  color: var(--ink-2);
   transition:
-    border-color var(--dur-fast) var(--ease-standard),
-    background-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard);
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
 .chip:hover {
-  border-color: var(--color-chip);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
 }
 
 .chip.is-on {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 .actions {
-  border-top: 1px solid var(--color-divider);
+  border-top: 1px solid var(--line);
   padding-top: 18px;
 }
 
@@ -412,9 +422,8 @@ onMounted(async () => {
 }
 
 .side__title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: 14px;
+  font-weight: 650;
   margin-bottom: 12px;
 }
 
@@ -424,7 +433,7 @@ onMounted(async () => {
   flex-direction: column;
   gap: 10px;
   font-size: 13px;
-  color: var(--color-muted-80);
+  color: var(--ink-2);
 }
 
 .steps li {
@@ -434,8 +443,9 @@ onMounted(async () => {
 }
 
 .steps .num {
-  color: var(--color-primary);
-  font-size: 11px;
+  color: var(--accent-deep);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .facts {
@@ -444,18 +454,19 @@ onMounted(async () => {
   flex-direction: column;
   gap: 8px;
   font-size: 13px;
-  color: var(--color-muted);
+  color: var(--ink-3);
 }
 
 .facts li::before {
   content: "— ";
-  color: var(--color-chip);
+  color: var(--ink-4);
 }
 
 .error-banner {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   display: flex;

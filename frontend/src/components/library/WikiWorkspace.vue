@@ -570,7 +570,7 @@ defineExpose({
             <option value="edited">已人工编辑</option>
             <option value="stale">待审核/过期</option>
           </select>
-          <button type="button" class="btn btn--primary" @click="startCreateNew">
+          <button type="button" class="btn btn-primary" @click="startCreateNew">
             新建页
           </button>
         </div>
@@ -625,7 +625,7 @@ defineExpose({
         <button
           v-if="activePage.has_pending_candidate"
           type="button"
-          class="btn btn--soft"
+          class="btn btn-quiet btn-sm"
           @click="openCandidateReview"
         >
           查看并处理候选
@@ -663,7 +663,7 @@ defineExpose({
             <div class="wiki-ws__mode-group" role="tablist" aria-label="编辑视图模式">
               <button
                 type="button"
-                class="btn btn--soft"
+                class="btn btn-quiet btn-sm"
                 :class="{ 'is-selected': viewMode === 'edit' }"
                 @click="viewMode = 'edit'"
               >
@@ -671,7 +671,7 @@ defineExpose({
               </button>
               <button
                 type="button"
-                class="btn btn--soft"
+                class="btn btn-quiet btn-sm"
                 :class="{ 'is-selected': viewMode === 'split' }"
                 @click="viewMode = 'split'"
               >
@@ -679,7 +679,7 @@ defineExpose({
               </button>
               <button
                 type="button"
-                class="btn btn--soft"
+                class="btn btn-quiet btn-sm"
                 :class="{ 'is-selected': viewMode === 'preview' }"
                 @click="viewMode = 'preview'"
               >
@@ -689,7 +689,7 @@ defineExpose({
 
             <button
               type="button"
-              class="btn btn--primary"
+              class="btn btn-primary btn-sm"
               data-testid="wiki-save-btn"
               :disabled="saving"
               @click="saveCurrentPage"
@@ -700,7 +700,7 @@ defineExpose({
             <button
               v-if="activePage && !isCreatingNew"
               type="button"
-              class="btn btn--soft"
+              class="btn btn-quiet btn-sm"
               data-testid="wiki-to-plan-btn"
               :disabled="activePage.server_id == null"
               @click="openPlanModal"
@@ -711,7 +711,7 @@ defineExpose({
             <button
               v-if="activePage && !isCreatingNew"
               type="button"
-              class="btn btn--soft"
+              class="btn btn-quiet btn-sm"
               @click="removeCurrentPage"
             >
               删除
@@ -776,7 +776,7 @@ defineExpose({
         <section v-if="candidateModalOpen" class="wiki-ws__panel" data-testid="wiki-candidate-panel">
           <header class="wiki-ws__panel-head">
             <strong>新编译候选稿对比</strong>
-            <button type="button" class="btn btn--soft" @click="candidateModalOpen = false">关闭</button>
+            <button type="button" class="btn btn-quiet btn-sm" @click="candidateModalOpen = false">关闭</button>
           </header>
           <p v-if="candidateError" class="wiki-ws__err">{{ candidateError }}</p>
           <div v-else-if="candidateMarkdown !== null" class="wiki-ws__diff">
@@ -792,7 +792,7 @@ defineExpose({
           <div class="wiki-ws__panel-actions">
             <button
               type="button"
-              class="btn btn--soft"
+              class="btn btn-quiet btn-sm"
               :disabled="resolvingCandidate"
               @click="resolveCandidate('keep_mine', false)"
             >
@@ -800,7 +800,7 @@ defineExpose({
             </button>
             <button
               type="button"
-              class="btn btn--primary"
+              class="btn btn-primary btn-sm"
               :disabled="resolvingCandidate"
               @click="resolveCandidate('accept_candidate', false)"
             >
@@ -808,7 +808,7 @@ defineExpose({
             </button>
             <button
               type="button"
-              class="btn btn--soft"
+              class="btn btn-quiet btn-sm"
               :disabled="resolvingCandidate"
               @click="resolveCandidate('accept_candidate', true)"
             >
@@ -820,7 +820,7 @@ defineExpose({
         <section v-if="planModalOpen" class="wiki-ws__panel" data-testid="wiki-plan-panel">
           <header class="wiki-ws__panel-head">
             <strong>从个人 Wiki 生成考前复习计划（先预览再确认）</strong>
-            <button type="button" class="btn btn--soft" @click="planModalOpen = false">关闭</button>
+            <button type="button" class="btn btn-quiet btn-sm" @click="planModalOpen = false">关闭</button>
           </header>
           <p class="wiki-ws__hint">
             确认写入后，学习计划将归属「学习计划（study）」隐私域管理；在“个人文档”域清理时不会自动删除已确认计划。
@@ -836,7 +836,7 @@ defineExpose({
             </label>
             <button
               type="button"
-              class="btn btn--primary"
+              class="btn btn-primary btn-sm"
               :disabled="planningBusy"
               @click="generatePlanPreview"
             >
@@ -869,7 +869,7 @@ defineExpose({
 .wiki-ws {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -880,10 +880,11 @@ defineExpose({
 .wiki-ws__sidebar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--v3-r-card, 12px);
-  background: var(--v3-glass, rgba(255, 255, 255, 0.8));
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .wiki-ws__side-head {
@@ -895,19 +896,48 @@ defineExpose({
 .wiki-ws__search,
 .wiki-ws__select,
 .wiki-ws__title-input,
-.wiki-ws__cat-input {
+.wiki-ws__cat-input,
+.wiki-ws__plan-form input {
   width: 100%;
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 12.5px;
-  background: var(--color-paper, #fff);
-  color: var(--v3-ink, #0f172a);
+  border: 0;
+  border-radius: 14px;
+  padding: 9px 13px;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  transition:
+    box-shadow var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.wiki-ws__search::placeholder,
+.wiki-ws__title-input::placeholder,
+.wiki-ws__cat-input::placeholder {
+  color: var(--ink-3);
+}
+
+.wiki-ws__search:focus,
+.wiki-ws__select:focus,
+.wiki-ws__title-input:focus,
+.wiki-ws__cat-input:focus,
+.wiki-ws__plan-form input:focus {
+  outline: none;
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft);
 }
 
 .wiki-ws__filters {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+}
+
+.wiki-ws__filters .wiki-ws__select {
+  flex: 1;
+  min-width: 0;
 }
 
 .wiki-ws__list {
@@ -916,31 +946,39 @@ defineExpose({
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .wiki-ws__item-btn {
   width: 100%;
   text-align: left;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
   background: transparent;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.wiki-ws__item-btn:hover {
+  background: var(--well);
 }
 
 .wiki-ws__item.is-active .wiki-ws__item-btn {
-  background: var(--v3-cite-bg, rgba(37, 99, 235, 0.1));
-  border-color: var(--v3-accent, #2563eb);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .wiki-ws__item-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--v3-ink, #0f172a);
+  line-height: 1.45;
+  color: var(--ink);
 }
 
 .wiki-ws__item-meta {
@@ -950,32 +988,38 @@ defineExpose({
 }
 
 .wiki-badge {
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(148, 163, 184, 0.18);
-  color: #334155;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--well);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  white-space: nowrap;
 }
 
 .wiki-badge--fresh {
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+  box-shadow: none;
 }
 
 .wiki-badge--edited {
-  background: rgba(37, 99, 235, 0.14);
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 .wiki-badge--stale,
 .wiki-badge--candidate {
-  background: rgba(245, 158, 11, 0.18);
-  color: #b45309;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  box-shadow: none;
 }
 
 .wiki-badge--pending {
-  background: rgba(124, 58, 237, 0.14);
-  color: #6d28d9;
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  box-shadow: none;
 }
 
 .wiki-ws__main {
@@ -990,32 +1034,35 @@ defineExpose({
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--v3-r-card, 12px);
-  background: var(--color-warning-bg, #fef3c7);
-  color: var(--color-warning, #92400e);
-  font-size: 12.5px;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .wiki-ws__stale p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .wiki-ws__editor-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--v3-r-card, 12px);
-  background: var(--v3-glass, rgba(255, 255, 255, 0.8));
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .wiki-ws__toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
 }
@@ -1026,14 +1073,19 @@ defineExpose({
   gap: 8px;
 }
 
+.wiki-ws__title-input {
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .wiki-ws__cat-input {
-  max-width: 150px;
+  max-width: 160px;
 }
 
 .wiki-ws__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
@@ -1042,9 +1094,11 @@ defineExpose({
   gap: 4px;
 }
 
-.wiki-ws__mode-group .is-selected {
-  background: var(--v3-accent, #2563eb);
-  color: #fff;
+.wiki-ws__mode-group .btn.is-selected,
+.wiki-ws__mode-group .btn.is-selected:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: none;
 }
 
 .wiki-ws__panes {
@@ -1059,36 +1113,47 @@ defineExpose({
 .wiki-ws__textarea {
   width: 100%;
   min-height: 280px;
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  border-radius: 10px;
-  padding: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  border: 0;
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.7;
   resize: vertical;
-  background: var(--color-paper, #fff);
-  color: var(--v3-ink, #0f172a);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  transition:
+    box-shadow var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.wiki-ws__textarea:focus {
+  outline: none;
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft);
 }
 
 .wiki-ws__preview {
   min-height: 280px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  background: var(--color-paper, #fff);
+  padding: 18px 20px;
+  border-radius: var(--r-md);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .wiki-ws__source-picker {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--v3-cite-bg, rgba(37, 99, 235, 0.06));
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .wiki-ws__source-label {
@@ -1096,18 +1161,23 @@ defineExpose({
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
+  color: var(--ink-2);
+}
+
+.wiki-ws__source-label .wiki-ws__select {
+  flex: 1 1 220px;
 }
 
 .wiki-ws__panel {
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  border-radius: 10px;
-  padding: 12px 14px;
+  border-radius: var(--r-md);
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  background: var(--color-paper, #fff);
+  gap: 12px;
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
 }
 
 .wiki-ws__panel-head {
@@ -1115,26 +1185,33 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  font-size: 14px;
+  color: var(--ink);
 }
 
 .wiki-ws__diff {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 12px;
 }
 
 .wiki-ws__diff-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  margin-bottom: 4px;
+  color: var(--ink-3);
+  margin-bottom: 6px;
 }
 
 .wiki-ws__diff-box {
   margin: 0;
-  padding: 8px;
-  border-radius: 6px;
-  background: rgba(148, 163, 184, 0.12);
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
@@ -1151,36 +1228,43 @@ defineExpose({
 .wiki-ws__plan-form label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-}
-
-.wiki-ws__plan-form input {
-  border: 1px solid var(--color-hairline, #e2e8f0);
-  border-radius: 6px;
-  padding: 6px 8px;
+  gap: 6px;
   font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 .wiki-ws__hint,
 .wiki-ws__empty {
-  font-size: 12px;
-  color: var(--v3-muted2, #64748b);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
   margin: 0;
+}
+
+.wiki-ws__empty {
+  padding: 20px 12px;
+  text-align: center;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .wiki-ws__err {
   font-size: 12.5px;
-  color: var(--color-danger, #dc2626);
+  line-height: 1.6;
+  color: var(--color-danger);
   margin: 0;
 }
 
 .wiki-ws__notice {
-  font-size: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--color-warning-bg, #fef3c7);
-  color: var(--color-warning, #92400e);
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
   margin: 0;
 }
 

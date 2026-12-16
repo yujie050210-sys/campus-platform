@@ -16,6 +16,9 @@ const uiDensity = ref<UiDensity>(theme.density.value);
 const reduceMotion = ref(
   typeof localStorage !== "undefined" && localStorage.getItem("motion") === "off",
 );
+const transparencyOff = ref(
+  typeof localStorage !== "undefined" && localStorage.getItem("transparency") === "off",
+);
 const notifyBeforeClass = ref(preferences.prefs.notify_before_class_minutes);
 const notifyDdl = ref(preferences.prefs.notify_ddl_enabled);
 const saving = ref(false);
@@ -58,6 +61,19 @@ function toggleReduceMotion() {
     else delete document.documentElement.dataset.motion;
   }
   ElMessage.success(reduceMotion.value ? "已减弱界面动效" : "已恢复默认界面动效");
+}
+
+function toggleTransparency() {
+  transparencyOff.value = !transparencyOff.value;
+  if (typeof localStorage !== "undefined") {
+    if (transparencyOff.value) localStorage.setItem("transparency", "off");
+    else localStorage.removeItem("transparency");
+  }
+  if (typeof document !== "undefined") {
+    if (transparencyOff.value) document.documentElement.dataset.transparency = "off";
+    else delete document.documentElement.dataset.transparency;
+  }
+  ElMessage.success(transparencyOff.value ? "已关闭透明效果" : "已恢复液态玻璃");
 }
 
 async function saveReminders() {
@@ -143,7 +159,7 @@ async function persistAppearance(patch: {
         >
           <span class="theme-text">
             <strong>亮色</strong>
-            <small>白蓝柔光 · STATION DAY</small>
+            <small>暖纸白 · WARM ISLE</small>
           </span>
           <Check v-if="themeMode === 'light'" :size="14" class="theme-check" />
           <Sun v-else :size="14" class="theme-icon" />
@@ -159,7 +175,7 @@ async function persistAppearance(patch: {
         >
           <span class="theme-text">
             <strong>暗色</strong>
-            <small>深空玻璃 · STATION NIGHT</small>
+            <small>深炭玻璃 · WARM ISLE NIGHT</small>
           </span>
           <Check v-if="themeMode === 'dark'" :size="14" class="theme-check" />
           <Moon v-else :size="14" class="theme-icon" />
@@ -208,6 +224,10 @@ async function persistAppearance(patch: {
       <label class="checkline" style="margin-top: 6px;">
         <input type="checkbox" :checked="reduceMotion" @change="toggleReduceMotion" />
         减弱本机界面动效（写入本机偏好，离线生效）
+      </label>
+      <label class="checkline">
+        <input type="checkbox" :checked="transparencyOff" @change="toggleTransparency" />
+        关闭透明效果（关闭液态玻璃的模糊与折射，壳层退回实底；写入本机偏好）
       </label>
     </section>
 

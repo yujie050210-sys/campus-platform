@@ -109,21 +109,23 @@ async function acknowledgeAll() {
 </template>
 
 <style scoped>
+/* 抽屉本体（.el-drawer）由 styles/element.css 统一管，这里只画内容层 */
 .sync-drawer__head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--v4-line, #e2e8f0);
+  border-bottom: 1px solid var(--line);
 }
 .sync-drawer__status {
-  font-weight: 600;
-  font-size: 14px;
+  font-weight: 650;
+  font-size: 16px;
+  color: var(--ink);
 }
 .sync-drawer__meta {
-  font-size: 12px;
-  color: var(--v4-ink-muted, #64748b);
+  font-size: 12.5px;
+  color: var(--ink-3);
   margin-top: 2px;
 }
 .sync-drawer__actions {
@@ -135,48 +137,63 @@ async function acknowledgeAll() {
 }
 .sync-section h4 {
   font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-2);
   margin-bottom: 10px;
 }
 .sync-empty {
   font-size: 12.5px;
-  color: var(--v4-ink-muted, #64748b);
+  color: var(--ink-3);
 }
 .sync-card {
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--v4-line, #e2e8f0);
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
 }
 .sync-card.is-unread {
-  border-color: var(--color-warning, #e6a23c);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 34%, transparent);
 }
 .sync-card--error {
-  border-color: var(--color-danger, #f56c6c);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 34%, transparent);
 }
 .sync-card__head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 .sync-card__title {
   font-weight: 600;
+  font-size: 13.5px;
+  color: var(--ink);
 }
 .unread-dot {
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: #fef3c7;
-  color: #b45309;
-  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .sync-card__reason {
-  color: var(--v4-ink-muted, #64748b);
+  color: var(--ink-3);
   margin: 4px 0 6px;
 }
 .sync-card__json {
-  background: rgba(148, 163, 184, 0.12);
-  padding: 8px;
-  border-radius: 6px;
+  background: var(--card-solid);
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
   overflow-x: auto;
   max-height: 120px;
   margin: 6px 0;
@@ -184,5 +201,25 @@ async function acknowledgeAll() {
 .sync-card__foot {
   display: flex;
   gap: 8px;
+}
+
+/* 模板用的是 .btn--soft / .btn--primary，但全站样式里只定义了 .btn（透明底）。
+   不补这两条，抽屉里的「立即同步 / 我知道了 / 复制」就是没有面的文字按钮。 */
+.btn--soft {
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink-2);
+}
+.btn--soft:hover {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow);
+}
+.btn--primary {
+  background: var(--accent-grad);
+  color: var(--accent-ink);
+  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.btn--primary:hover {
+  box-shadow: 0 16px 28px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 </style>

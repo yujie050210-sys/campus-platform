@@ -497,7 +497,8 @@ onBeforeUnmount(() => {
 .rag-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
   display: flex;
@@ -512,29 +513,32 @@ onBeforeUnmount(() => {
 }
 
 .kpi-card {
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-hairline);
-  background: var(--color-pearl);
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .kpi-label {
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
 }
 
 .kpi-value {
   margin-top: 6px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-size: 22px;
   font-weight: 600;
-  color: var(--color-ink);
+  color: var(--ink);
   line-height: 1.2;
 }
 
 .kpi-sub {
   margin-top: 4px;
-  font-size: 11px;
-  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-3);
 }
 
 .charts-row {
@@ -542,13 +546,13 @@ onBeforeUnmount(() => {
 }
 
 .chart-card {
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
-  background: var(--color-canvas);
+  border-radius: var(--r-md);
+  padding: 16px;
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .chart-card__head {
@@ -560,17 +564,17 @@ onBeforeUnmount(() => {
 }
 
 .chart-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
 }
 
 .chart-legend {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-size: 11px;
-  color: var(--color-muted);
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .chart-legend span {
@@ -587,24 +591,27 @@ onBeforeUnmount(() => {
 }
 
 .swatch--answered {
-  background: var(--color-primary);
+  background: var(--accent);
 }
 
 .swatch--refused,
 .swatch--warning {
-  background: var(--color-warning);
+  background: var(--warn);
 }
 
 .swatch--error,
 .swatch--danger {
-  background: var(--color-danger);
+  background: var(--bad);
 }
 
 .chart-empty {
-  padding: 36px 0;
+  padding: 36px 16px;
   text-align: center;
-  font-size: 12px;
-  color: var(--color-muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
 }
 
 .rag-bars {
@@ -631,8 +638,8 @@ onBeforeUnmount(() => {
   max-width: 24px;
   display: flex;
   align-items: flex-end;
-  background: var(--color-pearl);
-  border-radius: 4px 4px 2px 2px;
+  background: var(--well);
+  border-radius: 6px 6px 3px 3px;
   overflow: hidden;
 }
 
@@ -641,7 +648,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   transform-origin: bottom;
-  transition: height 240ms var(--ease-standard, ease);
+  transition: height var(--dur-base) var(--ease);
 }
 
 .bar-seg {
@@ -650,21 +657,24 @@ onBeforeUnmount(() => {
 }
 
 .bar-seg--answered {
-  background: var(--color-primary);
+  background: var(--accent);
 }
 
 .bar-seg--refused {
-  background: var(--color-warning);
+  background: var(--warn);
 }
 
 .bar-seg--error {
-  background: var(--color-danger);
+  background: var(--bad);
 }
 
 .bar-label {
-  font-size: 10px;
-  color: var(--color-muted);
-  height: 14px;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-3);
+  height: 16px;
   white-space: nowrap;
 }
 
@@ -675,26 +685,27 @@ onBeforeUnmount(() => {
 }
 
 .svg-grid line {
-  stroke: var(--color-hairline);
+  stroke: var(--chart-grid);
   stroke-dasharray: 3 3;
   stroke-width: 1;
 }
 
 .svg-grid text,
 .svg-axis text {
-  fill: var(--color-muted);
-  font-size: 10px;
+  fill: var(--ink-3);
+  /* viewBox 560×180 实际渲染高度 164px（≈0.91 倍），12.5 用户单位 ≈ 11.4px */
+  font-size: 12.5px;
 }
 
 .line-refusal {
-  stroke: var(--color-danger);
+  stroke: var(--bad);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .line-empty {
-  stroke: var(--color-warning);
+  stroke: var(--warn);
   stroke-width: 2;
   stroke-dasharray: 5 3;
   stroke-linecap: round;
@@ -702,21 +713,21 @@ onBeforeUnmount(() => {
 }
 
 .dot-refusal {
-  fill: var(--color-danger);
+  fill: var(--bad);
 }
 
 .dot-empty {
-  fill: var(--color-warning);
+  fill: var(--warn);
 }
 
 .buckets-card {
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
-  background: var(--color-canvas);
+  border-radius: var(--r-md);
+  padding: 16px;
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .bucket-links {
@@ -736,31 +747,32 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) 92px;
   align-items: center;
-  gap: 10px;
-  font-size: 12px;
+  gap: 12px;
+  font-size: 12.5px;
 }
 
 .bucket-name {
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .bucket-track {
   height: 8px;
-  border-radius: 999px;
-  background: var(--color-pearl);
+  border-radius: var(--r-pill);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   overflow: hidden;
 }
 
 .bucket-fill {
   height: 100%;
-  border-radius: 999px;
-  background: var(--color-danger);
-  transition: width 240ms var(--ease-standard, ease);
+  border-radius: var(--r-pill);
+  background: var(--bad);
+  transition: width var(--dur-base) var(--ease);
 }
 
 .bucket-val {
   text-align: right;
-  color: var(--color-muted);
+  color: var(--ink-3);
   white-space: nowrap;
 }
 

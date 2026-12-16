@@ -485,6 +485,13 @@ function formatWeeks(weeks: number[], weeksCsv: string): string {
 function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   return `${meeting.weekday}-${meeting.section_start}-${meeting.section_end}-${meeting.course_name}-${meeting.weeks_csv}-${index}`;
 }
+
+/** 课程色：同一门课（按课程名）稳定落在 --c1…--c8 之一，样式里用 var(--c) 取色。 */
+function courseColorVar(meeting: AcademicTimetableMeeting): string {
+  let hash = 0;
+  for (const ch of meeting.course_name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  return `var(--c${(hash % 8) + 1})`;
+}
 </script>
 
 <template>
@@ -757,6 +764,7 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
                     :style="{
                       gridRow: `${item.sectionStart} / span ${item.sectionSpan}`,
                       gridColumn: `${item.colStart} / span ${item.colSpan}`,
+                      '--c': courseColorVar(item.meeting),
                     }"
                   >
                     <b>{{ item.meeting.course_name }}</b>
@@ -808,6 +816,7 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
                     v-for="(meeting, index) in group.meetings"
                     :key="meetingKey(meeting, index)"
                     class="tt-mobile-card"
+                    :style="{ '--c': courseColorVar(meeting) }"
                   >
                     <div class="tt-mobile-time">
                       <b class="num">{{ formatSectionRange(meeting.section_start, meeting.section_end) }}</b>
@@ -849,16 +858,17 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
 </template>
 
 <style scoped>
+/* ---------- 查询条 ---------- */
 .strip {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  margin-bottom: 16px;
   flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .term-form {
@@ -869,14 +879,13 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
 }
 
 .term-form__label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-muted-80);
+  color: var(--ink-2);
 }
 
 .term-form__input {
   width: 190px;
-  padding: 6px 10px;
 }
 
 .term-form__input--campus {
@@ -891,53 +900,53 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
 
 .week-filter__select {
   width: auto;
-  min-width: 120px;
-  padding: 4px 10px;
-  font-size: 11.5px;
+  min-width: 132px;
 }
 
+/* ---------- 提示条与状态卡 ---------- */
 .tt-filter-empty {
-  padding: 10px 14px;
+  padding: 12px 16px;
   margin-bottom: 12px;
-  border: 1px dashed var(--v4-accent-line);
-  border-radius: var(--radius-md);
-  background: var(--v4-accent-soft);
-  font-size: 12px;
-  color: var(--color-ink);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
 }
 
 .tt-state-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 24px 20px;
+  padding: 24px 22px;
   margin-top: 12px;
-  border: 1px dashed var(--color-hairline);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .tt-state-card--error {
-  border-style: solid;
-  border-color: var(--color-danger);
-  background: var(--color-danger-bg);
+  background: color-mix(in srgb, var(--bad) 8%, var(--card-solid));
+  box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--bad) 32%, transparent);
 }
 
 .tt-state-card h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
 }
 
 .tt-state-card__row {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--color-ink);
+  color: var(--ink);
 }
 
 .tt-state-card--error .tt-state-card__row {
-  color: var(--color-danger);
+  color: var(--bad);
 }
 
 .tt-state-card__actions {
@@ -948,22 +957,29 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
 
 .tt-state-card code {
   font-family: var(--font-mono);
-  font-size: 11px;
-  background: var(--color-parchment);
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--well);
 }
 
+/* ---------- 网格 ---------- */
 .tt-wrap {
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
 }
 
+/* 行高是唯一的节次单位：外层网格的 16 行与每个日列内部的 16 行必须写成同一个值，
+   否则课程卡（按行跨越）与空格子错位。改行高只改这一个数。 */
 .tt {
+  --tt-row: 76px;
+  --tt-gap: 6px;
   display: grid;
-  grid-template-columns: 96px repeat(7, minmax(0, 1fr));
-  grid-template-rows: auto repeat(16, 72px);
-  gap: 4px;
+  grid-template-columns: 104px repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(16, var(--tt-row));
+  gap: var(--tt-gap);
   min-width: 820px;
 }
 
@@ -975,9 +991,13 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
-  color: var(--color-muted);
-  letter-spacing: 0.04em;
+  padding: 8px 4px;
+  border-radius: 16px;
+  background: var(--well);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
 }
 
 .tt__day {
@@ -985,34 +1005,37 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 9px 6px;
-  border-radius: 10px;
-  border: 1px solid var(--color-hairline);
-  background: var(--color-card);
-  font-size: 12px;
+  gap: 4px 6px;
+  min-height: 52px;
+  padding: 8px 6px 9px;
+  border-radius: 16px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  font-size: 13.5px;
   font-weight: 600;
-  color: var(--color-ink);
+  line-height: 1.3;
+  color: var(--ink);
 }
 
 .tt__day.is-today {
-  border-color: var(--v4-accent-line);
-  background: var(--v4-accent-soft);
-  color: var(--color-primary);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent-deep);
 }
 
 .tt__today-badge {
-  font-size: 9.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--color-primary);
-  color: #fff;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
 }
 
 .tt__off-badge,
 .tt-mobile-off-badge {
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .tt__time {
@@ -1021,46 +1044,51 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 72px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--color-hairline);
-  background: var(--v4-glass-weak);
-  color: var(--color-muted);
+  min-height: var(--tt-row);
+  padding: 6px 4px;
+  border-radius: 16px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  color: var(--ink-3);
 }
 
 .tt__time b {
-  font-size: 11.5px;
-  color: var(--color-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
 }
 
 .tt__clock-hint {
-  font-size: 9.5px;
-  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--ink-3);
 }
 
 .tt__day-col {
   display: grid;
-  grid-template-rows: repeat(16, 72px);
-  row-gap: 4px;
-  column-gap: 4px;
+  grid-template-rows: repeat(16, var(--tt-row));
+  row-gap: var(--tt-gap);
+  column-gap: var(--tt-gap);
   min-width: 0;
 }
 
 .tt__cell {
-  min-height: 72px;
+  min-height: var(--tt-row);
   min-width: 0;
-  border-radius: 10px;
-  border: 1px solid var(--color-hairline);
-  background: var(--v4-glass-weak);
+  border-radius: 16px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
   z-index: 0;
 }
 
 .tt__cell.is-today {
-  background: var(--v4-accent-soft);
-  border-color: var(--v4-accent-line);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+/* ---------- 课程卡：面色 16% + 左侧色条 + 同色内描边 ---------- */
 .tt-course {
   position: relative;
   z-index: 1;
@@ -1069,43 +1097,69 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 8px;
-  border-left: 3px solid var(--color-primary);
-  border-top: 1px solid var(--color-hairline);
-  border-right: 1px solid var(--color-hairline);
-  border-bottom: 1px solid var(--color-hairline);
-  border-radius: 0 8px 8px 0;
-  background: var(--color-card);
+  padding: 9px 10px 9px 14px;
+  border-radius: 16px;
   overflow: hidden;
+  background: color-mix(in srgb, var(--c) 16%, var(--card-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+  color: var(--ink);
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+
+.tt-course::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--c);
+}
+
+.tt-course:hover {
+  box-shadow:
+    0 14px 24px -16px color-mix(in srgb, var(--c) 60%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent);
 }
 
 .tt-course b {
   display: block;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   line-height: 1.35;
-  color: var(--color-ink);
+  color: var(--ink);
   word-break: break-word;
 }
 
 .tt-course__meta {
-  font-size: 9.5px;
-  color: var(--color-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-2);
 }
 
 .tt-course__clock,
 .tt-course__detail {
   display: flex;
   align-items: center;
-  gap: 3px;
-  font-size: 9.5px;
-  color: var(--color-muted);
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3);
   word-break: break-word;
+}
+
+.tt-course__clock svg,
+.tt-course__detail svg {
+  flex: none;
 }
 
 .tt-course__campus {
   align-self: flex-start;
-  font-size: 9px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
 }
 
 .tt-mobile {
@@ -1113,10 +1167,11 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
 }
 
 .tt-note {
-  margin-top: 14px;
+  margin-top: 16px;
   max-width: 760px;
 }
 
+/* ---------- 移动端：按星期分组的卡片列表 ---------- */
 @media (max-width: 833px) {
   .tt-wrap:not(.tt-wrap--header-only) {
     display: none;
@@ -1133,29 +1188,33 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   }
 
   .tt-mobile-group {
-    border: 1px solid var(--color-hairline);
-    border-radius: 12px;
-    padding: 12px;
-    background: var(--color-card);
+    padding: 14px;
+    border-radius: var(--r-lg);
+    background: var(--card);
+    box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
   }
 
   .tt-mobile-group.is-today {
-    border-color: var(--v4-accent-line);
-    background: var(--v4-accent-soft);
+    box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 
   .tt-mobile-group__head {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
     flex-wrap: wrap;
   }
 
   .tt-mobile-group__head h3 {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--color-ink);
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+
+  .tt-mobile-group.is-today .tt-mobile-group__head h3 {
+    color: var(--accent-deep);
   }
 
   .tt-list {
@@ -1165,32 +1224,49 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   }
 
   .tt-mobile-card {
+    position: relative;
     display: flex;
-    gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--color-hairline);
-    border-radius: 10px;
-    background: var(--v4-glass-strong);
+    gap: 14px;
+    min-height: 56px;
+    padding: 12px 14px 12px 16px;
+    border-radius: var(--r-md);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--c) 16%, var(--card-solid));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+  }
+
+  .tt-mobile-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 12px;
+    bottom: 12px;
+    width: 4px;
+    border-radius: 0 4px 4px 0;
+    background: var(--c);
   }
 
   .tt-mobile-time {
-    flex: 0 0 92px;
+    flex: 0 0 96px;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    font-size: 10px;
-    color: var(--color-muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--ink-3);
   }
 
   .tt-mobile-time b {
-    font-size: 11.5px;
-    color: var(--color-primary);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink);
   }
 
   .tt-mobile-body {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
 
@@ -1202,25 +1278,33 @@ function meetingKey(meeting: AcademicTimetableMeeting, index: number): string {
   }
 
   .tt-mobile-title-row b {
-    font-size: 13px;
-    color: var(--color-ink);
+    font-size: 14.5px;
+    font-weight: 650;
+    line-height: 1.4;
+    color: var(--ink);
   }
 
   .tt-mobile-meta {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    color: var(--color-muted);
+    gap: 5px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--ink-2);
+  }
+
+  .tt-mobile-meta svg {
+    flex: none;
   }
 
   .tt-empty {
-    padding: 12px;
+    padding: 16px;
+    border-radius: var(--r-md);
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--well-line);
     text-align: center;
-    font-size: 11.5px;
-    color: var(--color-muted);
-    border: 1px dashed var(--color-hairline);
-    border-radius: 10px;
+    font-size: 12.5px;
+    color: var(--ink-3);
   }
 }
 </style>

@@ -225,66 +225,115 @@ onMounted(() => {
 
 <style scoped>
 .qual-tabs {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
+/* 指标带：一条卡内的分栏，和 v4.css 的 .metric-band 同构 */
 .qual-kpi-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .qual-kpi-grid > div {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  padding: 16px 18px;
+  border-left: 1px solid var(--line);
+}
+
+.qual-kpi-grid > div:first-child {
+  border-left: 0;
 }
 
 .qual-kpi__val {
+  font-family: var(--num);
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.1;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .qual-alerts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .qual-mini-list {
   list-style: none;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .qual-mini-list li {
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  padding-top: 8px;
+  gap: 12px;
+  padding: 8px 0;
   border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.qual-mini-list li:first-child {
+  border-top: 0;
 }
 
 .qual-error {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--r-sm);
   background: var(--color-danger-bg);
   color: var(--color-danger);
   font-size: 13px;
+  line-height: 1.6;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .qual-kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .qual-kpi-grid > div:nth-child(3n + 1) {
+    border-left: 0;
+  }
+
+  .qual-kpi-grid > div:nth-child(n + 4) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 960px) {
   .qual-alerts {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .qual-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .qual-kpi-grid > div:nth-child(3n + 1) {
+    border-left: 1px solid var(--line);
+  }
+
+  .qual-kpi-grid > div:nth-child(2n + 1) {
+    border-left: 0;
+  }
+
+  .qual-kpi-grid > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
   }
 }
 </style>
