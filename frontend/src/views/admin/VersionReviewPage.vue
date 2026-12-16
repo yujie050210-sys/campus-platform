@@ -82,7 +82,8 @@ async function load() {
     fill(data.version);
     const doc = await api<LibraryDocument>(`/admin/documents/${data.version.document_id}`);
     siblings.value = doc.versions;
-    replaces.value = doc.versions.filter((v) => v.status === "published").map((v) => v.id);
+    // 默认不预选任何已发布旧版，必须逐个显式勾选，避免误撤其他适用范围的版本。
+    replaces.value = [];
   } catch (err) {
     error.value = (err as ApiError).message;
   } finally {
@@ -135,14 +136,16 @@ async function publish() {
       `/admin/versions/${versionId}/publish`,
       {
         method: "POST",
-        body: { replaces_version_ids: replaces.value, expected_version: version.value?.version_no },
+        body: { replaces_version_ids: [...replaces.value], expected_version: version.value?.version_no },
       },
     );
     version.value = data.version;
-    flash.value = data.replaced_ids.length
-      ? `已发布 v${data.version.version_no}，同时下架 ${data.replaced_ids.length} 个旧版本。`
-      : `已发布 v${data.version.version_no}。`;
+    const replaced = Array.isArray(data.replaced_ids) ? data.replaced_ids : [];
+    const nextFlash = replaced.length
+      ? `已发布 v${data.version.version_no}（是否生效由适用条件决定），同时下架 ${replaced.length} 个旧版本。`
+      : `已发布 v${data.version.version_no}（是否生效由适用条件决定）。`;
     await load();
+    flash.value = nextFlash;
   } catch (err) {
     const failure = err as ApiError;
     error.value =
@@ -223,7 +226,7 @@ onMounted(async () => {
           <CheckCircle2 :size="16" />
           解析构建成功，共生成 {{ version.chunk_count }} 个可检索片段。确认内容与适用范围后发布。
         </p>
-        <p v-if="flash" class="banner banner-ok">{{ flash }}</p>
+        <p v-if="flash" class="banner banner-ok" data-testid="review-flash">{{ flash }}</p>
         <p v-if="error" class="banner banner-error">{{ error }}</p>
 
         <p v-if="version.status === 'failed'" class="banner banner-error">
@@ -358,14 +361,15 @@ onMounted(async () => {
                 <h2>发布</h2>
               </div>
               <p class="hint" style="margin-bottom: 12px">
-                发布后该版本进入学生可检索范围。被选中的旧版本将转为已下架，历史引用仍指向旧版本。
+                发布后该版本状态转为「已发布」，是否生效由适用院系、年级与有效日期条件决定。仅被显式勾选的旧版本会转为已下架，历史引用仍指向旧版本。
               </p>
               <div v-if="publishedSiblings.length" class="replaces">
-                <p class="caption">替代以下已发布版本</p>
+                <p class="caption">逐个显式勾选要替代下架的已发布版本（默认不选，不选则并行保留）</p>
                 <label v-for="item in publishedSiblings" :key="item.id" class="checkline replace-row">
                   <input
                     type="checkbox"
                     :checked="replaces.includes(item.id)"
+                    :data-testid="`review-replace-checkbox-${item.id}`"
                     @change="toggleReplace(item.id)"
                   />
                   <span class="num">v{{ item.version_no }}</span>
@@ -375,7 +379,13 @@ onMounted(async () => {
                 </label>
               </div>
               <p v-else class="hint">这是该文档的首个发布版本，无需替代其它版本。</p>
-              <button class="btn btn-primary btn-block" type="button" :disabled="busy === 'publish'" @click="publish">
+              <button
+                class="btn btn-primary btn-block"
+                type="button"
+                :disabled="busy === 'publish'"
+                data-testid="review-publish-btn"
+                @click="publish"
+              >
                 {{ busy === "publish" ? "发布中…" : "确认发布" }}
               </button>
             </section>

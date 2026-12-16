@@ -44,7 +44,10 @@ async function addToEvalCandidate(item: FeedbackRow) {
       },
     });
     addedCandidates.value = { ...addedCandidates.value, [item.id]: created.id };
-    flash.value = `已脱敏加入评测候选 #${created.id}。`;
+    flash.value =
+      typeof created.occurrence_count === "number" && created.occurrence_count > 1
+        ? `已脱敏加入评测候选 #${created.id}（同题累计 ${created.occurrence_count} 次）。`
+        : `已脱敏加入评测候选 #${created.id}。`;
   } catch (err) {
     error.value = (err as ApiError).message || "加入评测候选失败";
   } finally {
@@ -70,6 +73,7 @@ async function load() {
     const data = await api<{ items: FeedbackRow[]; total: number }>(`/admin/feedback?${params}`);
     items.value = data.items;
     total.value = data.total;
+    addedCandidates.value = {};
   } catch (err) {
     error.value = (err as ApiError).message;
   } finally {
@@ -164,7 +168,7 @@ onMounted(load);
                 <ThumbsDown v-else :size="13" />
                 {{ item.rating === "up" ? "有帮助" : "需改进" }}
               </span>
-              <p class="question">{{ item.question || "（问题标题缺失）" }}</p>
+              <p class="question">{{ item.question?.trim() || "（未能配对原问题）" }}</p>
             </div>
             <StatusTag :status="item.status" />
           </header>
@@ -175,7 +179,22 @@ onMounted(load);
             <span v-if="item.issue_type" class="tag tag-info">{{ item.issue_type }}</span>
             <span class="caption">{{ item.owner }}</span>
             <span class="caption num">{{ formatDateTime(item.created_at) }}</span>
-            <RouterLink class="text-link" :to="`/admin/messages/${item.message_id}`">查看上下文</RouterLink>
+            <RouterLink
+              v-if="item.conversation_id != null"
+              class="text-link"
+              :to="`/admin/messages/${item.conversation_id}`"
+              :data-testid="`feedback-context-link-${item.id}`"
+            >
+              查看上下文
+            </RouterLink>
+            <RouterLink
+              v-if="item.conversation_id != null"
+              class="text-link"
+              :to="`/assistant/${item.conversation_id}`"
+              :data-testid="`feedback-reask-link-${item.id}`"
+            >
+              去助手复问
+            </RouterLink>
           </div>
 
           <p v-if="item.comment" class="comment">“{{ item.comment }}”</p>

@@ -120,7 +120,7 @@ async function loadMeta() {
   }
 }
 
-async function loadDocs() {
+async function loadDocs(options?: { preserveFlash?: boolean; skipAutoSelect?: boolean }) {
   loadingDocs.value = true;
   docsError.value = "";
   try {
@@ -130,13 +130,15 @@ async function loadDocs() {
     const res = await api<{ items: LibraryDocument[]; total: number }>(`/admin/documents?${params}`);
     docs.value = res.items;
     total.value = res.total;
-    if (selectedDocId.value != null) {
-      const stillExists = res.items.some((d) => d.id === selectedDocId.value);
-      if (stillExists) {
-        void selectDoc(selectedDocId.value);
+    if (!options?.skipAutoSelect) {
+      if (selectedDocId.value != null) {
+        const stillExists = res.items.some((d) => d.id === selectedDocId.value);
+        if (stillExists) {
+          await selectDoc(selectedDocId.value, { preserveFlash: options?.preserveFlash });
+        }
+      } else if (res.items.length) {
+        await selectDoc(res.items[0].id, { preserveFlash: options?.preserveFlash });
       }
-    } else if (res.items.length) {
-      void selectDoc(res.items[0].id);
     }
   } catch (err) {
     docsError.value = err instanceof ApiError ? err.message : "加载文档列表失败";
@@ -145,20 +147,30 @@ async function loadDocs() {
   }
 }
 
-async function selectDoc(docId: number) {
+async function selectDoc(
+  docId: number,
+  options?: { preserveFlash?: boolean; preferredVersionId?: number },
+) {
   selectedDocId.value = docId;
   loadingDocDetail.value = true;
   panelError.value = "";
-  flashMsg.value = "";
+  if (!options?.preserveFlash) {
+    flashMsg.value = "";
+  }
   try {
     const detail = await api<LibraryDocument>(`/admin/documents/${docId}`);
     selectedDoc.value = detail;
-    const latest = detail.versions[0] ?? null;
-    if (latest) {
-      await selectVersion(latest.id);
+    const preferred =
+      options?.preferredVersionId != null
+        ? detail.versions.find((v) => v.id === options.preferredVersionId) ?? null
+        : null;
+    const target = preferred ?? detail.versions[0] ?? null;
+    if (target) {
+      await selectVersion(target.id);
     } else {
       activeVersionId.value = null;
       previewChunks.value = [];
+      replaceIds.value = [];
     }
   } catch (err) {
     panelError.value = err instanceof ApiError ? err.message : "加载文档版本失败";
@@ -172,7 +184,14 @@ async function selectVersion(versionId: number) {
   loadingPreview.value = true;
   panelError.value = "";
   withdrawReason.value = "";
-  replaceIds.value = publishedSiblings.value.map((v) => v.id);
+  // 默认不预选任何已发布旧版，必须由管理员逐个显式勾选要下架的版本，避免误撤其他适用范围的版本。
+  replaceIds.value = [];
+  const current = selectedDoc.value?.versions.find((v) => v.id === versionId) ?? null;
+  if (current && !["ready", "published", "withdrawn"].includes(current.status)) {
+    previewChunks.value = [];
+    loadingPreview.value = false;
+    return;
+  }
   try {
     const data = await api<{
       version: DocumentVersion;
@@ -191,11 +210,17 @@ function openUploadPanel(targetDoc: LibraryDocument | null = null, prefillTitle 
   uploadTargetDoc.value = targetDoc;
   uploadFile.value = null;
   if (uploadInputRef.value) uploadInputRef.value.value = "";
+  const baseVersion = targetDoc
+    ? targetDoc.id === selectedDocId.value && activeVersion.value
+      ? activeVersion.value
+      : targetDoc.latest_version ?? targetDoc.versions[0] ?? null
+    : null;
   uploadForm.title = targetDoc ? targetDoc.title : prefillTitle;
-  uploadForm.publisher = targetDoc?.latest_version?.publisher || "重庆文理学院";
-  uploadForm.source_url = targetDoc?.latest_version?.source_url || "";
-  uploadForm.departments = [];
-  uploadForm.grades = [];
+  uploadForm.publisher = baseVersion?.publisher || "重庆文理学院";
+  uploadForm.source_url = baseVersion?.source_url || "";
+  // 追加新版本时预填待修订版本的适用院系与年级；日期置空让用户重新核对。
+  uploadForm.departments = baseVersion ? [...(baseVersion.departments || [])] : [];
+  uploadForm.grades = baseVersion ? [...(baseVersion.grades || [])] : [];
   uploadForm.effective_at = "";
   uploadForm.expires_at = "";
   uploadOpen.value = true;
@@ -253,20 +278,32 @@ async function submitUpload() {
     const path = uploadTargetDoc.value
       ? `/admin/documents/${uploadTargetDoc.value.id}/versions`
       : "/admin/documents";
-    const created = await api<{ document: LibraryDocument; version: { id: number } }>(path, {
+    const created = await api<{
+      document: LibraryDocument;
+      version: Partial<DocumentVersion> & { id: number };
+    }>(path, {
       method: "POST",
       form,
     });
     uploadOpen.value = false;
     uploadFile.value = null;
-    flashMsg.value = "文档已上传并完成解析，可直接在本页审核并发布。";
-    await loadDocs();
+    const vStatus = created.version?.status;
+    const vBuild = created.version?.build_state;
+    const isParsed = vStatus === "ready" && vBuild === "succeeded";
+    const isFailed = vStatus === "failed" || vBuild === "failed";
+    const nextFlash = isParsed
+      ? "文档已上传并完成解析，可直接在本页审核并发布。"
+      : isFailed
+        ? "文档已上传，但构建失败，请检查错误信息后重试。"
+        : "文档已上传，当前待构建，构建完成后可在本页审核并发布。";
+    await loadDocs({ skipAutoSelect: true });
     if (created.document?.id) {
-      await selectDoc(created.document.id);
-      if (created.version?.id) {
-        await selectVersion(created.version.id);
-      }
+      await selectDoc(created.document.id, {
+        preserveFlash: true,
+        preferredVersionId: created.version?.id,
+      });
     }
+    flashMsg.value = nextFlash;
   } catch (err) {
     panelError.value = err instanceof ApiError ? err.message : "上传失败";
   } finally {
@@ -276,19 +313,42 @@ async function submitUpload() {
 
 async function publishActiveVersion() {
   if (!activeVersion.value) return;
+  const targetVersion = activeVersion.value;
   actionBusy.value = "publish";
   panelError.value = "";
   flashMsg.value = "";
   try {
-    await api(`/admin/versions/${activeVersion.value.id}/publish`, {
-      method: "POST",
-      body: { replace_version_ids: replaceIds.value },
-    });
-    flashMsg.value = `v${activeVersion.value.version_no} 已发布并生效。`;
-    await loadDocs();
-    if (selectedDocId.value) await selectDoc(selectedDocId.value);
+    const data = await api<{ version: DocumentVersion; replaced_ids?: number[] }>(
+      `/admin/versions/${targetVersion.id}/publish`,
+      {
+        method: "POST",
+        body: {
+          replaces_version_ids: [...replaceIds.value],
+          expected_version: targetVersion.version_no,
+        },
+      },
+    );
+    const replaced = Array.isArray(data?.replaced_ids) ? data.replaced_ids : [];
+    const verNo = data?.version?.version_no ?? targetVersion.version_no;
+    const nextFlash = replaced.length
+      ? `v${verNo} 已发布（是否生效由适用条件决定），同时下架 ${replaced.length} 个旧版本。`
+      : `v${verNo} 已发布（是否生效由适用条件决定）。`;
+    await loadDocs({ skipAutoSelect: true });
+    if (selectedDocId.value != null) {
+      await selectDoc(selectedDocId.value, {
+        preserveFlash: true,
+        preferredVersionId: data?.version?.id ?? targetVersion.id,
+      });
+    }
+    flashMsg.value = nextFlash;
   } catch (err) {
-    panelError.value = err instanceof ApiError ? err.message : "发布失败";
+    const failure = err as ApiError;
+    panelError.value =
+      failure instanceof ApiError && failure.code === "VERSION_CONFLICT"
+        ? "版本状态已变化，请刷新页面后重新确认。"
+        : err instanceof ApiError
+          ? err.message
+          : "发布失败";
   } finally {
     actionBusy.value = "";
   }
@@ -296,19 +356,26 @@ async function publishActiveVersion() {
 
 async function withdrawActiveVersion() {
   if (!activeVersion.value) return;
+  const targetVersion = activeVersion.value;
   const reason = withdrawReason.value.trim() || "内容已过期或由新版本替代";
   actionBusy.value = "withdraw";
   panelError.value = "";
   flashMsg.value = "";
   try {
-    await api(`/admin/versions/${activeVersion.value.id}/withdraw`, {
+    await api(`/admin/versions/${targetVersion.id}/withdraw`, {
       method: "POST",
       body: { reason },
     });
-    flashMsg.value = `v${activeVersion.value.version_no} 已撤回，不再进入检索证据。`;
+    const nextFlash = `v${targetVersion.version_no} 已撤回，不再进入检索证据。`;
     withdrawReason.value = "";
-    await loadDocs();
-    if (selectedDocId.value) await selectDoc(selectedDocId.value);
+    await loadDocs({ skipAutoSelect: true });
+    if (selectedDocId.value != null) {
+      await selectDoc(selectedDocId.value, {
+        preserveFlash: true,
+        preferredVersionId: targetVersion.id,
+      });
+    }
+    flashMsg.value = nextFlash;
   } catch (err) {
     panelError.value = err instanceof ApiError ? err.message : "撤回失败";
   } finally {
@@ -318,14 +385,21 @@ async function withdrawActiveVersion() {
 
 async function retryActiveVersion() {
   if (!activeVersion.value) return;
+  const targetVersion = activeVersion.value;
   actionBusy.value = "retry";
   panelError.value = "";
   flashMsg.value = "";
   try {
-    await api(`/admin/versions/${activeVersion.value.id}/retry`, { method: "POST" });
-    flashMsg.value = `已重新触发 v${activeVersion.value.version_no} 的解析构建。`;
-    await loadDocs();
-    if (selectedDocId.value) await selectDoc(selectedDocId.value);
+    await api(`/admin/versions/${targetVersion.id}/retry`, { method: "POST" });
+    const nextFlash = `已重新触发 v${targetVersion.version_no} 的解析构建。`;
+    await loadDocs({ skipAutoSelect: true });
+    if (selectedDocId.value != null) {
+      await selectDoc(selectedDocId.value, {
+        preserveFlash: true,
+        preferredVersionId: targetVersion.id,
+      });
+    }
+    flashMsg.value = nextFlash;
   } catch (err) {
     panelError.value = err instanceof ApiError ? err.message : "重试构建失败";
   } finally {
@@ -531,28 +605,28 @@ onMounted(async () => {
           </div>
 
           <div class="row">
-            <button type="submit" class="btn btn-primary btn-sm" :disabled="uploading">
-              {{ uploading ? "上传并解析中…" : "确认上传并构建" }}
+            <button type="submit" class="btn btn-primary btn-sm" :disabled="uploading" data-testid="govern-upload-submit">
+              {{ uploading ? "上传中…" : "确认上传并构建" }}
             </button>
           </div>
         </form>
 
-        <p v-if="flashMsg" class="gov-flash">{{ flashMsg }}</p>
+        <p v-if="flashMsg" class="gov-flash" data-testid="govern-flash">{{ flashMsg }}</p>
         <p v-if="docsError || panelError" class="gov-error" role="alert">{{ docsError || panelError }}</p>
 
         <div class="gov-split">
           <!-- 左：文档列表 -->
           <div class="card gov-list-panel">
             <div class="gov-filter">
-              <input v-model="filterQ" class="input" placeholder="搜索文档标题" @keyup.enter="loadDocs" />
-              <select v-model="filterStatus" class="select" @change="loadDocs">
+              <input v-model="filterQ" class="input" placeholder="搜索文档标题" @keyup.enter="loadDocs()" />
+              <select v-model="filterStatus" class="select" @change="loadDocs()">
                 <option value="">全部状态</option>
                 <option value="published">已发布</option>
                 <option value="ready">待审核</option>
                 <option value="failed">失败</option>
                 <option value="withdrawn">已撤回</option>
               </select>
-              <button type="button" class="btn btn-quiet btn-sm" @click="loadDocs">
+              <button type="button" class="btn btn-quiet btn-sm" @click="loadDocs()">
                 <RefreshCw :size="12" />
               </button>
             </div>
@@ -606,6 +680,7 @@ onMounted(async () => {
                   <button
                     type="button"
                     class="btn btn-secondary btn-sm"
+                    data-testid="govern-append-version-btn"
                     @click="openUploadPanel(selectedDoc)"
                   >
                     <Upload :size="12" /> 追加新版本
@@ -644,11 +719,12 @@ onMounted(async () => {
                 <div class="gov-ver-actions">
                   <template v-if="activeVersion.status === 'ready' && activeVersion.build_state === 'succeeded'">
                     <div v-if="publishedSiblings.length" class="gov-replace">
-                      <span class="caption">发布时替代以下已发布旧版（不选则并行生效）：</span>
+                      <span class="caption">发布时替代以下已发布旧版（默认不选，请逐个显式勾选要下架的版本；不选则并行保留，是否生效由适用条件决定）：</span>
                       <label v-for="sib in publishedSiblings" :key="sib.id" class="gov-replace__item">
                         <input
                           type="checkbox"
                           :checked="replaceIds.includes(sib.id)"
+                          :data-testid="`govern-replace-checkbox-${sib.id}`"
                           @change="toggleReplace(sib.id)"
                         />
                         <span>v{{ sib.version_no }} ({{ sib.grades.join("、") || "通用" }})</span>

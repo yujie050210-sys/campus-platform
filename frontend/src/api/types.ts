@@ -185,12 +185,19 @@ export interface Citation {
   version_no: number;
   locator_text: string;
   scope: string;
+  published_at?: string | null;
+  effective_at?: string | null;
+  state?: string;
+  reason?: string | null;
+  accessible?: boolean;
+  usable?: boolean;
   source_ref?: SourceRef;
 }
 
 export interface Message {
   id: number;
   role: "user" | "assistant";
+  request_id?: string | null;
   content: string;
   answer_status: "answered" | "clarify" | "refused" | "error" | "cancelled" | null;
   reason_code: string;
@@ -581,6 +588,7 @@ export interface AdminMessage extends Message {
 export interface FeedbackRow {
   id: number;
   message_id: number;
+  conversation_id?: number | null;
   question: string;
   answer_preview: string;
   rating: string;

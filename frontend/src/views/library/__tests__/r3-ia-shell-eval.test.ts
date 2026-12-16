@@ -786,4 +786,140 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(paletteWrap.text()).toContain("示例库已重置（代次 v2）");
     paletteWrap.unmount();
   });
+
+  it("P1 regression: LibraryGovernPage publish sends replaces_version_ids and expected_version without preselecting published siblings", async () => {
+    seedOwner();
+    setNavigatorOnline(true);
+
+    const publishPayloads: unknown[] = [];
+    const baseDoc = {
+      id: 50,
+      title: "第二课堂学分认定办法",
+      category: "教务制度",
+      scope: "campus",
+      status: "active",
+      is_demo: false,
+      created_at: "2026-12-01T00:00:00Z",
+      version_count: 2,
+      published_count: 1,
+      latest_version: null,
+      available_scopes: [],
+      versions: [
+        {
+          id: 502,
+          document_id: 50,
+          version_no: 2,
+          status: "ready",
+          publisher: "教务处",
+          source_url: "",
+          file_name: "v2.txt",
+          file_type: "txt",
+          published_at: null,
+          effective_at: null,
+          expires_at: null,
+          departments: [],
+          grades: ["2023级"],
+          chunk_count: 3,
+          embedding_dimension: 256,
+          build_state: "succeeded",
+          needs_ocr: false,
+          error_message: "",
+          withdraw_reason: "",
+          is_demo: false,
+          created_at: "2026-12-15T00:00:00Z",
+        },
+        {
+          id: 501,
+          document_id: 50,
+          version_no: 1,
+          status: "published",
+          publisher: "教务处",
+          source_url: "",
+          file_name: "v1.txt",
+          file_type: "txt",
+          published_at: "2026-09-01",
+          effective_at: "2026-09-01",
+          expires_at: null,
+          departments: [],
+          grades: ["2023级"],
+          chunk_count: 3,
+          embedding_dimension: 256,
+          build_state: "succeeded",
+          needs_ocr: false,
+          error_message: "",
+          withdraw_reason: "",
+          is_demo: false,
+          created_at: "2026-09-01T00:00:00Z",
+        },
+      ],
+    };
+    let docState = baseDoc;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/v1/admin/meta")) {
+        return new Response(
+          JSON.stringify({
+            departments: ["人工智能学院"],
+            grades: ["2023级", "2024级"],
+            categories: ["教务制度"],
+            accept: [".pdf", ".docx", ".md", ".txt"],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/admin/documents?")) {
+        return new Response(JSON.stringify({ items: [docState], total: 1 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/admin/documents/50")) {
+        return new Response(JSON.stringify(docState), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/admin/versions/") && url.endsWith("/preview")) {
+        return new Response(JSON.stringify({ version: docState.versions[0], chunks: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/admin/versions/502/publish") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body || "{}"));
+        publishPayloads.push(parsed);
+        docState = {
+          ...baseDoc,
+          versions: [
+            { ...baseDoc.versions[0], status: "published" },
+            { ...baseDoc.versions[1], status: "withdrawn" },
+          ],
+        };
+        return new Response(
+          JSON.stringify({ version: docState.versions[0], replaced_ids: parsed.replaces_version_ids }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await router.push("/library/govern?section=documents");
+    await router.isReady();
+    const wrap = mount(LibraryGovernPage, { global: { plugins: [router, ElementPlus] } });
+    await flushPromises();
+
+    const cb = wrap.find('[data-testid="govern-replace-checkbox-501"]');
+    expect((cb.element as HTMLInputElement).checked).toBe(false);
+    await cb.setValue(true);
+    await wrap.find('[data-testid="govern-publish-btn"]').trigger("click");
+    await flushPromises();
+
+    expect(publishPayloads).toEqual([{ replaces_version_ids: [501], expected_version: 2 }]);
+    expect(wrap.find('[data-testid="govern-flash"]').text()).toContain("同时下架 1 个旧版本");
+    wrap.unmount();
+  });
 });

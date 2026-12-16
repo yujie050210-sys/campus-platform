@@ -20,6 +20,7 @@ import type {
   AgentAction,
   AgentClarify,
   AgentClarifyCandidate,
+  Citation,
   CommitLocalAnswerResponse,
   Conversation,
   LlmLocalPreset,
@@ -192,6 +193,167 @@ const feedbackComment = ref("");
 const pendingDdlClue = ref<ExtractedDeadlineClue | null>(null);
 const ddlConfirming = ref(false);
 const confirmedDdlKeys = ref<Set<string>>(new Set());
+
+// P1 纠错复问对照：仅留本页面内存，切会话 / 换画像 / 切库 / 卸载立即失效丢弃。
+interface ReaskContext {
+  compareToken: number;
+  workspaceId: string;
+  workspaceGeneration: number;
+  profileGen: number;
+  conversationId: number;
+  originalAssistantId: number;
+  originalQuestion: string;
+  newRequestId: string;
+}
+
+interface CompareViewState {
+  context: ReaskContext;
+  phase: "sending" | "refreshing" | "ready" | "refresh_failed" | "reconcile_needed";
+  oldMessage: Message | null;
+  newMessage: Message | null;
+  error: string;
+}
+
+const compareState = ref<CompareViewState | null>(null);
+const reaskBusy = ref(false);
+let compareToken = 0;
+
+const CITATION_REASON_LABELS: Record<string, string> = {
+  source_withdrawn: "已撤回",
+  withdrawn: "已撤回",
+  source_deleted: "已删除",
+  deleted: "已删除",
+  source_expired: "已过期",
+  expired: "已过期",
+  source_not_effective: "未生效",
+  not_effective: "未生效",
+  source_not_applicable: "不适用当前画像",
+  not_applicable: "不适用当前画像",
+  source_school_unavailable: "校园知识库不可用",
+  school_unavailable: "校园知识库不可用",
+  source_unlinked: "来源未关联",
+  unlinked: "来源未关联",
+};
+
+function currentWorkspaceStamp() {
+  return {
+    workspaceId: auth.value?.workspaceId ?? "",
+    workspaceGeneration: auth.value?.generation ?? 0,
+    profileGen: auth.value?.profileGen ?? 0,
+  };
+}
+
+function resetCompareState() {
+  compareToken += 1;
+  compareState.value = null;
+  reaskBusy.value = false;
+}
+
+function isCompareContextStillValid(ctx: ReaskContext): boolean {
+  if (unmounted) return false;
+  if (ctx.compareToken !== compareToken) return false;
+  if (currentId.value !== ctx.conversationId) return false;
+  if (scope.value !== "campus") return false;
+  const stamp = currentWorkspaceStamp();
+  return (
+    stamp.workspaceId === ctx.workspaceId &&
+    stamp.workspaceGeneration === ctx.workspaceGeneration &&
+    stamp.profileGen === ctx.profileGen
+  );
+}
+
+function isCitationInvalid(citation: Citation): boolean {
+  if (citation.accessible === false || citation.usable === false) return true;
+  if (citation.source_ref && citation.source_ref.usable === false) return true;
+  if (citation.state && citation.state !== "available") return true;
+  if (citation.reason) return true;
+  return false;
+}
+
+function citationInvalidSummary(citation: Citation): string {
+  const rawReason = citation.reason || citation.source_ref?.block_reason || "";
+  const rawState = citation.state && citation.state !== "available" ? citation.state : "";
+  const label =
+    (rawReason && CITATION_REASON_LABELS[rawReason]) ||
+    (rawState && CITATION_REASON_LABELS[rawState]) ||
+    "依据已失效";
+  const detail = rawReason || rawState;
+  return detail ? `${label}（${detail}）` : label;
+}
+
+function isMessageMasked(message: Message): boolean {
+  if ((message.content || "").trim() !== "") return false;
+  if (message.citations.some(isCitationInvalid)) return true;
+  if (message.answer_status === "answered") return true;
+  return false;
+}
+
+function answerStatusLabel(status: Message["answer_status"]): string {
+  if (status === "answered") return "已回答";
+  if (status === "clarify") return "需要补充条件";
+  if (status === "refused") return "未找到依据";
+  if (status === "cancelled") return "已取消";
+  if (status === "error") return "回答未完成";
+  return "未知状态";
+}
+
+function findOriginalQuestion(assistantMsg: Message): string | null {
+  if (assistantMsg.role !== "assistant" || assistantMsg.id <= 0) return null;
+  const reqId = (assistantMsg.request_id || "").trim();
+  if (!reqId) return null;
+  const msgIdx = messages.value.findIndex((m) => m.id === assistantMsg.id);
+  const candidates = messages.value.filter((m, idx) => {
+    if (m.role !== "user") return false;
+    if (msgIdx >= 0 && idx >= msgIdx) return false;
+    if (m.id > 0 && m.id >= assistantMsg.id) return false;
+    return (m.request_id || "").trim() === reqId;
+  });
+  if (!candidates.length) return null;
+  const unique = new Set(candidates.map((m) => m.content.trim()).filter(Boolean));
+  if (unique.size !== 1) return null;
+  return Array.from(unique)[0];
+}
+
+function canShowReaskCompare(message: Message): boolean {
+  if (scope.value !== "campus" || currentId.value === null) return false;
+  if (currentConversation.value && currentConversation.value.scope !== "campus") return false;
+  return findOriginalQuestion(message) !== null;
+}
+
+function canReaskCompare(message: Message): boolean {
+  if (!canShowReaskCompare(message)) return false;
+  if (offline.value) return false;
+  if (sending.value || loading.value || cancelling.value || reaskBusy.value) return false;
+  if (reconcilingState.value !== "idle" || reconcileContext.value !== null) return false;
+  if (draft.value.trim().length > 0) return false;
+  if (
+    compareState.value &&
+    (compareState.value.phase === "sending" ||
+      compareState.value.phase === "refreshing" ||
+      compareState.value.phase === "reconcile_needed")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function generateFreshReaskRequestId(oldRequestId?: string | null): string {
+  const used = new Set<string>();
+  if (oldRequestId) used.add(oldRequestId);
+  for (const m of messages.value) {
+    if (m.request_id) used.add(m.request_id);
+  }
+  let candidate = newRequestId("reask");
+  let attempts = 0;
+  while (used.has(candidate) && attempts < 10) {
+    attempts += 1;
+    candidate = `${newRequestId("reask")}-${attempts}`;
+  }
+  if (used.has(candidate)) {
+    candidate = `reask-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+  return candidate.slice(0, 64);
+}
 
 function ddlCluesFor(message: Message): ExtractedDeadlineClue[] {
   if (message.role !== "assistant" || message.answer_status !== "answered") return [];
@@ -392,6 +554,7 @@ function scrollToBottom(force = false) {
 }
 
 function selectScope(next: Scope) {
+  resetCompareState();
   scope.value = next;
   if (next === "study") {
     currentId.value = null;
@@ -405,6 +568,7 @@ function selectScope(next: Scope) {
 }
 
 function newConversation() {
+  resetCompareState();
   currentId.value = null;
   messages.value = [];
   newMessageIds.value = [];
@@ -415,6 +579,7 @@ function newConversation() {
 }
 
 async function openConversation(item: Conversation) {
+  resetCompareState();
   currentId.value = item.id;
   scope.value = item.scope as Scope;
   await router.replace(`/assistant/${item.id}`);
@@ -646,6 +811,15 @@ async function retryUnknownPending() {
       ctx.optimisticId,
       snapshot,
     );
+    const activeCompare = compareState.value?.context;
+    if (
+      activeCompare &&
+      activeCompare.newRequestId === ctx.clientRequestId &&
+      reconcilingState.value === "idle" &&
+      isCompareContextStillValid(activeCompare)
+    ) {
+      await refreshCompareMessages(activeCompare);
+    }
   } catch (err) {
     if (snapshot === sendToken) {
       streamingDraft.value = "";
@@ -862,6 +1036,237 @@ async function send() {
   }
 }
 
+async function refreshCompareMessages(ctx: ReaskContext): Promise<boolean> {
+  if (!isCompareContextStillValid(ctx)) return false;
+  reaskBusy.value = true;
+  compareState.value = {
+    context: ctx,
+    phase: "refreshing",
+    oldMessage: null,
+    newMessage: null,
+    error: "",
+  };
+  try {
+    const fresh = await api<{ items: Message[] }>(`/conversations/${ctx.conversationId}/messages`);
+    if (!isCompareContextStillValid(ctx)) return false;
+    messages.value = fresh.items;
+    newMessageIds.value = [];
+    const oldMsg =
+      fresh.items.find((m) => m.role === "assistant" && m.id === ctx.originalAssistantId) ?? null;
+    const newMsg =
+      fresh.items.find((m) => m.role === "assistant" && m.request_id === ctx.newRequestId) ?? null;
+    if (!oldMsg || !newMsg) {
+      compareState.value = {
+        context: ctx,
+        phase: "refresh_failed",
+        oldMessage: null,
+        newMessage: null,
+        error: "暂未在会话历史中匹配到完整终态，请重新读取。",
+      };
+      return false;
+    }
+    compareState.value = {
+      context: ctx,
+      phase: "ready",
+      oldMessage: oldMsg,
+      newMessage: newMsg,
+      error: "",
+    };
+    await nextTick();
+    scrollToBottom();
+    return true;
+  } catch (err) {
+    if (!isCompareContextStillValid(ctx)) return false;
+    compareState.value = {
+      context: ctx,
+      phase: "refresh_failed",
+      oldMessage: null,
+      newMessage: null,
+      error: (err as ApiError)?.message || "刷新会话投影失败，请重新读取。",
+    };
+    return false;
+  } finally {
+    if (isCompareContextStillValid(ctx)) {
+      reaskBusy.value = false;
+    }
+  }
+}
+
+async function executeReaskRequest(ctx: ReaskContext, isReconcileRetry = false) {
+  if (!isCompareContextStillValid(ctx)) return;
+  const snapshot = ++sendToken;
+  sending.value = true;
+  reaskBusy.value = true;
+  pendingRequestId.value = ctx.newRequestId;
+  pendingConversationId.value = ctx.conversationId;
+  error.value = "";
+  compareState.value = {
+    context: ctx,
+    phase: "sending",
+    oldMessage: null,
+    newMessage: null,
+    error: "",
+  };
+
+  let optimisticId: number | undefined;
+  if (!isReconcileRetry) {
+    const optimistic: Message = {
+      id: nextOptimisticId--,
+      role: "user",
+      request_id: ctx.newRequestId,
+      content: ctx.originalQuestion,
+      answer_status: null,
+      reason_code: "",
+      created_at: new Date().toISOString(),
+      citations: [],
+      feedback: null,
+    };
+    messages.value.push(optimistic);
+    newMessageIds.value = [optimistic.id];
+    optimisticId = optimistic.id;
+    await nextTick();
+    scrollToBottom(true);
+  }
+
+  let persisted = false;
+  try {
+    if (isDesktopLocalGatewayMode.value) {
+      await executeSplitLocalGateway(
+        ctx.conversationId,
+        ctx.originalQuestion,
+        ctx.newRequestId,
+        optimisticId ?? nextOptimisticId--,
+        snapshot,
+      );
+      if (!isCompareContextStillValid(ctx) || snapshot !== sendToken) return;
+      if (reconcilingState.value !== "idle") {
+        compareState.value = {
+          context: ctx,
+          phase: "reconcile_needed",
+          oldMessage: null,
+          newMessage: null,
+          error: "本次复问尚未确认同步，请使用同一请求号重试对账。",
+        };
+        return;
+      }
+      persisted = true;
+    } else {
+      const data = await api<{ user: Message | null; assistant: Message }>(
+        `/conversations/${ctx.conversationId}/messages`,
+        {
+          method: "POST",
+          body: { content: ctx.originalQuestion, client_request_id: ctx.newRequestId },
+        },
+      );
+      if (!isCompareContextStillValid(ctx) || snapshot !== sendToken) return;
+      applyMessageResponse(ctx.conversationId, data, optimisticId);
+      void loadConversations();
+      persisted = true;
+    }
+  } catch (err) {
+    if (!isCompareContextStillValid(ctx) || snapshot !== sendToken) return;
+    const isDroppedResponse =
+      isNetworkError(err) ||
+      (err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504));
+    if (isDroppedResponse) {
+      compareState.value = {
+        context: ctx,
+        phase: "reconcile_needed",
+        oldMessage: null,
+        newMessage: null,
+        error: "网络中断或响应丢失，请按同一请求号对账确认（不会分配新请求号）。",
+      };
+      return;
+    }
+    if (optimisticId !== undefined) {
+      messages.value = messages.value.filter((m) => m.id !== optimisticId);
+    }
+    error.value = (err as ApiError)?.message || "复问失败";
+    compareState.value = null;
+    return;
+  } finally {
+    if (snapshot === sendToken) {
+      sending.value = false;
+      pendingRequestId.value = null;
+      pendingConversationId.value = null;
+    }
+    if (isCompareContextStillValid(ctx)) {
+      reaskBusy.value = false;
+    }
+  }
+
+  if (persisted && isCompareContextStillValid(ctx)) {
+    await refreshCompareMessages(ctx);
+  }
+}
+
+async function reaskAndCompare(origMsg: Message) {
+  if (!canReaskCompare(origMsg)) return;
+  const questionText = findOriginalQuestion(origMsg);
+  if (!questionText || currentId.value === null) return;
+  const stamp = currentWorkspaceStamp();
+  const token = ++compareToken;
+  const ctx: ReaskContext = {
+    compareToken: token,
+    workspaceId: stamp.workspaceId,
+    workspaceGeneration: stamp.workspaceGeneration,
+    profileGen: stamp.profileGen,
+    conversationId: currentId.value,
+    originalAssistantId: origMsg.id,
+    originalQuestion: questionText,
+    newRequestId: generateFreshReaskRequestId(origMsg.request_id),
+  };
+  await executeReaskRequest(ctx, false);
+}
+
+async function reconcileReaskCompare() {
+  const current = compareState.value;
+  if (!current || sending.value || reaskBusy.value) return;
+  const ctx = current.context;
+  if (!isCompareContextStillValid(ctx)) return;
+  if (reconcileContext.value && reconcileContext.value.clientRequestId === ctx.newRequestId) {
+    await retryUnknownPending();
+    return;
+  }
+  reaskBusy.value = true;
+  compareState.value = {
+    context: ctx,
+    phase: "refreshing",
+    oldMessage: null,
+    newMessage: null,
+    error: "",
+  };
+  try {
+    const fresh = await api<{ items: Message[] }>(`/conversations/${ctx.conversationId}/messages`);
+    if (!isCompareContextStillValid(ctx)) return;
+    const foundNew = fresh.items.find(
+      (m) => m.role === "assistant" && m.request_id === ctx.newRequestId,
+    );
+    if (foundNew) {
+      messages.value = fresh.items;
+      const oldMsg =
+        fresh.items.find((m) => m.role === "assistant" && m.id === ctx.originalAssistantId) ?? null;
+      compareState.value = oldMsg
+        ? { context: ctx, phase: "ready", oldMessage: oldMsg, newMessage: foundNew, error: "" }
+        : {
+            context: ctx,
+            phase: "refresh_failed",
+            oldMessage: null,
+            newMessage: null,
+            error: "未找到原回答记录，请重新读取。",
+          };
+      return;
+    }
+  } catch {
+    if (!isCompareContextStillValid(ctx)) return;
+  } finally {
+    if (isCompareContextStillValid(ctx)) {
+      reaskBusy.value = false;
+    }
+  }
+  await executeReaskRequest(ctx, true);
+}
+
 async function cancelPending() {
   if (cancelling.value) return;
   if (activeGatewayAbort || activeGatewayRequestId.value) {
@@ -901,6 +1306,14 @@ async function cancelPending() {
     await nextTick();
     scrollToBottom();
     void loadConversations();
+    const activeCompare = compareState.value?.context;
+    if (
+      activeCompare &&
+      activeCompare.newRequestId === cancelRequestId &&
+      isCompareContextStillValid(activeCompare)
+    ) {
+      await refreshCompareMessages(activeCompare);
+    }
   } catch (err) {
     error.value = (err as ApiError).message || "取消失败";
   } finally {
@@ -974,6 +1387,7 @@ async function closeSource() {
 }
 
 async function copyMessage(message: Message) {
+  if (!message.content || isMessageMasked(message)) return;
   await navigator.clipboard.writeText(message.content);
   ElMessage.success("已复制回答");
 }
@@ -984,8 +1398,15 @@ async function rate(message: Message, rating: "up" | "down") {
     return;
   }
   try {
-    await api(`/messages/${message.id}/feedback`, { method: "POST", body: { rating } });
-    message.feedback = { rating, issue_type: "", status: "pending" };
+    const res = await api<{ ok?: boolean; feedback?: { id: number; rating: string; status: string } }>(
+      `/messages/${message.id}/feedback`,
+      { method: "POST", body: { rating } },
+    );
+    message.feedback = {
+      rating: res?.feedback?.rating || rating,
+      issue_type: "",
+      status: res?.feedback?.status || "pending",
+    };
     ElMessage.success("反馈已提交");
   } catch (err) {
     ElMessage.error((err as ApiError).message);
@@ -994,11 +1415,18 @@ async function rate(message: Message, rating: "up" | "down") {
 
 async function submitDownFeedback(message: Message) {
   try {
-    await api(`/messages/${message.id}/feedback`, {
-      method: "POST",
-      body: { rating: "down", issue_type: feedbackType.value, comment: feedbackComment.value },
-    });
-    message.feedback = { rating: "down", issue_type: feedbackType.value, status: "pending" };
+    const res = await api<{ ok?: boolean; feedback?: { id: number; rating: string; status: string } }>(
+      `/messages/${message.id}/feedback`,
+      {
+        method: "POST",
+        body: { rating: "down", issue_type: feedbackType.value, comment: feedbackComment.value },
+      },
+    );
+    message.feedback = {
+      rating: res?.feedback?.rating || "down",
+      issue_type: feedbackType.value,
+      status: res?.feedback?.status || "pending",
+    };
     feedbackOpen.value = null;
     feedbackComment.value = "";
     ElMessage.success("反馈已提交");
@@ -1027,6 +1455,11 @@ function onAgentResolved(run: AgentRunView, action: AgentAction) {
   void loadConversations();
 }
 
+function onAgentCancelled(run: AgentRunView, action: AgentAction) {
+  run.action = action;
+  run.clarify = null;
+}
+
 /** 候选只在用户点选后才生效：不预先选中，也不用默认项。 */
 function onClarifyChoose(run: AgentRunView, candidate: AgentClarifyCandidate) {
   if (sending.value) return;
@@ -1040,13 +1473,22 @@ watch(
     if (value) {
       const id = Number(value);
       if (id !== currentId.value) {
+        resetCompareState();
         currentId.value = id;
         await loadMessages(id);
       }
     } else {
+      resetCompareState();
       currentId.value = null;
       messages.value = [];
     }
+  },
+);
+
+watch(
+  () => [auth.value?.workspaceId, auth.value?.generation, auth.value?.profileGen],
+  () => {
+    resetCompareState();
   },
 );
 
@@ -1073,6 +1515,7 @@ watch(
 
 onBeforeUnmount(() => {
   unmounted = true;
+  resetCompareState();
   clearReconcileTimer();
   abortActiveGatewayStream();
   unlistenFocusAssistant?.();
@@ -1210,6 +1653,7 @@ onMounted(async () => {
                 :action="run.action"
                 :clarify="run.clarify"
                 @resolved="onAgentResolved(run, $event)"
+                @cancel="onAgentCancelled(run, $event)"
                 @choose="onClarifyChoose(run, $event)"
               />
             </div>
@@ -1295,8 +1739,12 @@ onMounted(async () => {
                   <span v-if="reasonLabel(message.reason_code)" class="tag" data-testid="reason-tag">{{ reasonLabel(message.reason_code) }}</span>
                 </div>
 
+                <p v-if="isMessageMasked(message)" class="compare-masked" data-testid="message-masked-notice">
+                  原回答依据已失效
+                </p>
+
                 <div
-                  v-if="!(message.answer_status === 'cancelled' && message.content === '')"
+                  v-else-if="!(message.answer_status === 'cancelled' && message.content === '')"
                   class="answer-body"
                   :class="{ muted: message.answer_status === 'refused' }"
                 >
@@ -1337,22 +1785,31 @@ onMounted(async () => {
 
                 <div v-if="message.citations.length" class="citation-row">
                   <span class="caption">来源</span>
-                  <button
-                    v-for="citation in message.citations"
-                    :key="citation.citation_id"
-                    class="citation-chip"
-                    type="button"
-                    @click="openSource(citation.citation_id)"
-                  >
-                    [{{ citation.citation_no }}] {{ citation.title }}
+                  <template v-for="citation in message.citations" :key="citation.citation_id">
                     <span
-                      v-if="citation.source_ref?.usable === false"
-                      class="citation-chip__invalid"
-                      data-testid="citation-invalid-badge"
+                      v-if="citation.accessible === false"
+                      class="citation-chip citation-chip--blocked"
+                      data-testid="citation-blocked-chip"
                     >
-                      失效
+                      [{{ citation.citation_no }}] {{ citation.title }} · v{{ citation.version_no }}
+                      <span class="citation-chip__invalid" data-testid="citation-invalid-badge">失效</span>
                     </span>
-                  </button>
+                    <button
+                      v-else
+                      class="citation-chip"
+                      type="button"
+                      @click="openSource(citation.citation_id)"
+                    >
+                      [{{ citation.citation_no }}] {{ citation.title }}
+                      <span
+                        v-if="isCitationInvalid(citation)"
+                        class="citation-chip__invalid"
+                        data-testid="citation-invalid-badge"
+                      >
+                        失效
+                      </span>
+                    </button>
+                  </template>
                 </div>
 
                 <div v-if="ddlCluesFor(message).length" class="ddl-clue-bar" data-testid="assistant-ddl-clues">
@@ -1375,7 +1832,13 @@ onMounted(async () => {
                 </div>
 
                 <div class="answer-actions">
-                  <button class="icon-btn" type="button" aria-label="复制回答" @click="copyMessage(message)">
+                  <button
+                    class="icon-btn"
+                    type="button"
+                    aria-label="复制回答"
+                    :disabled="!message.content || isMessageMasked(message)"
+                    @click="copyMessage(message)"
+                  >
                     <Copy :size="14" />
                   </button>
                   <button
@@ -1395,6 +1858,16 @@ onMounted(async () => {
                     @click="rate(message, 'down')"
                   >
                     <ThumbsDown :size="14" />
+                  </button>
+                  <button
+                    v-if="canShowReaskCompare(message)"
+                    class="btn btn-quiet btn-xs reask-btn"
+                    type="button"
+                    :disabled="!canReaskCompare(message)"
+                    :data-testid="`reask-compare-btn-${message.id}`"
+                    @click="reaskAndCompare(message)"
+                  >
+                    复问并对比
                   </button>
                   <span v-if="message.feedback" class="caption">反馈已提交</span>
                 </div>
@@ -1489,6 +1962,169 @@ onMounted(async () => {
                 </button>
               </div>
             </div>
+
+            <section
+              v-if="compareState"
+              class="compare-panel"
+              aria-label="复问并对比"
+              data-testid="reask-compare-panel"
+            >
+              <header class="compare-panel__head">
+                <div>
+                  <span class="role-label">复问对照</span>
+                  <p class="caption compare-panel__question">{{ compareState.context.originalQuestion }}</p>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-quiet btn-xs"
+                  data-testid="compare-close-btn"
+                  @click="resetCompareState"
+                >
+                  关闭对照
+                </button>
+              </header>
+
+              <p v-if="compareState.phase === 'sending'" class="caption" data-testid="compare-sending-status">
+                正在使用新请求号复问当前问题…
+              </p>
+
+              <p v-else-if="compareState.phase === 'refreshing'" class="caption" data-testid="compare-refreshing-status">
+                正在重新读取两条回答的最新授权投影…
+              </p>
+
+              <div
+                v-else-if="compareState.phase === 'reconcile_needed'"
+                class="compare-alert"
+                role="alert"
+                data-testid="compare-reconcile-banner"
+              >
+                <span>{{ compareState.error }}</span>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  :disabled="sending || reaskBusy"
+                  data-testid="compare-reconcile-btn"
+                  @click="reconcileReaskCompare"
+                >
+                  按同号对账
+                </button>
+              </div>
+
+              <div
+                v-else-if="compareState.phase === 'refresh_failed'"
+                class="compare-alert"
+                role="alert"
+                data-testid="compare-refresh-failed"
+              >
+                <span>{{ compareState.error }}</span>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  :disabled="reaskBusy"
+                  data-testid="compare-reread-btn"
+                  @click="refreshCompareMessages(compareState.context)"
+                >
+                  重新读取
+                </button>
+              </div>
+
+              <div
+                v-else-if="compareState.phase === 'ready' && compareState.oldMessage && compareState.newMessage"
+                class="compare-grid"
+                data-testid="compare-grid"
+              >
+                <article
+                  v-for="entry in [
+                    { key: 'old', title: '原回答', msg: compareState.oldMessage },
+                    { key: 'new', title: '复问新回答', msg: compareState.newMessage },
+                  ]"
+                  :key="entry.key"
+                  class="compare-col"
+                  :data-testid="`compare-col-${entry.key}`"
+                >
+                  <header class="compare-col__head">
+                    <strong>{{ entry.title }}</strong>
+                    <span
+                      class="tag"
+                      :class="{
+                        'tag-success': entry.msg.answer_status === 'answered',
+                        'tag-warning': entry.msg.answer_status === 'clarify' || entry.msg.answer_status === 'cancelled',
+                        'tag-danger': entry.msg.answer_status === 'error',
+                      }"
+                      :data-testid="`compare-status-${entry.key}`"
+                    >
+                      {{ answerStatusLabel(entry.msg.answer_status) }}
+                      <template v-if="entry.msg.answer_status"> ({{ entry.msg.answer_status }})</template>
+                    </span>
+                    <span v-if="entry.msg.reason_code" class="tag" :data-testid="`compare-reason-${entry.key}`">
+                      {{ reasonLabel(entry.msg.reason_code) ? `${reasonLabel(entry.msg.reason_code)} · ` : "" }}{{ entry.msg.reason_code }}
+                    </span>
+                  </header>
+
+                  <p
+                    v-if="isMessageMasked(entry.msg)"
+                    class="compare-masked"
+                    :data-testid="`compare-masked-${entry.key}`"
+                  >
+                    原回答依据已失效
+                  </p>
+                  <div
+                    v-else-if="(entry.msg.content || '').trim()"
+                    class="compare-body"
+                    :data-testid="`compare-body-${entry.key}`"
+                  >
+                    {{ entry.msg.content }}
+                  </div>
+                  <p v-else class="caption">（无正文）</p>
+
+                  <div class="compare-cites" :data-testid="`compare-citations-${entry.key}`">
+                    <p class="caption">引用来源</p>
+                    <p
+                      v-if="!entry.msg.citations.length"
+                      class="caption"
+                      :data-testid="`compare-no-citations-${entry.key}`"
+                    >
+                      无引用
+                    </p>
+                    <ul v-else class="compare-cite-list">
+                      <li
+                        v-for="cite in entry.msg.citations"
+                        :key="cite.citation_id"
+                        class="compare-cite-item"
+                        :class="{ 'is-invalid': isCitationInvalid(cite) }"
+                        :data-testid="
+                          isCitationInvalid(cite)
+                            ? `compare-cite-invalid-${entry.key}-${cite.citation_id}`
+                            : `compare-cite-valid-${entry.key}-${cite.citation_id}`
+                        "
+                      >
+                        <div class="compare-cite-title">
+                          <span>[{{ cite.citation_no }}] {{ cite.title }} · v{{ cite.version_no }}</span>
+                          <span v-if="isCitationInvalid(cite)" class="citation-chip__invalid">
+                            {{ citationInvalidSummary(cite) }}
+                          </span>
+                        </div>
+                        <p class="caption compare-cite-meta">
+                          <span>{{ cite.publisher || "未知发布单位" }}</span>
+                          <span v-if="cite.published_at"> · 发布 {{ cite.published_at }}</span>
+                          <span v-if="cite.effective_at"> · 生效 {{ cite.effective_at }}</span>
+                          <span v-if="!isCitationInvalid(cite) && cite.locator_text"> · {{ cite.locator_text }}</span>
+                        </p>
+                        <button
+                          v-if="!isCitationInvalid(cite)"
+                          type="button"
+                          class="text-link compare-cite-open"
+                          :data-testid="`compare-cite-open-${entry.key}-${cite.citation_id}`"
+                          @click="openSource(cite.citation_id)"
+                        >
+                          查看来源
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+                </article>
+              </div>
+            </section>
 
             <div v-if="sending" class="pending">
               <span class="pending__track" role="progressbar" aria-label="正在生成回答" aria-valuetext="正在生成回答">
@@ -2018,6 +2654,146 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+.citation-chip--blocked {
+  cursor: default;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  color: var(--ink-3);
+}
+
+.reask-btn {
+  margin-left: 4px;
+}
+
+.compare-panel {
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.compare-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compare-panel__question {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+
+.compare-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.compare-col {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compare-col__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.compare-body {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.compare-masked {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.compare-cites {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.compare-cite-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.compare-cite-item {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--card-solid);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12.5px;
+}
+
+.compare-cite-item.is-invalid {
+  background: var(--well);
+  color: var(--ink-3);
+}
+
+.compare-cite-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.compare-cite-item.is-invalid .compare-cite-title {
+  color: var(--ink-2);
+}
+
+.compare-cite-meta {
+  margin-top: 3px;
+  line-height: 1.5;
+}
+
+.compare-cite-open {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
 .ddl-clue-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2301,6 +3077,9 @@ onMounted(async () => {
   }
   .service-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compare-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

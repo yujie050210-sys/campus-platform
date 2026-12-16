@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { ArrowUpRight, Check, X } from "lucide-vue-next";
 import { api, ApiError, newIdempotencyKey } from "../api/client";
@@ -9,13 +9,22 @@ import PlanDayBuilder from "./PlanDayBuilder.vue";
 const props = defineProps<{ action?: AgentAction | null; clarify?: AgentClarify | null }>();
 const emit = defineEmits<{
   (e: "resolved", action: AgentAction): void;
-  (e: "cancel"): void;
+  (e: "cancel", action: AgentAction): void;
   (e: "choose", candidate: AgentClarifyCandidate): void;
 }>();
 
 const busy = ref(false);
-const localStatus = ref(props.action?.status ?? "pending");
+const localStatus = ref<AgentAction["status"]>(props.action?.status ?? "pending");
 const result = ref(props.action?.result ?? {});
+
+watch(
+  () => props.action,
+  (next) => {
+    if (!next) return;
+    localStatus.value = next.status;
+    result.value = next.result ?? {};
+  },
+);
 
 const preview = computed(() => props.action?.preview ?? {});
 const tasks = computed(() => preview.value.plan?.tasks || []);
@@ -29,7 +38,7 @@ const expiresLabel = computed(() => {
 const isPlan = computed(() => props.action?.action_type === "plan.create");
 
 async function confirm() {
-  if (!props.action) return;
+  if (!props.action || busy.value || localStatus.value !== "pending") return;
   busy.value = true;
   try {
     const data = await api<{ action: AgentAction }>(`/agent/actions/${props.action.id}/confirm`, {
@@ -37,20 +46,37 @@ async function confirm() {
       body: { preview_hash: props.action.preview_hash },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
     });
-    localStatus.value = data.action.status;
-    result.value = data.action.result;
-    ElMessage.success("已写入，可在计划页查看");
-    emit("resolved", data.action);
+    const nextAction = data?.action;
+    if (!nextAction) {
+      ElMessage.error("确认响应异常，请重试");
+      return;
+    }
+    localStatus.value = nextAction.status;
+    result.value = nextAction.result ?? {};
+    if (nextAction.status === "succeeded") {
+      ElMessage.success("已写入，可在计划页查看");
+      emit("resolved", nextAction);
+    } else if (nextAction.status === "cancelled") {
+      emit("cancel", nextAction);
+    } else {
+      emit("resolved", nextAction);
+    }
   } catch (error) {
     const err = error as ApiError;
-    if (err.code === "ACTION_EXPIRED" || err.code === "VERSION_CONFLICT" || err.code === "PREVIEW_MISMATCH") {
+    if (err.code === "ACTION_CANCELLED") {
+      const cancelledAction: AgentAction = { ...props.action, status: "cancelled" };
+      localStatus.value = "cancelled";
+      result.value = {};
+      emit("cancel", cancelledAction);
+      ElMessage.error(err.message || "该操作已取消");
+    } else if (err.code === "ACTION_EXPIRED" || err.code === "VERSION_CONFLICT" || err.code === "PREVIEW_MISMATCH") {
       localStatus.value = "expired";
-    }
-    if (err.code === "MUTATION_KEY_CONFLICT" || err.code === "MUTATION_IN_PROGRESS") {
+      ElMessage.error(err.message);
+    } else if (err.code === "MUTATION_KEY_CONFLICT" || err.code === "MUTATION_IN_PROGRESS") {
       ElMessage.error("该操作正在处理或已处理，请刷新");
     } else {
       // 兜底：未知错误码显示服务端消息（含已移除错误码的旧服务端）。
-      ElMessage.error(err.message);
+      ElMessage.error(err.message || "操作失败，请重试");
     }
   } finally {
     busy.value = false;
@@ -58,12 +84,30 @@ async function confirm() {
 }
 
 async function cancel() {
-  if (!props.action) return;
+  if (!props.action || busy.value || localStatus.value !== "pending") return;
   busy.value = true;
   try {
-    await api(`/agent/actions/${props.action.id}/cancel`, { method: "POST" });
-    localStatus.value = "cancelled";
-    emit("cancel");
+    const data = await api<{ action: AgentAction }>(`/agent/actions/${props.action.id}/cancel`, {
+      method: "POST",
+    });
+    const nextAction = data?.action;
+    if (!nextAction) {
+      ElMessage.error("取消失败，请重试");
+      return;
+    }
+    localStatus.value = nextAction.status;
+    result.value = nextAction.result ?? {};
+    if (nextAction.status === "succeeded") {
+      ElMessage.success("该操作已确认写入，可在计划页查看");
+      emit("resolved", nextAction);
+    } else if (nextAction.status === "cancelled") {
+      emit("cancel", nextAction);
+    } else {
+      emit("resolved", nextAction);
+    }
+  } catch (error) {
+    const err = error as ApiError;
+    ElMessage.error(err?.message || "取消失败，请检查网络后重试");
   } finally {
     busy.value = false;
   }
@@ -105,14 +149,36 @@ function choose(candidate: AgentClarifyCandidate) {
     </p>
   </section>
 
-  <section v-else-if="action" class="preview" :class="{ done: localStatus === 'succeeded' }" aria-label="待确认的操作">
+  <section v-else-if="action" class="preview" :class="{ done: localStatus !== 'pending' }" aria-label="待确认的操作">
     <header class="preview__head">
       <div>
         <p class="preview__eyebrow">待确认的操作</p>
         <h3>{{ isPlan ? "创建学习计划" : "调整任务日期" }}</h3>
       </div>
-      <span class="tag" :class="localStatus === 'succeeded' ? 'tag-success' : 'tag-blue'">
-        {{ localStatus === "succeeded" ? "已写入" : localStatus === "expired" ? "已过期" : "等待确认" }}
+      <span
+        class="tag"
+        :class="
+          localStatus === 'succeeded'
+            ? 'tag-success'
+            : localStatus === 'cancelled' || localStatus === 'expired'
+              ? 'tag-warning'
+              : localStatus === 'failed'
+                ? 'tag-danger'
+                : 'tag-blue'
+        "
+        data-testid="agent-action-status"
+      >
+        {{
+          localStatus === "succeeded"
+            ? "已写入"
+            : localStatus === "cancelled"
+              ? "已取消"
+              : localStatus === "expired"
+                ? "已过期"
+                : localStatus === "failed"
+                  ? "执行失败"
+                  : "等待确认"
+        }}
       </span>
     </header>
 
@@ -153,24 +219,38 @@ function choose(candidate: AgentClarifyCandidate) {
       />
     </div>
 
-    <div v-if="localStatus === 'succeeded'" class="result-line">
+    <div v-if="localStatus === 'succeeded'" class="result-line" data-testid="agent-action-succeeded">
       <Check :size="15" />
       <span>已创建真实记录。</span>
-      <RouterLink v-if="result?.href" :to="result.href" class="text-link">
+      <RouterLink v-if="result?.href" :to="result.href" class="text-link" data-testid="agent-action-result-link">
         查看计划 <ArrowUpRight :size="12" />
       </RouterLink>
     </div>
 
-    <footer v-else class="preview__foot">
-      <span class="fine-print">{{ expiresLabel }} · 确认前不会写入任何数据</span>
+    <div v-else-if="localStatus === 'cancelled'" class="result-line result-line--muted" data-testid="agent-action-cancelled">
+      <X :size="15" />
+      <span>已取消，未创建计划和任务。</span>
+    </div>
+
+    <div v-else-if="localStatus === 'expired'" class="result-line result-line--muted" data-testid="agent-action-expired">
+      <span>预览已过期，请重新生成。</span>
+    </div>
+
+    <div v-else-if="localStatus === 'failed'" class="result-line result-line--muted" data-testid="agent-action-failed">
+      <span>操作未完成，请重新生成。</span>
+    </div>
+
+    <footer v-else-if="localStatus === 'pending'" class="preview__foot" data-testid="agent-action-controls">
+      <span class="fine-print">{{ expiresLabel }} · 确认后才创建计划和任务</span>
       <div class="row">
-        <button class="btn btn-sm btn-quiet" type="button" :disabled="busy" @click="cancel">
-          <X :size="13" /> 取消
+        <button class="btn btn-sm btn-quiet" type="button" :disabled="busy" data-testid="agent-cancel-btn" @click="cancel">
+          <X :size="13" /> {{ busy ? "处理中…" : "取消" }}
         </button>
         <button
           class="btn btn-sm btn-primary"
           type="button"
-          :disabled="busy || localStatus === 'expired'"
+          :disabled="busy"
+          data-testid="agent-confirm-btn"
           @click="confirm"
         >
           <Check :size="13" /> {{ busy ? "写入中…" : "确认写入" }}
@@ -316,5 +396,9 @@ function choose(candidate: AgentClarifyCandidate) {
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--color-divider);
+}
+
+.result-line--muted {
+  color: var(--color-muted);
 }
 </style>

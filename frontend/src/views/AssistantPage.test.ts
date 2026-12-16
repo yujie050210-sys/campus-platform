@@ -646,3 +646,293 @@ describe("AssistantPage B12-F cancel, dedupe, labels, citations", () => {
   });
 });
 
+describe("AssistantPage P1 reask_uses_new_request_and_refreshes_both_answers", () => {
+  it("reask_uses_new_request_and_refreshes_both_answers: sends new request_id, renders refreshed projections with withdrawn masking & no links on invalid citations", async () => {
+    const postPayloads: Array<{ content: string; client_request_id: string }> = [];
+    let getCount = 0;
+
+    const initialMessages: Message[] = [
+      makeMessage({
+        id: 200,
+        role: "user",
+        request_id: "req-old-1",
+        content: "毕业学分要求是多少？",
+        answer_status: null,
+        reason_code: "",
+      }),
+      makeMessage({
+        id: 201,
+        role: "assistant",
+        request_id: "req-old-1",
+        content: "旧缓存正文（30学分，即将被撤回遮蔽）",
+        answer_status: "answered",
+        reason_code: "OK",
+        citations: [
+          {
+            citation_id: 11,
+            citation_no: 1,
+            title: "学分修读规定",
+            publisher: "教务处",
+            version_no: 1,
+            locator_text: "第 1 页",
+            scope: "campus",
+            published_at: "2024-09-01",
+            effective_at: "2024-09-01",
+            accessible: true,
+            usable: true,
+            state: "available",
+            reason: null,
+          },
+        ],
+      }),
+    ];
+
+    let freshMessages: Message[] = initialMessages;
+
+    mockedApi.mockImplementation(async (path: string, opts?: { method?: string; body?: unknown }) => {
+      if (path === "/conversations") return { items: [makeConversation({ id: 20, scope: "campus" })] };
+      if (path === "/conversations/20/messages" && !opts?.method) {
+        getCount += 1;
+        return { items: freshMessages };
+      }
+      if (path === "/conversations/20/messages" && opts?.method === "POST") {
+        const body = opts.body as { content: string; client_request_id: string };
+        postPayloads.push(body);
+        const newUser = makeMessage({
+          id: 202,
+          role: "user",
+          request_id: body.client_request_id,
+          content: body.content,
+          answer_status: null,
+          reason_code: "",
+        });
+        const newAssistant = makeMessage({
+          id: 203,
+          role: "assistant",
+          request_id: body.client_request_id,
+          content: "最新规定需修满 32 学分[1]。",
+          answer_status: "answered",
+          reason_code: "OK",
+          citations: [
+            {
+              citation_id: 12,
+              citation_no: 1,
+              title: "学分修读规定",
+              publisher: "教务处",
+              version_no: 2,
+              locator_text: "第 2 页",
+              scope: "campus",
+              published_at: "2026-09-01",
+              effective_at: "2026-09-01",
+              accessible: true,
+              usable: true,
+              state: "available",
+              reason: null,
+            },
+          ],
+        });
+        // 刷新后，旧回答因 v1 已被替代下架，服务端将其正文遮蔽为空、citation.accessible=false
+        freshMessages = [
+          initialMessages[0],
+          makeMessage({
+            id: 201,
+            role: "assistant",
+            request_id: "req-old-1",
+            content: "",
+            answer_status: "answered",
+            reason_code: "OK",
+            citations: [
+              {
+                citation_id: 11,
+                citation_no: 1,
+                title: "学分修读规定",
+                publisher: "教务处",
+                version_no: 1,
+                locator_text: "",
+                scope: "campus",
+                published_at: "2024-09-01",
+                effective_at: "2024-09-01",
+                accessible: false,
+                usable: false,
+                state: "withdrawn",
+                reason: "source_withdrawn",
+              },
+            ],
+          }),
+          newUser,
+          newAssistant,
+        ];
+        return { user: newUser, assistant: newAssistant };
+      }
+      return { items: [] };
+    });
+
+    const wrapper = await mountAssistant("/assistant/20");
+    await flushPromises();
+
+    // 1. 有未发送草稿时禁用「复问并对比」，清空草稿后恢复可用
+    const reaskBtn = wrapper.find('[data-testid="reask-compare-btn-201"]');
+    expect(reaskBtn.exists()).toBe(true);
+    expect((reaskBtn.element as HTMLButtonElement).disabled).toBe(false);
+
+    await wrapper.find("textarea.composer-input").setValue("未发送草稿");
+    expect((reaskBtn.element as HTMLButtonElement).disabled).toBe(true);
+    await wrapper.find("textarea.composer-input").setValue("");
+    expect((reaskBtn.element as HTMLButtonElement).disabled).toBe(false);
+
+    // 2. 点击「复问并对比」：必须生成不同于旧键的新 client_request_id，且不把原文放入 URL
+    await reaskBtn.trigger("click");
+    await flushPromises();
+
+    expect(postPayloads).toHaveLength(1);
+    expect(postPayloads[0].content).toBe("毕业学分要求是多少？");
+    expect(postPayloads[0].client_request_id).not.toBe("req-old-1");
+    expect(postPayloads[0].client_request_id.length).toBeGreaterThanOrEqual(4);
+    expect(getCount).toBe(2); // 初始加载 + 持久化后刷新
+
+    // 3. 对照面板严格以刷新后的投影渲染：旧列遮蔽不漏旧正文、失效引用无跳转按钮；新列展示完整元数据
+    const panel = wrapper.find('[data-testid="reask-compare-panel"]');
+    expect(panel.exists()).toBe(true);
+
+    const oldCol = panel.find('[data-testid="compare-col-old"]');
+    expect(oldCol.find('[data-testid="compare-masked-old"]').text()).toContain("原回答依据已失效");
+    expect(oldCol.text()).not.toContain("旧缓存正文（30学分，即将被撤回遮蔽）");
+    const invalidCite = oldCol.find('[data-testid="compare-cite-invalid-old-11"]');
+    expect(invalidCite.exists()).toBe(true);
+    expect(invalidCite.text()).toContain("v1");
+    expect(invalidCite.text()).toContain("source_withdrawn");
+    expect(invalidCite.findAll("button")).toHaveLength(0);
+    expect(invalidCite.findAll("a")).toHaveLength(0);
+
+    const newCol = panel.find('[data-testid="compare-col-new"]');
+    expect(newCol.find('[data-testid="compare-body-new"]').text()).toContain("最新规定需修满 32 学分");
+    expect(newCol.text()).toContain("v2");
+    expect(newCol.text()).toContain("教务处");
+    expect(newCol.text()).toContain("2026-09-01");
+    expect(newCol.text()).toContain("第 2 页");
+    expect(newCol.find('[data-testid="compare-cite-open-new-12"]').exists()).toBe(true);
+  });
+
+  it("discards late reask/refresh results when switching conversations and supports re-read only on refresh failure", async () => {
+    const postDeferred = createDeferred<{ user: Message; assistant: Message }>();
+
+    mockedApi.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path === "/conversations") {
+        return {
+          items: [
+            makeConversation({ id: 20, scope: "campus", title: "会话A" }),
+            makeConversation({ id: 21, scope: "campus", title: "会话B" }),
+          ],
+        };
+      }
+      if (path === "/conversations/20/messages" && !opts?.method) {
+        return {
+          items: [
+            makeMessage({ id: 200, role: "user", request_id: "req-a1", content: "问题A", answer_status: null, reason_code: "" }),
+            makeMessage({ id: 201, role: "assistant", request_id: "req-a1", content: "旧回答A", answer_status: "refused", reason_code: "NO_PUBLISHED_SOURCE" }),
+          ],
+        };
+      }
+      if (path === "/conversations/21/messages" && !opts?.method) {
+        return {
+          items: [
+            makeMessage({ id: 300, role: "user", request_id: "req-b1", content: "问题B", answer_status: null, reason_code: "" }),
+            makeMessage({ id: 301, role: "assistant", request_id: "req-b1", content: "回答B", answer_status: "answered", reason_code: "OK" }),
+          ],
+        };
+      }
+      if (path === "/conversations/20/messages" && opts?.method === "POST") {
+        return postDeferred.promise;
+      }
+      return { items: [] };
+    });
+
+    const wrapper = await mountAssistant("/assistant/20");
+    await flushPromises();
+
+    // 在会话 20 发起复问（在途）
+    await wrapper.find('[data-testid="reask-compare-btn-201"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="reask-compare-panel"]').exists()).toBe(true);
+
+    // 切换到会话 21
+    const convButtons = wrapper.findAll(".conv-main");
+    const convBBtn = convButtons.find((b) => b.text().includes("会话B"));
+    expect(convBBtn).toBeDefined();
+    await convBBtn!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="reask-compare-panel"]').exists()).toBe(false);
+
+    // 会话 20 的迟到响应到达：必须丢弃，不得污染会话 21 或重新弹出对比面板
+    postDeferred.resolve({
+      user: makeMessage({ id: 202, role: "user", request_id: "req-test", content: "问题A", answer_status: null, reason_code: "" }),
+      assistant: makeMessage({ id: 203, role: "assistant", request_id: "req-test", content: "迟到回答A", answer_status: "answered", reason_code: "OK" }),
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="reask-compare-panel"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("回答B");
+    expect(wrapper.text()).not.toContain("迟到回答A");
+  });
+
+  it("shows only re-read button on refresh failure without re-posting, and shows 无引用 when citations are empty", async () => {
+    let postCount = 0;
+    let getCount = 0;
+    let newReqId = "";
+
+    mockedApi.mockImplementation(async (path: string, opts?: { method?: string; body?: unknown }) => {
+      if (path === "/conversations") return { items: [makeConversation({ id: 30, scope: "campus" })] };
+      if (path === "/conversations/30/messages" && opts?.method === "POST") {
+        postCount += 1;
+        const body = opts.body as { content: string; client_request_id: string };
+        newReqId = body.client_request_id;
+        return {
+          user: makeMessage({ id: 302, role: "user", request_id: newReqId, content: body.content, answer_status: null, reason_code: "" }),
+          assistant: makeMessage({ id: 303, role: "assistant", request_id: newReqId, content: "仍无依据", answer_status: "refused", reason_code: "NO_PUBLISHED_SOURCE", citations: [] }),
+        };
+      }
+      if (path === "/conversations/30/messages" && !opts?.method) {
+        getCount += 1;
+        if (getCount === 1) {
+          return {
+            items: [
+              makeMessage({ id: 300, role: "user", request_id: "req-init", content: "新政策问题", answer_status: null, reason_code: "" }),
+              makeMessage({ id: 301, role: "assistant", request_id: "req-init", content: "未找到依据", answer_status: "refused", reason_code: "NO_PUBLISHED_SOURCE", citations: [] }),
+            ],
+          };
+        }
+        if (getCount === 2) {
+          throw new ApiError("NETWORK_ERROR", "读取失败", 503);
+        }
+        return {
+          items: [
+            makeMessage({ id: 300, role: "user", request_id: "req-init", content: "新政策问题", answer_status: null, reason_code: "" }),
+            makeMessage({ id: 301, role: "assistant", request_id: "req-init", content: "未找到依据", answer_status: "refused", reason_code: "NO_PUBLISHED_SOURCE", citations: [] }),
+            makeMessage({ id: 302, role: "user", request_id: newReqId, content: "新政策问题", answer_status: null, reason_code: "" }),
+            makeMessage({ id: 303, role: "assistant", request_id: newReqId, content: "仍无依据", answer_status: "refused", reason_code: "NO_PUBLISHED_SOURCE", citations: [] }),
+          ],
+        };
+      }
+      return { items: [] };
+    });
+
+    const wrapper = await mountAssistant("/assistant/30");
+    await flushPromises();
+
+    await wrapper.find('[data-testid="reask-compare-btn-301"]').trigger("click");
+    await flushPromises();
+
+    // 刷新失败：只允许重读，不渲染缓存正文
+    expect(wrapper.find('[data-testid="compare-refresh-failed"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="compare-grid"]').exists()).toBe(false);
+    expect(postCount).toBe(1);
+
+    await wrapper.find('[data-testid="compare-reread-btn"]').trigger("click");
+    await flushPromises();
+
+    expect(postCount).toBe(1); // 严格只重读 GET，未再次 POST
+    expect(wrapper.find('[data-testid="compare-no-citations-old"]').text()).toContain("无引用");
+    expect(wrapper.find('[data-testid="compare-no-citations-new"]').text()).toContain("无引用");
+  });
+});
+

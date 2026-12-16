@@ -75,6 +75,7 @@ async function mountFeedbackPage() {
       { path: "/admin/feedback", component: FeedbackPage },
       { path: "/admin/messages/:id", component: { template: "<div />" } },
       { path: "/admin/knowledge-gaps", component: { template: "<div />" } },
+      { path: "/assistant/:id", component: { template: "<div />" } },
     ],
   });
   await router.push("/admin/feedback");
@@ -131,5 +132,91 @@ describe("M4-B2 FeedbackPage eval candidate action", () => {
 
     // 顶部提供跳转评测候选库深链
     expect(wrapper.find('[data-testid="goto-eval-tab"]').attributes("href")).toBe("/admin/knowledge-gaps?tab=eval");
+  });
+
+  it("feedback_links_by_conversation_id: links context and assistant reask by conversation_id, echoes eval_candidate_id after refresh, and shows placeholder for empty question", async () => {
+    let candidateCreated = false;
+    const postBodies: unknown[] = [];
+
+    mockedApi.mockImplementation(async (path: string, options?: { method?: string; body?: unknown }) => {
+      if (path.startsWith("/admin/feedback?")) {
+        return {
+          items: [
+            {
+              id: 201,
+              message_id: 9001,
+              conversation_id: 42,
+              question: "第二课堂学分如何认定？",
+              answer_preview: "暂无依据。",
+              rating: "down",
+              issue_type: "outdated",
+              comment: "已有新版文件",
+              status: "pending",
+              resolution: "",
+              owner: "student_a",
+              created_at: "2026-12-15T10:00:00Z",
+              eval_candidate_id: candidateCreated ? 301 : null,
+            },
+            {
+              id: 202,
+              message_id: 9002,
+              conversation_id: null,
+              question: "",
+              answer_preview: "",
+              rating: "down",
+              issue_type: "other",
+              comment: "",
+              status: "pending",
+              resolution: "",
+              owner: "student_a",
+              created_at: "2026-12-15T10:05:00Z",
+              eval_candidate_id: 88,
+            },
+          ],
+          total: 2,
+        };
+      }
+      if (path === "/admin/eval-candidates" && options?.method === "POST") {
+        postBodies.push(options.body);
+        candidateCreated = true;
+        return { id: 301, status: "needs_review", version: 2, occurrence_count: 2 };
+      }
+      throw new Error(`unexpected api call: ${options?.method || "GET"} ${path}`);
+    });
+
+    const wrapper = await mountFeedbackPage();
+    await flushPromises();
+
+    // 1. 严格使用 conversation_id=42，而非 message_id=9001
+    const ctxLink = wrapper.find('[data-testid="feedback-context-link-201"]');
+    const reaskLink = wrapper.find('[data-testid="feedback-reask-link-201"]');
+    expect(ctxLink.exists()).toBe(true);
+    expect(ctxLink.attributes("href")).toBe("/admin/messages/42");
+    expect(reaskLink.exists()).toBe(true);
+    expect(reaskLink.attributes("href")).toBe("/assistant/42");
+
+    // 2. conversation_id 缺失时不回落到 message_id；空原问题显示占位
+    expect(wrapper.find('[data-testid="feedback-context-link-202"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="feedback-reask-link-202"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("/admin/messages/9002");
+    expect(wrapper.text()).toContain("（未能配对原问题）");
+
+    // 3. 加入候选保留重复计次反馈，并在点击刷新后由后端 eval_candidate_id 持续回显禁用态
+    await wrapper.find('[data-testid="feedback-add-eval-201"]').trigger("click");
+    await flushPromises();
+    expect(postBodies).toEqual([{ feedback_id: 201, message_id: 9001 }]);
+    expect(wrapper.text()).toContain("同题累计 2 次");
+    expect(wrapper.find('[data-testid="feedback-eval-added-201"]').exists()).toBe(true);
+
+    const refreshBtn = wrapper.findAll("button").find((b) => b.text().trim() === "刷新");
+    expect(refreshBtn).toBeDefined();
+    await refreshBtn!.trigger("click");
+    await flushPromises();
+
+    const echoedBtn = wrapper.find('[data-testid="feedback-eval-added-201"]');
+    expect(echoedBtn.exists()).toBe(true);
+    expect(echoedBtn.text()).toContain("已入候选 #301");
+    expect((echoedBtn.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.find('[data-testid="feedback-add-eval-201"]').exists()).toBe(false);
   });
 });
