@@ -44,6 +44,17 @@
 
 runner 会校验题目、金标准和语料快照的 SHA-256，输出 evaluation/report.json，并同步到 frontend/public/eval-report.json。报告含 sparse、hash256、RRF 指标、门控消融和 mock 生成结果；真实模型生成没有运行时会标为 null。详细口径、语料与复跑方法见 evaluation/README.md。
 
+## 知识包离线命令
+
+先退出个人库的 serve，再在 backend/ 运行；无需前端构建或联网。仅支持已初始化、单所有者、本校校园库中当前可读、完整的已发布 v2 版本。导出前请逐份核对原件、批注、属性和文件名可公开分享；原件保持原字节，不会自动脱敏。
+
+    python -m app.cli package export --version-id 17 --version-id 28 --out campus.zip
+    python -m app.cli package import campus.zip --dry-run
+    python -m app.cli package import campus.zip
+    python -m app.cli package import campus.zip --append d1=42
+
+包须位于工作区及前端目录之外，导出不覆盖已有文件。可选 --description 与 --include-public-url；默认不含链接。导入先校验全部原件、条件与定位并重建索引，只创建待审版本，之后仍需人工发布。相同字节且语义一致时跳过；同名新内容默认冲突，仅明确指定 --append 后追加，替代旧版由审核人另选。命令输出 JSON 映射或安全错误码。异常退出后再次运行 package 会在独占锁下核对恢复标记，仅回收可证明未被数据库引用的本批文件；PACKAGE_RECOVERY_REQUIRED 时保留原库与标记，停写并按配套 SQLite 与 files 备份恢复到新位置，勿按标题批删。
+
 ## 备份与恢复
 
 每次启动时，现有 SQLite 数据库会通过 SQLite 在线备份 API 复制到对应工作区的 backups/，并检查数据库完整性和外键。备份可能含个人数据，请限制其文件访问权限并自行安排保留策略。恢复应写入一个新的、不存在的路径，校验后再显式将工作区指向该副本；不要覆盖原数据库。步骤见 docs/部署与恢复手册.md。deploy/scripts/backup.sh 面向已停用的 PostgreSQL/Compose 实验拓扑，不替代本机 SQLite 备份。

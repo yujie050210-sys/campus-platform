@@ -640,12 +640,13 @@ def scrub_wiki_agent_records(db, user_id, *, document_ids=None, wiki_ids=None,
 
 
 def cancel_action(actor: Actor, db: Session, action_id: int) -> dict:
-    action = db.get(AgentAction, action_id)
+    from app.core.db_locks import acquire_user_write_lock_in_tx
+    acquire_user_write_lock_in_tx(db, actor.user_id)
+    db.execute(update(AgentAction).where(AgentAction.id == action_id, AgentAction.user_id == actor.user_id,
+        AgentAction.status == 'pending').values(status='cancelled').execution_options(synchronize_session=False))
+    action = db.get(AgentAction, action_id, populate_existing=True)
     if action is None or action.user_id != actor.user_id:
         raise not_found("操作不存在或已不可访问")
-    if action.status == "pending":
-        action.status = "cancelled"
-        db.flush()
     return {"action": _action_view(action)}
 
 

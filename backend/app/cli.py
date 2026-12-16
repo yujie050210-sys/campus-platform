@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from contextlib import contextmanager
 from dataclasses import dataclass
 import os
@@ -114,9 +115,11 @@ def workspace_lock(root):
         else:
             import fcntl
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
     except OSError as exc:
+        handle.close()
         raise RuntimeError('Workspace is already open in another process') from exc
+    try:
+        yield
     finally:
         handle.close()
 
@@ -186,13 +189,109 @@ def serve(args):
             server.run(sockets=[listener])
 
 
+def package_command(args):
+    # Admission must precede importing settings or the engine. Never initialize a library.
+    env = launch_environment()
+    try:
+        paths = plan_paths(False, environ=env)
+        if (not paths.root.is_dir() or not paths.db.is_file() or not paths.files.is_dir()
+                or (paths.root / '.initializing').exists() or env.get('REDIS_URL', '').strip()):
+            raise ValueError('Existing offline personal workspace required')
+        inspect_existing(paths.db, demo=False, school_id=int(env.get('SCHOOL_ID', '3442')))
+    except (ValueError, OSError):
+        raise ValueError('OWNER_IMPORT_REQUIRED')
+    try:
+        with workspace_lock(paths.root):
+            if not paths.db.is_file() or not paths.files.is_dir() or (paths.root / '.initializing').exists():
+                raise ValueError('OWNER_IMPORT_REQUIRED')
+            inspect_existing(paths.db, demo=False, school_id=int(env.get('SCHOOL_ID', '3442')))
+            path = Path(args.out if args.package_action == 'export' else args.path).absolute()
+            try:
+                _reject_links(path)
+                resolved = path.resolve()
+                forbidden = (paths.root.parent, Path(__file__).resolve().parents[2] / 'frontend')
+                if any(resolved == p.resolve() or resolved.is_relative_to(p.resolve()) for p in forbidden):
+                    raise ValueError()
+                # A destination inside another personal/demo workspace is also forbidden.
+                if any((p / 'app.db').exists() or (p / '.initializing').exists() for p in path.parents):
+                    raise ValueError()
+                if args.package_action == 'export':
+                    if path.exists() or not path.parent.is_dir(): raise ValueError()
+                elif not path.is_file(): raise ValueError()
+            except (OSError, ValueError):
+                raise ValueError('PACKAGE_IO_ERROR')
+            os.environ.update(DATABASE_URL='sqlite:///' + paths.db.as_posix(), FILE_STORAGE_ROOT=str(paths.files),
+                EVAL_EXPORT_DIR=str(paths.eval), DEMO_MODE='false', AUTH_MODE='local')
+            from app.core.db import engine, SessionLocal
+            from app.core.migrations import ensure_current
+            from app.core.errors import AppError
+            from app.auth.workspace import initialize_owner
+            from app.knowledge.packages import actor_for, export_package, import_package, recover_package_files
+            try:
+                try:
+                    with engine.connect() as connection:
+                        result = ensure_current(connection)
+                        if result.action != 'unchanged' or result.tables != 45: raise ValueError()
+                except Exception as exc:
+                    raise AppError('OWNER_IMPORT_REQUIRED', 'Workspace schema is not current', 422) from exc
+                with SessionLocal() as db:
+                    try:
+                        binding = initialize_owner(db, 'personal', allow_create=False)
+                    except Exception as exc:
+                        raise AppError('OWNER_IMPORT_REQUIRED', 'Workspace owner binding is invalid', 422) from exc
+                    actor = actor_for(db, binding)
+                    db.rollback()
+                    recover_package_files(SessionLocal, paths.files)
+                    if args.package_action == 'export':
+                        result = export_package(db, actor, args.version_id, path, description=args.description, include_public_url=args.include_public_url)
+                    else:
+                        mappings = {}
+                        for item in args.append:
+                            parts = item.split('=')
+                            if len(parts) != 2 or not parts[0].startswith('d') or not parts[1].isascii() or not parts[1].isdigit() or int(parts[1]) < 1 or parts[0] in mappings:
+                                raise ValueError('PACKAGE_DOCUMENT_CONFLICT')
+                            mappings[parts[0]] = int(parts[1])
+                        result = import_package(db, actor, path, dry_run=args.dry_run, append=mappings, binding=binding, db_factory=SessionLocal)
+                return result
+            finally:
+                engine.dispose()
+    except RuntimeError as exc:
+        if 'already open' in str(exc): raise ValueError('WORKSPACE_BUSY') from exc
+        raise ValueError('OWNER_IMPORT_REQUIRED') from exc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Local campus workspace')
     sub = parser.add_subparsers(dest='command', required=True)
     command = sub.add_parser('serve')
     command.add_argument('--demo', action='store_true')
     command.add_argument('--port', type=int, choices=range(1, 65536), metavar='PORT')
+    package = sub.add_parser('package')
+    commands = package.add_subparsers(dest='package_action', required=True)
+    export = commands.add_parser('export')
+    export.add_argument('--version-id', type=int, action='append', required=True)
+    export.add_argument('--out', required=True)
+    export.add_argument('--description')
+    export.add_argument('--include-public-url', action='store_true')
+    load = commands.add_parser('import')
+    load.add_argument('path')
+    load.add_argument('--dry-run', action='store_true')
+    load.add_argument('--append', action='append', default=[])
     args = parser.parse_args(argv)
+    if args.command == 'package':
+        try:
+            print(json.dumps(package_command(args), ensure_ascii=True))
+        except Exception as exc:
+            code = getattr(exc, 'code', None)
+            if code is None:
+                code = str(exc) if isinstance(exc, ValueError) and str(exc) in {
+                    'WORKSPACE_BUSY', 'OWNER_IMPORT_REQUIRED', 'WORKSPACE_STALE', 'PACKAGE_IO_ERROR', 'PACKAGE_DOCUMENT_CONFLICT'} else (
+                    'PACKAGE_IO_ERROR' if isinstance(exc, OSError) else 'PACKAGE_BUILD_FAILED')
+            detail = getattr(exc, 'detail', {})
+            error = {'code': code, 'message': 'Offline package command failed'}
+            error.update({k: v for k, v in detail.items() if k in {'doc_ref', 'member_index'}})
+            parser.exit(2, json.dumps(error, ensure_ascii=True) + chr(10))
+        return
     try:
         serve(args)
     except (ValueError, RuntimeError, OSError) as exc:

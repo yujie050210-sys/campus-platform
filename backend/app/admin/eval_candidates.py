@@ -230,7 +230,55 @@ def _start_tx(db):
     begin_write_tx(db)
 
 
-def candidate_view(row) -> dict:
+def question_for_answer(db, msg):
+    """A nonempty request ID must uniquely identify the preceding question."""
+    stmt = select(Message).where(Message.conversation_id == msg.conversation_id,
+        Message.role == 'user', Message.id < msg.id)
+    if msg.request_id:
+        rows = list(db.scalars(stmt.where(Message.request_id == msg.request_id).order_by(Message.id)))
+        return rows[0] if rows and len({row.content for row in rows}) == 1 else None
+    return db.scalar(stmt.order_by(Message.id.desc()).limit(1))
+
+
+def feedback_candidate_ids(db, actor, records):
+    """Batch page lookup: exact source first, then same-school redacted key."""
+    ids, message_ids, keys = set(), set(), {}
+    for record in records:
+        ids.add(record.id); message_ids.add(record.message_id)
+        msg = db.get(Message, record.message_id)
+        question = question_for_answer(db, msg) if msg else None
+        user = db.get(User, record.user_id)
+        if question is not None:
+            keys[record.id] = hashlib.sha256(normalize_question(redaction_v1(question.content, user)).encode()).hexdigest()
+    if not ids: return {}
+    rows = list(db.scalars(select(EvalCandidate).where(EvalCandidate.school_scope_id == actor.school_id,
+        EvalCandidate.status != 'retracted', or_(EvalCandidate.source_feedback_id.in_(ids),
+            EvalCandidate.source_message_id.in_(message_ids), EvalCandidate.dedup_key.in_(set(keys.values())))).order_by(EvalCandidate.id)))
+    result = {}
+    for record in records:
+        exact = next((c for c in rows if c.source_feedback_id == record.id), None)
+        exact = exact or next((c for c in rows if c.source_message_id == record.message_id), None)
+        fallback = next((c for c in rows if c.dedup_key == keys.get(record.id)), None)
+        result[record.id] = (exact or fallback).id if exact or fallback else None
+    return result
+
+
+def _visible_answer(db, actor, row):
+    if db is None or actor is None or not row.source_message_id or not row.source_user_id:
+        return ''
+    msg = db.get(Message, row.source_message_id, populate_existing=True)
+    conv = db.get(Conversation, msg.conversation_id, populate_existing=True) if msg else None
+    user = db.get(User, row.source_user_id, populate_existing=True)
+    if (msg is None or conv is None or user is None or conv.deleted_at is not None or conv.scope != 'campus'
+            or conv.user_id != actor.user_id or user.id != conv.user_id or user.status != 'active'
+            or user.school_id != actor.school_id or row.school_scope_id != actor.school_id
+            or msg.role != 'assistant' or msg.answer_status == 'rag_pending' or msg.reason_code == 'rag_pending'):
+        return ''
+    from app.conversations.service import message_view
+    return redaction_v1(message_view(db, msg, actor=actor)['content'], user)
+
+
+def candidate_view(row, db=None, actor=None) -> dict:
     result = {field: getattr(row, field) for field in (
         "id", "school_id", "school_scope_id", "source_type", "source_ref", "question_redacted", "normalized_question",
         "bad_answer_redacted", "reason_code", "issue_type", "status", "expected_status", "expected_reason_code", "golden_answer",
@@ -239,6 +287,7 @@ def candidate_view(row) -> dict:
         result[field] = iso(getattr(row, field))
     for field in ("gold_evidence_keys", "tags", "retrieval_meta", "redaction_report"):
         result[field] = json.loads(getattr(row, field + "_json"))
+    result['bad_answer_redacted'] = _visible_answer(db, actor, row)
     return result
 
 
@@ -262,12 +311,16 @@ def _source(db, payload, actor):
     if source_type == "feedback":
         fid = payload.get("source_feedback_id", payload.get("feedback_id"))
         feedback = db.get(Feedback, fid) if type(fid) is int else None
-        if feedback is None:
+        if feedback is None or feedback.rating != 'down':
             raise not_found()
         mid = feedback.message_id
+        if any(key in payload and payload[key] != feedback.id for key in ('feedback_id','source_feedback_id')):
+            raise not_found()
     else:
         mid = payload.get("source_message_id", payload.get("message_id", payload.get("sample_message_id")))
     msg = db.get(Message, mid) if type(mid) is int else None
+    if any(key in payload and payload[key] != mid for key in ('source_message_id','message_id','sample_message_id')):
+        raise not_found()
     conv = db.get(Conversation, msg.conversation_id) if msg else None
     if msg is None or conv is None or conv.deleted_at is not None or conv.scope != "campus" or msg.role != "assistant" or msg.answer_status == "rag_pending":
         raise not_found()
@@ -276,14 +329,11 @@ def _source(db, payload, actor):
         raise not_found()
     if msg.reason_code == "rag_pending" or ("school_id" in payload and payload["school_id"] != user.school_id):
         raise not_found()
-    question = None
-    if msg.request_id:
-        question = db.scalar(select(Message).where(Message.conversation_id == conv.id, Message.role == "user", Message.request_id == msg.request_id).order_by(Message.id).limit(1))
-    if question is None:
-        question = db.scalar(select(Message).where(Message.conversation_id == conv.id, Message.role == "user", Message.id < msg.id).order_by(Message.id.desc()).limit(1))
+    question = question_for_answer(db, msg)
     if question is None:
         raise not_found("原问题不存在")
-    return source_type, msg, feedback, user, user.school_id, question.content, msg.content, msg.reason_code or "", feedback.issue_type if feedback else ""
+    from app.conversations.service import message_view
+    return source_type, msg, feedback, user, user.school_id, question.content, message_view(db, msg, actor=actor)['content'], msg.reason_code or "", feedback.issue_type if feedback else ""
 
 
 def create_candidate(db, actor, payload: dict) -> dict:
@@ -315,11 +365,13 @@ def _create_candidate(db, actor, payload: dict) -> dict:
         scope = school_id or 0
         existing = db.scalar(select(EvalCandidate).where(EvalCandidate.school_scope_id == scope, EvalCandidate.dedup_key == dedup).with_for_update())
         if existing is not None:
+            if existing.status == 'retracted':
+                raise conflict('候选已撤回', 'INVALID_STATE_TRANSITION')
             existing.occurrence_count += 1
             existing.version += 1
             existing.updated_at = _now()
             db.commit()
-            return candidate_view(existing)
+            return candidate_view(existing, db, actor)
         changed = redacted != question or redaction_v1(answer, user) != answer
         status = "needs_review" if source_type != "manual" or changed else "draft"
         row = EvalCandidate(school_id=school_id, school_scope_id=scope, source_type=source_type,
@@ -332,7 +384,7 @@ def _create_candidate(db, actor, payload: dict) -> dict:
                             redaction_report_json=json.dumps({"changed": changed}), sources_json="[]", version=1, occurrence_count=1)
         db.add(row)
         db.commit()
-        return candidate_view(row)
+        return candidate_view(row, db, actor)
     except IntegrityError:
         db.rollback()
         # Unique key races are resolved by a fresh locked transaction.
@@ -341,16 +393,19 @@ def _create_candidate(db, actor, payload: dict) -> dict:
         if existing is None:
             db.rollback()
             raise
+        if existing.status == 'retracted':
+            db.rollback()
+            raise conflict('候选已撤回', 'INVALID_STATE_TRANSITION')
         existing.occurrence_count += 1
         existing.version += 1
         db.commit()
-        return candidate_view(existing)
+        return candidate_view(existing, db, actor)
     except BaseException:
         db.rollback()
         raise
 
 
-def list_candidates(db, *, status=None, school_id=None, page=1, page_size=50):
+def list_candidates(db, *, actor=None, status=None, school_id=None, page=1, page_size=50):
     if school_id is not None and school_id != settings.school_id:
         raise not_found()
     school_id = settings.school_id
@@ -367,7 +422,7 @@ def list_candidates(db, *, status=None, school_id=None, page=1, page_size=50):
         conditions.append(EvalCandidate.school_scope_id == school_id)
     total = db.scalar(select(func.count()).select_from(EvalCandidate).where(*conditions))
     rows = db.scalars(select(EvalCandidate).where(*conditions).order_by(EvalCandidate.id.desc()).offset((page-1)*page_size).limit(page_size)).all()
-    return {"items": [candidate_view(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+    return {"items": [candidate_view(row, db, actor) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
 def _validate_truth(values):
@@ -467,7 +522,7 @@ def patch_candidate(db, actor, candidate_id, payload: dict, *, export_dir=None):
             if destination == "retracted":
                 sync_retractions_file(db, directory)
             db.expire_all()
-            return candidate_view(db.get(EvalCandidate, candidate_id))
+            return candidate_view(db.get(EvalCandidate, candidate_id), db, actor)
         except IntegrityError as exc:
             db.rollback()
             raise conflict("同学校已有相同脱敏问题", "DUPLICATE_CANDIDATE") from exc

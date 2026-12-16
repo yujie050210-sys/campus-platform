@@ -832,8 +832,8 @@ def submit_feedback(
     message = db.get(Message, message_id)
     if message is None:
         raise not_found("消息不存在")
-    conversation = db.get(Conversation, message.conversation_id)
-    if conversation is None or conversation.user_id != actor.user_id:
+    _owned(actor, db, message.conversation_id)
+    if message.role != 'assistant' or message.answer_status == 'rag_pending' or message.reason_code == 'rag_pending':
         raise not_found("消息不存在")
     if rating not in {"up", "down"}:
         raise invalid("评价只能为 up 或 down")

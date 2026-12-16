@@ -232,7 +232,7 @@ def list_eval_candidates(
     db: Session = Depends(get_db),
 ):
     from app.admin.eval_candidates import list_candidates
-    return list_candidates(db, status=status, school_id=_instance_school(school_id), page=page, page_size=page_size)
+    return list_candidates(db, actor=actor, status=status, school_id=_instance_school(school_id), page=page, page_size=page_size)
 
 
 @router.patch("/eval-candidates/{candidate_id}")
@@ -645,6 +645,7 @@ def list_feedback(
         .join(User, User.id == Conversation.user_id)
         .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
                func.coalesce(User.school_id, 3442) == effective_school_id(actor),
+               Feedback.user_id == actor.user_id, Message.answer_status != 'rag_pending',
                Message.reason_code != "rag_pending", Message.role == "assistant")
     )
     if status:
@@ -655,6 +656,8 @@ def list_feedback(
         .offset((max(1, page) - 1) * min(page_size, 100))
         .limit(min(page_size, 100))
     ).all()
+    from app.admin.eval_candidates import feedback_candidate_ids, question_for_answer
+    candidates = feedback_candidate_ids(db, actor, rows)
     items = []
     for record in rows:
         message = db.get(Message, record.message_id)
@@ -664,7 +667,9 @@ def list_feedback(
             {
                 "id": record.id,
                 "message_id": record.message_id,
-                "question": conversation.title if conversation else "",
+                "conversation_id": conversation.id if conversation else None,
+                "eval_candidate_id": candidates.get(record.id),
+                "question": question.content if (question := question_for_answer(db, message)) else '',
                 "answer_preview": message_view(db, message, actor=actor)["content"][:160] if message else "",
                 "rating": record.rating,
                 "issue_type": record.issue_type,
@@ -690,6 +695,7 @@ def patch_feedback(
     owner = db.get(User, conversation.user_id) if conversation is not None else None
     if (record is None or conversation is None or conversation.scope != "campus"
             or owner is None or owner.id != actor.user_id or owner.school_id != effective_school_id(actor)
+            or record.user_id != actor.user_id or message.answer_status == 'rag_pending'
             or conversation.deleted_at is not None or message.reason_code == "rag_pending"
             or message.role != "assistant"):
         raise not_found("反馈不存在")
@@ -708,7 +714,12 @@ def patch_feedback(
                                 "反馈已处理", body=record.resolution, link_path="/assistant",
                                 meta={"feedback_id": record.id})
     db.commit()
-    return {"ok": True, "status": record.status}
+    from app.admin.eval_candidates import feedback_candidate_ids, question_for_answer
+    question = question_for_answer(db, message)
+    return {"ok": True, "status": record.status, 'id': record.id, 'message_id': message.id,
+        'conversation_id': conversation.id, 'eval_candidate_id': feedback_candidate_ids(db, actor, [record]).get(record.id),
+        'question': question.content if question else '',
+        'answer_preview': message_view(db, message, actor=actor)['content'][:160]}
 
 
 

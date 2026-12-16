@@ -558,6 +558,44 @@ def _reference_candidates(db: Session, document: Document, chunks: list[dict]) -
     return result
 
 
+def validate_build(parsed, file_type):
+    """Commit-free hierarchy validation shared by uploads and offline packages."""
+    require_complete_document(parsed, file_type)
+    sections, chunks = split_hierarchy(parsed)
+    if not chunks:
+        raise AppError('EMPTY_DOCUMENT', '未能从文件中提取到可检索内容', 422)
+    if file_type == 'pdf':
+        pages = {c['locator'].get('page') for c in chunks if c['content'].strip()}
+        if pages != set(range(1, parsed.page_count + 1)):
+            raise AppError('DOCUMENT_INCOMPLETE', 'PDF 分块未覆盖全部页面', 422)
+    return sections, chunks
+
+
+def embedding_inputs(chunks):
+    return [chr(10).join((c['heading_path'], c['locator'].get('table_header', ''), c['content'])) for c in chunks]
+
+
+def write_build_index(db, version_id, sections, chunks, vectors, candidates):
+    """Flush native index rows; transaction and version lifecycle belong to caller."""
+    parents, children = {}, {}
+    for section in sections:
+        row = DocumentSection(version_id=version_id, section_index=section['section_index'], content=section['content'],
+            heading_path=section['heading_path'], locator_json=json.dumps(section['locator'], ensure_ascii=False), char_count=section['char_count'])
+        db.add(row); db.flush(); parents[section['section_index']] = row.id
+    for chunk, vector in zip(chunks, vectors):
+        row = DocumentChunk(version_id=version_id, chunk_index=chunk['chunk_index'], section_id=parents[chunk['section_index']],
+            span_start=chunk['span_start'], span_end=chunk['span_end'], content=chunk['content'], heading_path=chunk['heading_path'],
+            locator_json=json.dumps(chunk['locator'], ensure_ascii=False), content_hash=chunk['content_hash'], embedding_json=json.dumps(vector))
+        db.add(row); db.flush(); children[chunk['chunk_index']] = row.id
+        if db.get_bind().dialect.name == 'postgresql':
+            db.execute(text("UPDATE document_chunk SET embedding_vec=CAST(:vec AS vector), search_tsv=to_tsvector('simple',:tokens) WHERE id=:id"),
+                {'vec': format_pgvector(vector), 'tokens': tokenize_for_fts(chunk['content']), 'id': row.id})
+    for reference in candidates:
+        values = dict(reference)
+        index = values.pop('chunk_index')
+        db.add(DocumentCrossRef(from_version_id=version_id, from_chunk_id=children[index], **values))
+
+
 @serialized_ingestion
 def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = None, worker: bool = False) -> bool:
     if lease is None:
@@ -580,20 +618,14 @@ def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = No
         if not _stage(db, task_id, lease, "chunk", .55):
             return False
         stage = "chunk"
-        sections, chunks = split_hierarchy(parsed)
-        if not chunks:
-            raise AppError("EMPTY_DOCUMENT", "未能从文件中提取到可检索内容", 422)
-        if version.file_type == "pdf":
-            pages = {chunk["locator"].get("page") for chunk in chunks if chunk["content"].strip()}
-            if pages != set(range(1, parsed.page_count + 1)):
-                raise AppError("DOCUMENT_INCOMPLETE", "PDF 分块未覆盖全部页面", 422)
+        sections, chunks = validate_build(parsed, version.file_type)
         document = db.get(Document, version.document_id)
         candidates = _reference_candidates(db, document, chunks)
         if not _stage(db, task_id, lease, "index", .80):
             return False
         stage = "index"
         embedding = get_embedding_provider()
-        vectors = embedding.embed([f"{c['heading_path']}\n{c['locator'].get('table_header', '')}\n{c['content']}" for c in chunks])
+        vectors = embedding.embed(embedding_inputs(chunks))
         if len(vectors) != len(chunks):
             raise ValueError("embedding count mismatch")
 
@@ -618,32 +650,7 @@ def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = No
         db.execute(delete(DocumentCrossRef).where(DocumentCrossRef.from_version_id == version_id))
         db.execute(delete(DocumentChunk).where(DocumentChunk.version_id == version_id))
         db.execute(delete(DocumentSection).where(DocumentSection.version_id == version_id))
-        parents = {}
-        for section in sections:
-            row = DocumentSection(version_id=version_id, section_index=section["section_index"], content=section["content"],
-                                  heading_path=section["heading_path"], locator_json=json.dumps(section["locator"], ensure_ascii=False),
-                                  char_count=section["char_count"])
-            db.add(row); db.flush(); parents[section["section_index"]] = row.id
-        children = {}
-        for chunk, vector in zip(chunks, vectors):
-            row = DocumentChunk(
-                    version_id=version_id,
-                    chunk_index=chunk["chunk_index"],
-                    section_id=parents[chunk["section_index"]], span_start=chunk["span_start"], span_end=chunk["span_end"],
-                    content=chunk["content"],
-                    heading_path=chunk["heading_path"],
-                    locator_json=json.dumps(chunk["locator"], ensure_ascii=False),
-                    content_hash=chunk["content_hash"],
-                    embedding_json=json.dumps(vector),
-                )
-            db.add(row); db.flush(); children[chunk["chunk_index"]] = row.id
-            if db.get_bind().dialect.name == "postgresql":
-                db.execute(text("UPDATE document_chunk SET embedding_vec=CAST(:vec AS vector), "
-                                "search_tsv=to_tsvector('simple',:tokens) WHERE id=:id"),
-                           {"vec": format_pgvector(vector), "tokens": tokenize_for_fts(chunk["content"]), "id": row.id})
-        for reference in candidates:
-            index = reference.pop("chunk_index")
-            db.add(DocumentCrossRef(from_version_id=version_id, from_chunk_id=children[index], **reference))
+        write_build_index(db, version_id, sections, chunks, vectors, candidates)
         version.chunk_count = len(chunks)
         version.embedding_dimension = embedding.dimension
         version.embedding_model = embedding.model
