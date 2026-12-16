@@ -22,6 +22,23 @@ class LocalBoundary:
         entered = False
         maintenance = request.url.path in {'/api/v1/system/demo/reset', '/api/v1/privacy/delete-request'}
         business = request.url.path.startswith('/api/v1/')
+        async def secure_send(message):
+            if message['type'] == 'http.response.start':
+                headers = list(message.get('headers', []))
+                headers = [(k, v) for k, v in headers if k.lower() not in {b'referrer-policy', b'x-content-type-options'}]
+                headers.append((b'referrer-policy', b'no-referrer'))
+                headers.append((b'x-content-type-options', b'nosniff'))
+                if business:
+                    cache_values = [v.decode('latin-1') for k, v in headers if k.lower() == b'cache-control']
+                    directives = []
+                    for value in cache_values:
+                        directives.extend(part.strip() for part in value.split(',') if part.strip())
+                    headers = [(k, v) for k, v in headers if k.lower() != b'cache-control']
+                    if not any(part.lower() == 'no-store' for part in directives):
+                        directives.append('no-store')
+                    headers.append((b'cache-control', ', '.join(directives).encode('latin-1')))
+                message['headers'] = headers
+            await send(message)
         try:
             if request.headers.getlist('host') != [f'127.0.0.1:{self.port}']:
                 raise AppError('HOST_REJECTED', 'Host 与本机监听地址不符', 400)
@@ -45,30 +62,13 @@ class LocalBoundary:
                     self._active += 1
                     self._maintenance = maintenance
                     entered = True
-            async def secure_send(message):
-                if message['type'] == 'http.response.start':
-                    headers = list(message.get('headers', []))
-                    headers = [(k, v) for k, v in headers if k.lower() not in {b'referrer-policy', b'x-content-type-options'}]
-                    headers.append((b'referrer-policy', b'no-referrer'))
-                    headers.append((b'x-content-type-options', b'nosniff'))
-                    if business:
-                        cache_values = [v.decode('latin-1') for k, v in headers if k.lower() == b'cache-control']
-                        directives = []
-                        for value in cache_values:
-                            directives.extend(part.strip() for part in value.split(',') if part.strip())
-                        headers = [(k, v) for k, v in headers if k.lower() != b'cache-control']
-                        if not any(part.lower() == 'no-store' for part in directives):
-                            directives.append('no-store')
-                        headers.append((b'cache-control', ', '.join(directives).encode('latin-1')))
-                    message['headers'] = headers
-                await send(message)
             # ASGI return includes streamed bodies and response background tasks.
             await self.app(scope, receive, secure_send)
         except AppError as exc:
             response = JSONResponse(status_code=exc.status_code,
                 content={'code': exc.code, 'message': exc.message, 'request_id': new_request_id(), 'detail': exc.detail},
                 headers={'Cache-Control': 'no-store', **getattr(exc, 'headers', {})})
-            await response(scope, receive, send)
+            await response(scope, receive, secure_send)
         finally:
             if entered:
                 with self._lock:

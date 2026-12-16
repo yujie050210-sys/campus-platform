@@ -102,8 +102,6 @@ def create_app(*, startup_context=None) -> FastAPI:
         request.state.request_id = request.headers.get("x-request-id") or new_request_id()
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
-        if "Retry-After" in response.headers and "Access-Control-Expose-Headers" in response.headers:
-            response.headers["Access-Control-Expose-Headers"] += ", Retry-After"
         return response
 
     app.add_exception_handler(AppError, app_error_handler)

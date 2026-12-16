@@ -31,7 +31,7 @@ backend/data/exports/
 backend/data/keys/
 *.sqlite-backup.db*
 *.private-export.json
-backend/foxtrot-r3-*.log
+backend/*.log
 
 # Local assistant caches, browser profiles and SDD scratch
 .workbuddy/

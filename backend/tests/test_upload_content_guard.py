@@ -495,7 +495,7 @@ def test_c9_seed_demo_data_is_single_owner_and_idempotent(db_session):
     assert all(version.is_demo and version.uploaded_by == owner.owner_id for version in versions)
 
     for version in versions:
-        assert version.build_state == "ready", (version.id, version.error_message)
+        assert version.build_state == "succeeded", (version.id, version.error_message)
         assert version.chunk_count > 0, version.id
         actual_chunks = int(
             db_session.scalar(

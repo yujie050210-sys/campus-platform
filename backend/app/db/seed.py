@@ -59,7 +59,7 @@ def seed_demo_data(db):
                 file_name=key + '.txt', file_path=path, file_hash=digest, file_type='txt',
                 publisher='合成示例，非学校官方规定', published_at=date(2026, 1, 1),
                 effective_at=date(2026, 1, 1), grades_json=json.dumps([grade] if grade else [], ensure_ascii=False),
-                chunk_count=1, embedding_dimension=embedding.dimension, build_state='ready',
+                chunk_count=1, embedding_dimension=embedding.dimension, build_state='succeeded',
                 embedding_model=embedding.model, uploaded_by=user.id, is_demo=True)
             db.add(version)
             db.flush()

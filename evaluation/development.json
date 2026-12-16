@@ -1,0 +1,107 @@
+{
+  "schema_version": "a2-gate-dev-v1",
+  "split_date": "2026-12-16",
+  "purpose": "\u4ec5\u7528\u4e8e A2 runner \u95e8\u63a7\u9608\u503c\u6807\u5b9a\uff1b\u4e3b\u9898\u4e0e\u51bb\u7ed3\u6d4b\u8bd5\u96c6\u7684\u5b66\u7c4d\u3001\u6210\u7ee9\u3001\u7b2c\u4e8c\u8bfe\u5802\u9694\u79bb\uff1b\u4e0d\u66f4\u6539\u751f\u4ea7\u95e8\u63a7\u3002",
+  "selection_rule": "Choose among three declared presets by highest balanced accuracy, then fewer false answers, then fewer false refusals; ties preserve preset order.",
+  "threshold_presets": {
+    "production": {
+      "coverage_strong": 0.45,
+      "coverage_min": 0.25,
+      "sim_min": 0.2,
+      "coverage_with_sim": 0.26,
+      "sim_with_coverage": 0.22,
+      "long_phrase": 3
+    },
+    "strict": {
+      "coverage_strong": 0.55,
+      "coverage_min": 0.35,
+      "sim_min": 0.3,
+      "coverage_with_sim": 0.36,
+      "sim_with_coverage": 0.32,
+      "long_phrase": 4
+    },
+    "lenient": {
+      "coverage_strong": 0.35,
+      "coverage_min": 0.15,
+      "sim_min": 0.1,
+      "coverage_with_sim": 0.16,
+      "sim_with_coverage": 0.12,
+      "long_phrase": 2
+    }
+  },
+  "pairs": [
+    {
+      "id": "DEV01",
+      "question": "\u56fe\u4e66\u9986\u5468\u672b\u51e0\u70b9\u5f00\u95e8\uff1f",
+      "text": "\u56fe\u4e66\u9986\u5468\u672b\u4e0a\u5348\u4e5d\u70b9\u5f00\u95e8\uff0c\u4e0b\u5348\u4e94\u70b9\u95ed\u9986\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV02",
+      "question": "\u56fe\u4e66\u501f\u9605\u671f\u9650\u662f\u591a\u5c11\u5929\uff1f",
+      "text": "\u56fe\u4e66\u501f\u9605\u671f\u9650\u4e3a\u4e09\u5341\u5929\uff0c\u8bfb\u8005\u53ef\u4ee5\u5728\u5230\u671f\u524d\u7eed\u501f\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV03",
+      "question": "\u6821\u56ed\u5361\u9057\u5931\u5728\u54ea\u91cc\u8865\u529e\uff1f",
+      "text": "\u6821\u56ed\u5361\u9057\u5931\u540e\u8bf7\u5230\u4fe1\u606f\u670d\u52a1\u4e2d\u5fc3\u8865\u529e\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV04",
+      "question": "\u6253\u5370\u5ba4\u665a\u4e0a\u51e0\u70b9\u5173\u95e8\uff1f",
+      "text": "\u6253\u5370\u5ba4\u665a\u4e0a\u4e5d\u70b9\u5173\u95e8\uff0c\u8282\u5047\u65e5\u53e6\u884c\u901a\u77e5\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV05",
+      "question": "\u4f53\u80b2\u9986\u9884\u7ea6\u63d0\u524d\u51e0\u5929\u5f00\u653e\uff1f",
+      "text": "\u4f53\u80b2\u9986\u9884\u7ea6\u63d0\u524d\u4e24\u5929\u5f00\u653e\uff0c\u6bcf\u4eba\u6bcf\u5929\u9650\u4e00\u4e2a\u65f6\u6bb5\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV06",
+      "question": "\u6821\u533b\u9662\u5348\u95f4\u5f00\u653e\u5417\uff1f",
+      "text": "\u6821\u533b\u9662\u5348\u95f4\u5f00\u653e\u6025\u8bca\u7a97\u53e3\uff0c\u666e\u901a\u95e8\u8bca\u4e0b\u5348\u4e24\u70b9\u6062\u590d\u3002",
+      "relevant": true
+    },
+    {
+      "id": "DEV07",
+      "question": "\u56fe\u4e66\u9986\u5468\u672b\u51e0\u70b9\u5f00\u95e8\uff1f",
+      "text": "\u6821\u56ed\u5361\u5145\u503c\u53ef\u4ee5\u901a\u8fc7\u6821\u5185\u81ea\u52a9\u7ec8\u7aef\u529e\u7406\u3002",
+      "relevant": false
+    },
+    {
+      "id": "DEV08",
+      "question": "\u56fe\u4e66\u501f\u9605\u671f\u9650\u662f\u591a\u5c11\u5929\uff1f",
+      "text": "\u4f53\u80b2\u9986\u6bcf\u5468\u4e00\u8fdb\u884c\u8bbe\u65bd\u68c0\u4fee\u3002",
+      "relevant": false
+    },
+    {
+      "id": "DEV09",
+      "question": "\u6821\u56ed\u5361\u9057\u5931\u5728\u54ea\u91cc\u8865\u529e\uff1f",
+      "text": "\u5bbf\u820d\u62a5\u4fee\u8bf7\u586b\u5199\u697c\u680b\u4e0e\u623f\u95f4\u53f7\u7801\u3002",
+      "relevant": false
+    },
+    {
+      "id": "DEV10",
+      "question": "\u6253\u5370\u5ba4\u665a\u4e0a\u51e0\u70b9\u5173\u95e8\uff1f",
+      "text": "\u6253\u5370\u8bbe\u5907\u652f\u6301\u9ed1\u767d\u4e0e\u5f69\u8272\u4e24\u79cd\u6a21\u5f0f\u3002",
+      "relevant": false
+    },
+    {
+      "id": "DEV11",
+      "question": "\u4f53\u80b2\u9986\u9884\u7ea6\u63d0\u524d\u51e0\u5929\u5f00\u653e\uff1f",
+      "text": "\u4f53\u80b2\u7ade\u8d5b\u6210\u7ee9\u7531\u88c1\u5224\u7ec4\u5728\u8d5b\u540e\u516c\u5e03\u3002",
+      "relevant": false
+    },
+    {
+      "id": "DEV12",
+      "question": "\u6821\u533b\u9662\u5348\u95f4\u5f00\u653e\u5417\uff1f",
+      "text": "\u6821\u533b\u9662\u836f\u54c1\u6e05\u5355\u5305\u542b\u5e38\u7528\u611f\u5192\u836f\u548c\u5916\u7528\u6d88\u6bd2\u6db2\u3002",
+      "relevant": false
+    }
+  ],
+  "corpus_sha256": "880e700655261ef7ff52a219a2b53539bb5cd0dbb146ef1187907898842ec7a7"
+}

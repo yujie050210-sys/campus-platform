@@ -41,7 +41,5 @@ Redis, worker and memory scripts are for an explicitly selected experiment only.
 The Caddy file retains SSE flushing but is not enabled by the local launcher.
 
 Personal/demo workspaces, backups, eval exports and private keys are excluded
-from Git and the build context. A2 evaluation data and publishing documentation
-remain outside R3. The offline `migrate-owner` activation command is not yet
-implemented; existing legacy databases remain read-only and cannot be launched.
+from Git and the build context. The frozen A2 synthetic corpus, report and publishing documentation live in evaluation/ and the read-only frontend report artifact; A2 results do not validate a real provider or production corpus. The offline migrate-owner activation command is not yet implemented; existing legacy databases remain read-only and cannot be launched.
 Configuration edits alone do not establish runtime acceptance.

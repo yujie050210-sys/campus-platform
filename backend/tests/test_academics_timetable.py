@@ -66,7 +66,7 @@ EXISTING_TEST_SHA256 = {
     'test_test_isolation.py': '8ce81884c5469885089fd9de9f877085c1a23258c77f26249a9ca7c09222d616',
     'test_transaction_boundaries.py': '1c10efb1f4d755322ea08f85711197c75d4dae1705c62b49895ce580030af8da',
     'test_transaction_migrations.py': '0e6937c6ecea92ca22e714904377b55b032142001fad507ff53fc110283f4af6',
-    'test_upload_content_guard.py': 'f5c15c800ac56dba4ed18d9b0ca13da7d3b4b3df2414c6d9ce39db50440d1e4a',
+    'test_upload_content_guard.py': '1db7540a91805571de880f457f86bfdd4775f2cb009120722d5c172342f640e4',
     'test_upload_guard.py': 'dacef4aff508d7598cce209195292eddec1f3d4fe0dcd241dfc92996592e8b7d',
     'test_local_workspace.py': 'a1a6fa21ab7bebf90ea267615976c4e147cf144183bd3b9b69ed885843fd9f3b',
 }

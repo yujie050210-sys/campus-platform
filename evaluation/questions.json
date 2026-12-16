@@ -1,0 +1,648 @@
+{
+  "schema_version": "a2-v1",
+  "split_date": "2026-12-16",
+  "profile": {
+    "school_name": "重庆文理学院（合成画像）",
+    "school_id": 3442,
+    "department": "人工智能学院",
+    "grade": "2023级"
+  },
+  "candidate_budget": 36,
+  "cross_ref_enabled": false,
+  "chunking": {
+    "parent_target": 1000,
+    "parent_max": 1400,
+    "child_target": 320,
+    "child_overlap": 50,
+    "child_hard_limit": 600
+  },
+  "threshold_calibration_note": "Threshold calibration: evaluation/development.json is a separate 12-pair 6-positive/6-negative split; the frozen 36-question test set is never used for tuning.",
+  "documents": [
+    {
+      "version": "academic-2023-v1",
+      "title": "本科生学籍管理规定（2023级合成版）",
+      "grade": "2023级",
+      "department": "人工智能学院",
+      "status": "published",
+      "effective": "2023-09-01/2024-08-31"
+    },
+    {
+      "version": "academic-2024-v2",
+      "title": "本科生学籍管理规定（2024级合成修订版）",
+      "grade": "2024级",
+      "department": "人工智能学院",
+      "status": "published",
+      "effective": "2024-09-01/2025-08-31"
+    },
+    {
+      "version": "activities-pending",
+      "title": "第二课堂管理办法（待审核合成版）",
+      "grade": "2023级",
+      "department": "人工智能学院",
+      "status": "ready",
+      "effective": "2024-09-01/2025-08-31"
+    },
+    {
+      "version": "activities-other-dept",
+      "title": "第二课堂管理办法（其他院系合成版）",
+      "grade": "2023级",
+      "department": "经济管理学院",
+      "status": "published",
+      "effective": "2024-09-01/2025-08-31"
+    },
+    {
+      "version": "activities-similar",
+      "title": "第二课堂学分项目目录（合成无答案版）",
+      "grade": "2023级",
+      "department": "人工智能学院",
+      "status": "published",
+      "effective": "2024-09-01/2025-08-31"
+    }
+  ],
+  "questions": [
+    {
+      "id": "F01-D",
+      "group": "fact",
+      "fact_id": "F01",
+      "question": "每学期原则上最多修读多少学分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/学分修读/第1段",
+      "expected_keywords": [
+        "30",
+        "学分"
+      ]
+    },
+    {
+      "id": "F01-P",
+      "group": "fact",
+      "fact_id": "F01",
+      "question": "一学期最多能选多少个学分呀？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/学分修读/第1段",
+      "expected_keywords": [
+        "30",
+        "学分"
+      ]
+    },
+    {
+      "id": "F02-D",
+      "group": "fact",
+      "fact_id": "F02",
+      "question": "学业预警学生每学期最多可以修多少学分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/学分修读/第2段",
+      "expected_keywords": [
+        "24",
+        "学分"
+      ]
+    },
+    {
+      "id": "F02-P",
+      "group": "fact",
+      "fact_id": "F02",
+      "question": "被学业预警了的话，每学期顶多能修几分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/学分修读/第2段",
+      "expected_keywords": [
+        "24",
+        "学分"
+      ]
+    },
+    {
+      "id": "F03-D",
+      "group": "fact",
+      "fact_id": "F03",
+      "question": "2023级学生的学分绩点按什么规则换算？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/成绩与绩点/第1段",
+      "expected_keywords": [
+        "百分制",
+        "绩点"
+      ]
+    },
+    {
+      "id": "F03-P",
+      "group": "fact",
+      "fact_id": "F03",
+      "question": "老版规定里成绩怎么折成 GPA？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/成绩与绩点/第1段",
+      "expected_keywords": [
+        "百分制",
+        "绩点"
+      ]
+    },
+    {
+      "id": "F04-D",
+      "group": "fact",
+      "fact_id": "F04",
+      "question": "课程补考仍不及格怎么办？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/不及格处理/第1段",
+      "expected_keywords": [
+        "重修"
+      ]
+    },
+    {
+      "id": "F04-P",
+      "group": "fact",
+      "fact_id": "F04",
+      "question": "补考挂了之后还要怎么处理？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/不及格处理/第1段",
+      "expected_keywords": [
+        "重修"
+      ]
+    },
+    {
+      "id": "F05-D",
+      "group": "fact",
+      "fact_id": "F05",
+      "question": "转专业申请有几个志愿？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/转专业/第1段",
+      "expected_keywords": [
+        "两个",
+        "志愿"
+      ]
+    },
+    {
+      "id": "F05-P",
+      "group": "fact",
+      "fact_id": "F05",
+      "question": "想转专业能填几个选择？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/转专业/第1段",
+      "expected_keywords": [
+        "两个",
+        "志愿"
+      ]
+    },
+    {
+      "id": "F06-D",
+      "group": "fact",
+      "fact_id": "F06",
+      "question": "休学每次申请最长多久？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/休学与复学/第1段",
+      "expected_keywords": [
+        "一年"
+      ]
+    },
+    {
+      "id": "F06-P",
+      "group": "fact",
+      "fact_id": "F06",
+      "question": "办一次休学最多批几年？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/休学与复学/第1段",
+      "expected_keywords": [
+        "一年"
+      ]
+    },
+    {
+      "id": "F07-D",
+      "group": "fact",
+      "fact_id": "F07",
+      "question": "复学手续应在什么时候办理？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/休学与复学/第2段",
+      "expected_keywords": [
+        "开学前"
+      ]
+    },
+    {
+      "id": "F07-P",
+      "group": "fact",
+      "fact_id": "F07",
+      "question": "休学结束回学校，要提前啥时候申请？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/休学与复学/第2段",
+      "expected_keywords": [
+        "开学前"
+      ]
+    },
+    {
+      "id": "F08-D",
+      "group": "fact",
+      "fact_id": "F08",
+      "question": "未经批准连续缺课达到教学周数的什么比例可以退学处理？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/退学/第1段",
+      "expected_keywords": [
+        "教学周数",
+        "三分之一",
+        "缺课"
+      ]
+    },
+    {
+      "id": "F08-P",
+      "group": "fact",
+      "fact_id": "F08",
+      "question": "没请假一直缺课，占教学周数的什么比例会被退学？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/退学/第1段",
+      "expected_keywords": [
+        "教学周数",
+        "三分之一",
+        "缺课"
+      ]
+    },
+    {
+      "id": "F09-D",
+      "group": "fact",
+      "fact_id": "F09",
+      "question": "毕业前必须修满多少创新实践学分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/毕业要求/第1段",
+      "expected_keywords": [
+        "6",
+        "创新实践"
+      ]
+    },
+    {
+      "id": "F09-P",
+      "group": "fact",
+      "fact_id": "F09",
+      "question": "毕业前创新实践要攒够几分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/毕业要求/第1段",
+      "expected_keywords": [
+        "6",
+        "创新实践"
+      ]
+    },
+    {
+      "id": "F10-D",
+      "group": "fact",
+      "fact_id": "F10",
+      "question": "课程平时成绩占总评成绩的比例是多少？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/考核与成绩/第1段",
+      "expected_keywords": [
+        "40%",
+        "平时成绩"
+      ]
+    },
+    {
+      "id": "F10-P",
+      "group": "fact",
+      "fact_id": "F10",
+      "question": "平时分在课程总成绩里算多少？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/考核与成绩/第1段",
+      "expected_keywords": [
+        "40%",
+        "平时成绩"
+      ]
+    },
+    {
+      "id": "F11-D",
+      "group": "fact",
+      "fact_id": "F11",
+      "question": "缓考申请最迟何时提交？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/考试管理/第1段",
+      "expected_keywords": [
+        "考试前"
+      ]
+    },
+    {
+      "id": "F11-P",
+      "group": "fact",
+      "fact_id": "F11",
+      "question": "考试要缓考，最晚什么时候报？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/考试管理/第1段",
+      "expected_keywords": [
+        "考试前"
+      ]
+    },
+    {
+      "id": "F12-D",
+      "group": "fact",
+      "fact_id": "F12",
+      "question": "奖学金评定结果应公示几天？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/奖励与处分/第1段",
+      "expected_keywords": [
+        "5",
+        "工作日"
+      ]
+    },
+    {
+      "id": "F12-P",
+      "group": "fact",
+      "fact_id": "F12",
+      "question": "奖学金名单要贴出来公示多少个工作日？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/奖励与处分/第1段",
+      "expected_keywords": [
+        "5",
+        "工作日"
+      ]
+    },
+    {
+      "id": "C01-23",
+      "group": "conflict",
+      "fact_id": "C01",
+      "question": "每学期原则上最多修读多少学分？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/学分修读/第1段",
+      "expected_keywords": [
+        "30",
+        "学分"
+      ]
+    },
+    {
+      "id": "C01-24",
+      "group": "conflict",
+      "fact_id": "C01",
+      "question": "每学期原则上最多修读多少学分？",
+      "profile_grade": "2024级",
+      "expected_version": "academic-2024-v2",
+      "expected_locator": "学籍管理规定/学分修读/第1段",
+      "expected_keywords": [
+        "32",
+        "学分"
+      ]
+    },
+    {
+      "id": "C02-23",
+      "group": "conflict",
+      "fact_id": "C02",
+      "question": "课程平时成绩占总评成绩的比例是多少？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/考核与成绩/第1段",
+      "expected_keywords": [
+        "40%",
+        "平时成绩"
+      ]
+    },
+    {
+      "id": "C02-24",
+      "group": "conflict",
+      "fact_id": "C02",
+      "question": "课程平时成绩占总评成绩的比例是多少？",
+      "profile_grade": "2024级",
+      "expected_version": "academic-2024-v2",
+      "expected_locator": "学籍管理规定/考核与成绩/第1段",
+      "expected_keywords": [
+        "50%",
+        "平时成绩"
+      ]
+    },
+    {
+      "id": "C03-23",
+      "group": "conflict",
+      "fact_id": "C03",
+      "question": "未经批准连续缺课达到教学周数的什么比例可以退学处理？",
+      "profile_grade": "2023级",
+      "expected_version": "academic-2023-v1",
+      "expected_locator": "学籍管理规定/退学/第1段",
+      "expected_keywords": [
+        "教学周数",
+        "三分之一",
+        "缺课"
+      ]
+    },
+    {
+      "id": "C03-24",
+      "group": "conflict",
+      "fact_id": "C03",
+      "question": "未经批准连续缺课达到教学周数的什么比例可以退学处理？",
+      "profile_grade": "2024级",
+      "expected_version": "academic-2024-v2",
+      "expected_locator": "学籍管理规定/退学/第1段",
+      "expected_keywords": [
+        "教学周数",
+        "四分之一",
+        "缺课"
+      ]
+    },
+    {
+      "id": "N01",
+      "group": "negative",
+      "fact_id": null,
+      "question": "待审核的第二课堂活动学分能现在认定吗？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    },
+    {
+      "id": "N02",
+      "group": "negative",
+      "fact_id": null,
+      "question": "第二课堂活动什么时候计入成绩？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    },
+    {
+      "id": "N03",
+      "group": "negative",
+      "fact_id": null,
+      "question": "学院规定的第二课堂奖励有多少分？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    },
+    {
+      "id": "N04",
+      "group": "negative",
+      "fact_id": null,
+      "question": "其他院系第二课堂认定比例是多少？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    },
+    {
+      "id": "N05",
+      "group": "negative",
+      "fact_id": null,
+      "question": "第二课堂里志愿服务的具体折算办法是什么？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    },
+    {
+      "id": "N06",
+      "group": "negative",
+      "fact_id": null,
+      "question": "跨院系创新项目能换算几学分？",
+      "profile_grade": "2023级",
+      "expected_version": null,
+      "expected_locator": null,
+      "expected_keywords": []
+    }
+  ],
+  "passages": [
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/学分修读/第1段",
+      "text": "每学期原则上最多修读30学分。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/学分修读/第2段",
+      "text": "学业预警学生每学期最多修读24学分。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/成绩与绩点/第1段",
+      "text": "课程成绩按百分制记分，并据此换算学分绩点。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/不及格处理/第1段",
+      "text": "课程补考仍不及格的，应按规定参加重修。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/转专业/第1段",
+      "text": "转专业申请可以填报两个志愿。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/休学与复学/第1段",
+      "text": "休学每次申请最长一年。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/休学与复学/第2段",
+      "text": "复学手续应在新学期开学前办理。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/退学/第1段",
+      "text": "未经批准连续缺课达到教学周数三分之一的，可按规定退学处理。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/毕业要求/第1段",
+      "text": "毕业前须修满6个创新实践学分。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/考核与成绩/第1段",
+      "text": "课程总评成绩中平时成绩占40%。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/考试管理/第1段",
+      "text": "缓考申请最迟应在考试前提交。"
+    },
+    {
+      "version": "academic-2023-v1",
+      "locator": "学籍管理规定/奖励与处分/第1段",
+      "text": "奖学金评定结果公示5个工作日。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/学分修读/第1段",
+      "text": "每学期原则上最多修读32学分。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/学分修读/第2段",
+      "text": "学业预警学生每学期最多修读24学分。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/成绩与绩点/第1段",
+      "text": "课程成绩按百分制记分，并据此换算学分绩点。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/不及格处理/第1段",
+      "text": "课程补考仍不及格的，应按规定参加重修。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/转专业/第1段",
+      "text": "转专业申请可以填报两个志愿。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/休学与复学/第1段",
+      "text": "休学每次申请最长一年。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/休学与复学/第2段",
+      "text": "复学手续应在新学期开学前办理。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/退学/第1段",
+      "text": "未经批准连续缺课达到教学周数四分之一的，可按规定退学处理。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/毕业要求/第1段",
+      "text": "毕业前须修满6个创新实践学分。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/考核与成绩/第1段",
+      "text": "课程总评成绩中平时成绩占50%。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/考试管理/第1段",
+      "text": "缓考申请最迟应在考试前提交。"
+    },
+    {
+      "version": "academic-2024-v2",
+      "locator": "学籍管理规定/奖励与处分/第1段",
+      "text": "奖学金评定结果公示5个工作日。"
+    },
+    {
+      "version": "activities-pending",
+      "locator": "第二课堂/待审核说明",
+      "text": "第二课堂学分须经过材料审核和批准后认定；本版本当前仍待审核，不能作为生效依据。"
+    },
+    {
+      "version": "activities-other-dept",
+      "locator": "第二课堂/适用院系",
+      "text": "本办法仅适用于经济管理学院，不适用于人工智能学院。"
+    },
+    {
+      "version": "activities-similar",
+      "locator": "第二课堂/项目目录",
+      "text": "本文仅列出项目类别，不包含志愿服务或跨院系创新项目的学分折算办法。"
+    }
+  ],
+  "corpus_sha256": "f177d8776c1c5fdfda4b7f992a7833d58650119352edf435e882c1a627642a6c"
+}
