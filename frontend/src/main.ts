@@ -47,7 +47,7 @@ if (localStorage.getItem("motion") === "off") {
   document.documentElement.dataset.motion = "off";
 }
 
-// 「关闭透明效果」：R7 全站已无 backdrop-filter / 折射层，该偏好只保留兼容，不再改变外观。
+// 「关闭透明效果」：R10 顶栏为全站唯一 backdrop-filter 玻璃层；置为 off 后关闭磨砂并退化为实底（tokens.css / v4.css）。
 if (localStorage.getItem("transparency") === "off") {
   document.documentElement.dataset.transparency = "off";
 }

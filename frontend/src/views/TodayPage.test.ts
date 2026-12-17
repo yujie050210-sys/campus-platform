@@ -174,4 +174,39 @@ describe("TodayPage quick status", () => {
 
     wrapper.unmount();
   });
+
+  it("R10 regression: never falls back to 1-day /today summary when /study/summary fails and supports retry", async () => {
+    let summaryShouldFail = true;
+    mockedApi.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === "/today" && (options?.method || "GET") === "GET") return todayResponse();
+      if (String(path).startsWith("/study/summary")) {
+        if (summaryShouldFail) throw new Error("summary unavailable");
+        return summary();
+      }
+      if (String(path).startsWith("/library")) return { items: [] };
+      return {};
+    });
+
+    const { wrapper } = await mountPage();
+
+    // /today summary has 1500s (25m), but weekly KPI MUST NOT show 25 as weekly minutes
+    const focusCard = wrapper.find('[data-testid="rail-focus-card"]');
+    expect(focusCard.exists()).toBe(true);
+    expect(focusCard.text()).toContain("—");
+    expect(focusCard.text()).toContain("周统计暂不可用");
+    expect(focusCard.text()).not.toContain("25/ 150");
+    expect(wrapper.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-warning");
+    expect(wrapper.find('[data-testid="week-summary-unavailable"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="today-week-chart"]').exists()).toBe(false);
+
+    // Retry recovers weekly summary and renders soft SVG chart
+    summaryShouldFail = false;
+    await wrapper.find('[data-testid="week-summary-retry-btn"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="today-week-chart"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="week-summary-unavailable"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="rail-focus-card"]').text()).toContain("25");
+
+    wrapper.unmount();
+  });
 });

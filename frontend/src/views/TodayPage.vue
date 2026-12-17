@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 今日学习 · R9（Magpie 桌面应用主参考）
- * 结构：压平页面头（唯一主按钮）
- * → 3×2 hairline KPI 网格（24px 700 等宽数字，100% 真实数据，6px --accent-data 周专注进度条）
- * → 今日安排（下一项提示 + 课程与任务密排列表）
- * → 下节课/最近阅读/空库建库 + 资料更新（2 列紧凑卡）
- * → 近 7 天 DDL + 本周打卡（2 列紧凑卡，6px --ok 打卡条）。
+ * 今日学习 · R10（Golf 终裁视觉语言）
+ * - 1 张高饱和渐变特性主卡（--grad-lime + 全覆盖暗遮罩 + 白色强对比文字 + 1 处静态几何装饰）
+ * - 软色周专注趋势 SVG 图表 + 本周打卡（修复周汇总回退：不拿单日 data.summary 冒充整周，按工作区/代次/同周读取缓存或显式不可用+重试）
+ * - 3×2 扫读型 KPI 网格（30px tabular-nums lining-nums，100% 真实数据，区分课表失败与无排课）
+ * - 今日安排（课程只读 + 任务状态切换/冲突提示）+ 下节课/建库入口 + 近 7 天 DDL + 资料更新
+ * - 动效守终裁：自动循环 = 0，无入场错峰/数字起跑，时长严格 0 / 90 / 140 / 200ms
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   Play,
   Plus,
+  RefreshCw,
   Timer,
   Upload,
 } from "lucide-vue-next";
@@ -97,7 +98,10 @@ const draftEndTime = ref("");
 const draftDueTime = ref("23:59");
 const draftPlanId = ref<number | null>(null);
 const creating = ref(false);
+
 const timetable = ref<AcademicTimetableResponse | null>(null);
+const timetableStatus = ref<"idle" | "unconfigured" | "loaded" | "cache" | "error">("idle");
+const timetableRetrying = ref(false);
 
 const todayBizDate = computed(() => data.value?.date || toBizDateISO());
 const todayCourses = computed<TimelineCourseBlock[]>(() => {
@@ -152,7 +156,12 @@ const checkinOpen = ref(false);
 const checkinNote = ref("");
 const checkinBusy = ref(false);
 
+/** 周汇总显式来源：绝不拿 /today 单日 summary 冒充整周 */
 const weekSummary = ref<Summary | null>(null);
+const weekSummarySource = ref<"live" | "cache" | "unavailable">("live");
+const weekRetrying = ref(false);
+const weekAvailable = computed(() => weekSummary.value !== null && weekSummarySource.value !== "unavailable");
+
 const recentDocs = ref<LibraryDocument[]>([]);
 const clockNow = ref(new Date());
 const scheduleBase = ref(0);
@@ -175,20 +184,24 @@ const donePct = computed(() =>
 );
 const summary = computed(() => data.value?.summary || null);
 
-const focusToday = computed(() => Math.round((summary.value?.totals.focus_seconds || 0) / 60));
-const week = computed(() => weekSummary.value || summary.value);
-const weekMinutes = computed(() =>
-  Math.round((week.value?.days || []).reduce((sum, day) => sum + day.focus_seconds, 0) / 60),
-);
-const checkinDays = computed(() => (week.value?.days || []).filter((day) => day.checked_in).length);
-const checkinRatio = computed(() => Math.min(1, checkinDays.value / 7));
+const focusToday = computed(() => Math.round((summary.value?.totals?.focus_seconds || 0) / 60));
+const weekMinutes = computed(() => {
+  if (!weekAvailable.value || !weekSummary.value) return null;
+  return Math.round((weekSummary.value.days || []).reduce((sum, day) => sum + (day.focus_seconds || 0), 0) / 60);
+});
+const checkinDays = computed(() => {
+  if (!weekAvailable.value || !weekSummary.value) return null;
+  return (weekSummary.value.days || []).filter((day) => day.checked_in).length;
+});
+const checkinRatio = computed(() => Math.min(1, (checkinDays.value ?? 0) / 7));
 const streak = computed(() => summary.value?.streak || 0);
 
 const weekTargetMin = computed(() => preferences.weeklyTargetMinutes);
 const weekTargetHours = computed(() => Number((weekTargetMin.value / 60).toFixed(1)));
-const weekPct = computed(() =>
-  Math.min(100, Math.round((weekMinutes.value / Math.max(1, weekTargetMin.value)) * 100)),
-);
+const weekPct = computed(() => {
+  if (weekMinutes.value == null) return 0;
+  return Math.min(100, Math.round((weekMinutes.value / Math.max(1, weekTargetMin.value)) * 100));
+});
 
 const lastMinute = computed(
   () =>
@@ -211,7 +224,7 @@ const focusCaption = computed(() => {
   return lastMinute.value ? `${base} · 最后一分钟` : `${base} · ${focusClockText.value}`;
 });
 
-/* Golf R7 §07：周目标条，仅同周同目标且分钟数变化时补间（200ms）。 */
+/* Golf R7 / R10：周目标条，仅同周同目标且分钟数变化时补间（200ms）。 */
 const goalRatio = ref(0);
 const goalTween = ref(false);
 let goalKey: string | null = null;
@@ -350,17 +363,98 @@ const headerSubtitle = computed(() => {
   return "按任务、课程、专注记录与近 7 天截止事项安排今天";
 });
 
-const checkinCells = computed(() =>
-  (week.value?.days || []).map((day) => ({
-    date: day.date,
-    label: bizWeekdayLabel(day.date).slice(1),
-    day: Number(day.date.slice(8, 10)),
-    done: day.checked_in,
-    today: day.date === data.value?.date,
-  })),
-);
+const heroSubline = computed(() => {
+  if (focus.isActive) {
+    return focusCaption.value;
+  }
+  if (nextSlot.value) {
+    return `下一项：${nextSlot.value.task.title} · ${fmtMin(nextSlot.value.start)} (${nextSlot.value.task.estimated_minutes} 分钟)`;
+  }
+  if (allDone.value) {
+    return `今日 ${totalTasks.value} 项计划任务已全部达成`;
+  }
+  return "保持节奏，从第一个专注番茄或待办任务开始今天";
+});
 
-/* ---- 数据 ---- */
+interface WeekChartBar {
+  date: string;
+  label: string;
+  dayNum: number;
+  minutes: number;
+  checkedIn: boolean;
+  isToday: boolean;
+  x: number;
+  barY: number;
+  barH: number;
+  cx: number;
+}
+
+const weekChartBars = computed<WeekChartBar[]>(() => {
+  if (!weekAvailable.value || !weekSummary.value) return [];
+  const rawDays = weekSummary.value.days || [];
+  const range = currentWeek();
+  const byDate = new Map(rawDays.map((d) => [d.date, d]));
+  const ordered =
+    rawDays.length >= 7
+      ? rawDays.slice(0, 7)
+      : Array.from({ length: 7 }, (_, i) => {
+          const date = addBizDays(range.start, i);
+          return byDate.get(date) ?? { date, focus_seconds: 0, tasks_done: 0, checked_in: false };
+        });
+
+  const minsList = ordered.map((d) => Math.round((d.focus_seconds || 0) / 60));
+  const maxMin = Math.max(30, ...minsList);
+  const chartTop = 20;
+  const chartBottom = 94;
+  const maxH = chartBottom - chartTop;
+  const colW = 40;
+  const barW = 20;
+
+  return ordered.map((day, i) => {
+    const minutes = minsList[i];
+    const barH = minutes > 0 ? Math.max(10, Math.round((minutes / maxMin) * maxH)) : 5;
+    const x = i * colW + (colW - barW) / 2;
+    const cx = x + barW / 2;
+    return {
+      date: day.date,
+      label: bizWeekdayLabel(day.date).slice(1),
+      dayNum: Number(day.date.slice(8, 10)),
+      minutes,
+      checkedIn: Boolean(day.checked_in),
+      isToday: day.date === todayBizDate.value,
+      x,
+      barY: chartBottom - barH,
+      barH,
+      cx,
+    };
+  });
+});
+
+const weekChartHasData = computed(() => weekChartBars.value.some((b) => b.minutes > 0));
+
+const weekChartHighlightDate = computed<string | null>(() => {
+  if (!weekChartBars.value.length) return null;
+  const todayBar = weekChartBars.value.find((b) => b.isToday);
+  if (todayBar) return todayBar.date;
+  let peak: WeekChartBar | null = null;
+  for (const bar of weekChartBars.value) {
+    if (bar.minutes > 0 && (!peak || bar.minutes > peak.minutes)) peak = bar;
+  }
+  return peak?.date ?? null;
+});
+
+const checkinCells = computed(() => {
+  if (!weekAvailable.value || !weekSummary.value) return [];
+  return weekChartBars.value.map((bar) => ({
+    date: bar.date,
+    label: bar.label,
+    day: bar.dayNum,
+    done: bar.checkedIn,
+    today: bar.isToday,
+  }));
+});
+
+/* ---- 数据与周汇总缓存校验 ---- */
 function currentWeek(): { start: string; end: string } {
   const today = toBizDateISO();
   const dow = bizWeekday1to7(today);
@@ -368,10 +462,93 @@ function currentWeek(): { start: string; end: string } {
   return { start, end: addBizDays(start, 6) };
 }
 
+function weekCacheKey(range: { start: string; end: string }): string {
+  const ws = auth.workspaceId || "default";
+  const gen = auth.generation || 0;
+  return `summary:${ws}:g${gen}:${range.start}:${range.end}`;
+}
+
+function isValidLiveWeekSummary(raw: unknown, range: { start: string; end: string }): raw is Summary {
+  if (!raw || typeof raw !== "object") return false;
+  const candidate = raw as Partial<Summary>;
+  if (!Array.isArray(candidate.days)) return false;
+  if (candidate.start && candidate.start !== range.start) return false;
+  if (candidate.end && candidate.end !== range.end) return false;
+  return true;
+}
+
+function isStrictCachedWeekSummary(raw: unknown, range: { start: string; end: string }): raw is Summary {
+  if (!raw || typeof raw !== "object") return false;
+  const candidate = raw as Partial<Summary>;
+  return (
+    candidate.start === range.start &&
+    candidate.end === range.end &&
+    Array.isArray(candidate.days)
+  );
+}
+
+async function resolveWeekSummaryOnline(
+  range: { start: string; end: string },
+  db: ReturnType<typeof getActiveLocalDb>,
+): Promise<{ data: Summary | null; source: "live" | "cache" | "unavailable" }> {
+  const cacheKey = weekCacheKey(range);
+  try {
+    const res = await api<Summary>(`/study/summary?start=${range.start}&end=${range.end}`);
+    if (isValidLiveWeekSummary(res, range)) {
+      if (db && isStrictCachedWeekSummary(res, range)) {
+        void saveSnapshot(db, cacheKey, res).catch(() => {});
+      }
+      return { data: res, source: "live" };
+    }
+  } catch (err) {
+    if (isSessionStaleError(err)) throw err;
+  }
+
+  // 在线周汇总失败：仅允许使用同工作区、同代次、同周有效快照，绝不回退为 /today 单日 summary
+  if (db) {
+    const snap = await getSnapshot<Summary>(db, cacheKey).catch(() => null);
+    if (snap && isStrictCachedWeekSummary(snap.data, range)) {
+      return { data: snap.data, source: "cache" };
+    }
+  }
+  return { data: null, source: "unavailable" };
+}
+
+async function retryWeekSummary() {
+  if (weekRetrying.value) return;
+  weekRetrying.value = true;
+  const range = currentWeek();
+  const db = getActiveLocalDb();
+  const capturedAuthGen = getAuthSessionGen();
+  try {
+    if (!isBrowserOnline()) {
+      if (db) {
+        const weekly = await getSummaryLocal(db, range.start, range.end);
+        if (getAuthSessionGen() !== capturedAuthGen) return;
+        weekSummary.value = weekly;
+        weekSummarySource.value = "cache";
+      }
+      return;
+    }
+    const resolved = await resolveWeekSummaryOnline(range, db);
+    if (getAuthSessionGen() !== capturedAuthGen) return;
+    weekSummary.value = resolved.data;
+    weekSummarySource.value = resolved.source;
+  } catch (err) {
+    if (!isSessionStaleError(err)) {
+      weekSummary.value = null;
+      weekSummarySource.value = "unavailable";
+    }
+  } finally {
+    weekRetrying.value = false;
+  }
+}
+
 async function loadTimetableIfConfigured() {
   const term = preferences.prefs.current_term?.trim() || "";
   if (!term) {
     timetable.value = null;
+    timetableStatus.value = "unconfigured";
     return;
   }
   const db = getActiveLocalDb();
@@ -379,21 +556,44 @@ async function loadTimetableIfConfigured() {
   if (!isBrowserOnline()) {
     if (db) {
       const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
-      timetable.value = snap?.data ?? null;
+      if (snap?.data) {
+        timetable.value = snap.data;
+        timetableStatus.value = "cache";
+        return;
+      }
     }
+    timetable.value = null;
+    timetableStatus.value = "error";
     return;
   }
   try {
     const res = await fetchAcademicTimetable(term);
     timetable.value = res;
+    timetableStatus.value = "loaded";
     if (db) {
       void saveSnapshot(db, cacheKey, res).catch(() => {});
     }
   } catch {
     if (db) {
       const snap = await getSnapshot<AcademicTimetableResponse>(db, cacheKey).catch(() => null);
-      timetable.value = snap?.data ?? null;
+      if (snap?.data) {
+        timetable.value = snap.data;
+        timetableStatus.value = "cache";
+        return;
+      }
     }
+    timetable.value = null;
+    timetableStatus.value = "error";
+  }
+}
+
+async function retryTimetable() {
+  if (timetableRetrying.value) return;
+  timetableRetrying.value = true;
+  try {
+    await loadTimetableIfConfigured();
+  } finally {
+    timetableRetrying.value = false;
   }
 }
 
@@ -422,6 +622,7 @@ async function load(showSkeleton = false) {
         if (!isSameSession()) return;
         data.value = today;
         weekSummary.value = weekly;
+        weekSummarySource.value = "cache";
         if (today.focus) focus.apply(today.focus);
         scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
       } catch {
@@ -433,13 +634,14 @@ async function load(showSkeleton = false) {
     return;
   }
   try {
-    const [today, weekly] = await Promise.all([
+    const [today, weeklyResolved] = await Promise.all([
       api<TodayResponse>("/today"),
-      api<Summary>(`/study/summary?start=${range.start}&end=${range.end}`).catch(() => null),
+      resolveWeekSummaryOnline(range, db),
     ]);
     if (!isSameSession()) return;
     data.value = today;
-    weekSummary.value = weekly;
+    weekSummary.value = weeklyResolved.data;
+    weekSummarySource.value = weeklyResolved.source;
     if (today.focus) focus.apply(today.focus);
     scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
     if (db && capturedUid != null) {
@@ -457,6 +659,7 @@ async function load(showSkeleton = false) {
       if (!isSameSession()) return;
       data.value = today;
       weekSummary.value = weekly;
+      weekSummarySource.value = "cache";
       if (today.focus) focus.apply(today.focus);
       scheduleBase.value = new Date().getHours() * 60 + new Date().getMinutes();
     } else {
@@ -767,7 +970,7 @@ onMounted(() => {
 
 <template>
   <div class="page today">
-    <!-- 压平页面头：全屏仅保留 1 个主按钮 -->
+    <!-- 页面头：每屏仅 1 个最高级主按钮 -->
     <PageHeader :eyebrow="dateEyebrow" title="今日" :subtitle="headerSubtitle">
       <template #actions>
         <template v-if="nextSlot">
@@ -797,8 +1000,11 @@ onMounted(() => {
 
     <Transition name="m-fade" mode="out-in">
       <div v-if="loading" key="skeleton" class="today-stack">
-        <div class="skeleton" style="height: 168px" />
-        <div class="skeleton" style="height: 180px" />
+        <div class="today-hero-grid">
+          <div class="skeleton" style="height: 224px; border-radius: var(--r-xl)" />
+          <div class="skeleton" style="height: 224px; border-radius: var(--r-lg)" />
+        </div>
+        <div class="skeleton" style="height: 176px; border-radius: var(--r-lg)" />
       </div>
 
       <div v-else-if="data" key="content" class="today-stack">
@@ -810,7 +1016,225 @@ onMounted(() => {
           @skip="onOnboardingClosed"
         />
 
-        <!-- 1. 3×2 发丝线 KPI 指标网格（24px 700 等宽数字为主角，100% 真实数据） -->
+        <!-- 1. Hero Bento 行：左 1 张饱和渐变特性主卡 + 右软色周趋势图与打卡卡 -->
+        <section class="today-hero-grid" aria-label="今日专注概览与本周趋势">
+          <!-- 全屏唯一一张饱和渐变特性卡（r24 + 全覆盖暗遮罩 + 白色强对比文字 + 1 处静态几何装饰） -->
+          <div class="feature-tile today-hero-tile" data-testid="today-hero-tile">
+            <!-- 静态抽象等距几何装饰（窄屏退隐，0 动画，aria-hidden） -->
+            <svg
+              class="hero-geo-deco"
+              viewBox="0 0 200 180"
+              fill="none"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <g opacity="0.22" stroke="#ffffff" stroke-width="1.25">
+                <polygon points="122,22 174,48 122,74 70,48" fill="rgba(255,255,255,0.16)" />
+                <polygon points="70,48 122,74 122,120 70,94" fill="rgba(255,255,255,0.08)" />
+                <polygon points="174,48 122,74 122,120 174,94" fill="rgba(255,255,255,0.22)" />
+                <polygon points="94,88 134,108 94,128 54,108" fill="rgba(255,255,255,0.22)" />
+                <polygon points="54,108 94,128 94,158 54,138" fill="rgba(255,255,255,0.1)" />
+                <polygon points="134,108 94,128 94,158 134,138" fill="rgba(255,255,255,0.18)" />
+                <circle cx="158" cy="138" r="24" stroke-dasharray="4 4" />
+                <circle cx="158" cy="138" r="6" fill="rgba(255,255,255,0.5)" stroke="none" />
+              </g>
+            </svg>
+
+            <div class="today-hero-tile__head">
+              <span class="feature-tile__chip">
+                {{ focus.isActive ? "专注进行中" : "今日学习焦点" }}
+              </span>
+              <span class="hero-clock-pill mono">{{ focusClockText }}</span>
+            </div>
+
+            <div class="today-hero-tile__body">
+              <div class="hero-metric-row">
+                <span class="hero-metric__val">{{ focusToday }}</span>
+                <span class="hero-metric__unit">分钟 · 今日实测专注</span>
+              </div>
+              <p class="hero-subline">{{ heroSubline }}</p>
+            </div>
+
+            <div class="today-hero-tile__foot">
+              <div class="hero-goal-meta">
+                <span v-if="weekAvailable">
+                  本周进度 <strong class="mono">{{ weekMinutes }} / {{ weekTargetMin }}</strong> 分钟（{{ weekPct }}%）
+                  <span v-if="weekSummarySource === 'cache'" class="hero-source-note">· 本地缓存</span>
+                </span>
+                <span v-else>
+                  本周汇总暂不可用
+                  <button
+                    class="hero-inline-retry"
+                    type="button"
+                    :disabled="weekRetrying"
+                    @click="retryWeekSummary"
+                  >
+                    {{ weekRetrying ? "重试中…" : "重试" }}
+                  </button>
+                </span>
+                <RouterLink class="hero-goal-link" to="/settings/study">
+                  目标 {{ weekTargetHours }}h <ArrowRight :size="12" />
+                </RouterLink>
+              </div>
+              <div class="hero-bar">
+                <span
+                  class="hero-bar__fill"
+                  :class="{ 'is-tween': goalTween }"
+                  :style="{ transform: `scaleX(${goalRatio})` }"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧：软色本周趋势 SVG 图 + 紧凑打卡区 -->
+          <div class="card today-panel today-chart-card" data-testid="today-week-chart-card">
+            <header class="panel-head">
+              <div class="panel-head__title-row">
+                <span class="card-title">本周专注趋势</span>
+                <span
+                  v-if="weekSummarySource === 'cache'"
+                  class="tag tag-info"
+                  data-testid="week-summary-source-badge"
+                >
+                  本地缓存
+                </span>
+                <span
+                  v-else-if="weekSummarySource === 'unavailable'"
+                  class="tag tag-warning"
+                  data-testid="week-summary-source-badge"
+                >
+                  暂不可用
+                </span>
+              </div>
+              <div class="row">
+                <button
+                  v-if="weekSummarySource !== 'live'"
+                  class="text-link"
+                  type="button"
+                  :disabled="weekRetrying"
+                  data-testid="week-summary-retry-btn"
+                  @click="retryWeekSummary"
+                >
+                  <RefreshCw :size="12" /> {{ weekRetrying ? "重试中…" : "重试" }}
+                </button>
+                <RouterLink class="text-link" to="/insights">
+                  记录 <ArrowRight :size="12" />
+                </RouterLink>
+              </div>
+            </header>
+
+            <!-- 软色圆角柱状 SVG 图（或显式不可用占位，绝不拿单日冒充整周） -->
+            <div v-if="weekAvailable" class="week-chart-wrap" data-testid="today-week-chart">
+              <svg
+                class="week-chart-svg"
+                viewBox="0 0 280 120"
+                role="img"
+                :aria-label="`本周每日专注分钟柱状图，合计 ${weekMinutes ?? 0} 分钟`"
+              >
+                <defs>
+                  <linearGradient id="today-week-bar-grad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--chart-1)" />
+                    <stop offset="100%" stop-color="var(--chart-2)" stop-opacity="0.55" />
+                  </linearGradient>
+                  <linearGradient id="today-week-bar-today" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="var(--chart-3)" />
+                    <stop offset="100%" stop-color="var(--chart-1)" />
+                  </linearGradient>
+                </defs>
+
+                <line x1="8" y1="94" x2="272" y2="94" stroke="var(--line)" stroke-width="1" />
+
+                <g v-for="bar in weekChartBars" :key="bar.date">
+                  <rect
+                    :x="bar.x"
+                    :y="bar.barY"
+                    width="20"
+                    :height="bar.barH"
+                    rx="7"
+                    :fill="
+                      bar.minutes === 0
+                        ? 'var(--bg2)'
+                        : bar.isToday
+                          ? 'url(#today-week-bar-today)'
+                          : 'url(#today-week-bar-grad)'
+                    "
+                  />
+                  <circle
+                    v-if="bar.date === weekChartHighlightDate"
+                    :cx="bar.cx"
+                    :cy="Math.max(8, bar.barY - 6)"
+                    r="4"
+                    fill="var(--hi)"
+                    stroke="var(--ink)"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    v-else-if="bar.minutes > 0"
+                    :x="bar.cx"
+                    :y="Math.max(12, bar.barY - 5)"
+                    text-anchor="middle"
+                    class="week-chart-val"
+                  >
+                    {{ bar.minutes }}
+                  </text>
+                  <text
+                    :x="bar.cx"
+                    y="112"
+                    text-anchor="middle"
+                    class="week-chart-day"
+                    :class="{ 'is-today': bar.isToday }"
+                  >
+                    {{ bar.label }}
+                  </text>
+                </g>
+              </svg>
+              <p v-if="!weekChartHasData" class="fine-print">本周暂无专注记录，开始一次番茄即可点亮趋势图。</p>
+            </div>
+
+            <div v-else class="week-unavailable" data-testid="week-summary-unavailable">
+              <p class="week-unavailable__title">本周专注汇总暂不可用</p>
+              <p class="fine-print">未混用单日数据；恢复连接后点击重试即可刷新本周趋势。</p>
+            </div>
+
+            <!-- 紧凑打卡条 -->
+            <div class="checkin-compact">
+              <div class="panel-head">
+                <span class="fine-print">
+                  本周打卡 · 连续 <strong class="mono">{{ streak }}</strong> 天
+                  （<span class="mono">{{ checkinDays ?? "—" }}/7</span>）
+                </span>
+                <button
+                  class="btn btn-secondary btn-xs"
+                  type="button"
+                  :disabled="Boolean(data?.checkin)"
+                  @click="data?.checkin ? null : (checkinOpen = true)"
+                >
+                  <CheckCircle2 :size="12" />
+                  {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
+                </button>
+              </div>
+              <div v-if="checkinCells.length" class="checkin-days">
+                <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
+                  <span class="checkin-day__label">{{ cell.label }}</span>
+                  <span
+                    class="checkin-day__cell"
+                    :class="{ 'is-done': cell.done, 'is-today': cell.today }"
+                  >{{ cell.day }}</span>
+                </div>
+              </div>
+              <div v-else class="checkin-bar-row">
+                <div class="data-bar">
+                  <span
+                    class="data-bar__fill data-bar__fill--ok"
+                    :style="{ transform: `scaleX(${checkinRatio})` }"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 3×2 扫读型 KPI 网格（30px tabular-nums lining-nums，100% 真实数据） -->
         <section class="kpi-grid kpi-grid--3" aria-label="今日关键指标" data-testid="today-kpi-grid">
           <div class="kpi-cell">
             <div class="kpi-cell__val">
@@ -830,20 +1254,26 @@ onMounted(() => {
 
           <div class="kpi-cell" data-testid="rail-focus-card">
             <div class="kpi-cell__val">
-              {{ weekMinutes }}<span class="kpi-cell__unit">/ {{ weekTargetMin }} 分钟</span>
+              {{ weekMinutes ?? "—" }}<span class="kpi-cell__unit">/ {{ weekTargetMin }} 分钟</span>
             </div>
             <div class="kpi-cell__label">本周专注目标</div>
             <div class="kpi-bar-row">
               <div class="data-bar">
                 <span
-                  class="data-bar__fill"
+                  class="data-bar__fill data-bar__fill--data"
                   :class="{ 'is-tween': goalTween }"
                   :style="{ transform: `scaleX(${goalRatio})` }"
                 />
               </div>
-              <RouterLink class="kpi-cell__sub kpi-link" to="/settings/study">
-                目标 {{ weekTargetHours }} 小时
-              </RouterLink>
+              <div class="kpi-foot-row">
+                <RouterLink class="kpi-cell__sub kpi-link" to="/settings/study">
+                  目标 {{ weekTargetHours }} 小时
+                </RouterLink>
+                <span v-if="weekSummarySource === 'unavailable'" class="kpi-cell__sub kpi-warn">
+                  周统计暂不可用
+                </span>
+                <span v-else-if="weekSummarySource === 'cache'" class="kpi-cell__sub">本地缓存</span>
+              </div>
             </div>
           </div>
 
@@ -852,20 +1282,40 @@ onMounted(() => {
               {{ streak }}<span class="kpi-cell__unit">天</span>
             </div>
             <div class="kpi-cell__label">连续打卡</div>
-            <div class="kpi-cell__sub">本周已打卡 {{ checkinDays }} / 7 天</div>
+            <div class="kpi-cell__sub">
+              {{ weekAvailable ? `本周已打卡 ${checkinDays} / 7 天` : "本周打卡统计暂不可用" }}
+            </div>
           </div>
 
-          <div class="kpi-cell">
+          <div class="kpi-cell" data-testid="today-courses-kpi">
             <div class="kpi-cell__val">
-              {{ todayCourses.length }}<span class="kpi-cell__unit">节</span>
+              {{ timetableStatus === "error" ? "—" : todayCourses.length }}<span class="kpi-cell__unit">节</span>
             </div>
             <div class="kpi-cell__label">今日课程</div>
-            <div class="kpi-cell__sub kpi-ellipsis">
-              {{
-                nextTodayCourse
-                  ? `${nextTodayCourse.course_name}${nextTodayCourse.startTime ? ` · ${nextTodayCourse.startTime}` : ""}`
-                  : "今日无排课"
-              }}
+            <div class="kpi-cell__sub kpi-foot-row">
+              <template v-if="timetableStatus === 'error'">
+                <span class="kpi-warn">课表加载失败</span>
+                <button
+                  class="text-link kpi-inline-retry"
+                  type="button"
+                  :disabled="timetableRetrying"
+                  data-testid="timetable-retry-btn"
+                  @click="retryTimetable"
+                >
+                  {{ timetableRetrying ? "重试中" : "重试" }}
+                </button>
+              </template>
+              <span v-else class="kpi-ellipsis">
+                {{
+                  nextTodayCourse
+                    ? `${nextTodayCourse.course_name}${nextTodayCourse.startTime ? ` · ${nextTodayCourse.startTime}` : ""}`
+                    : timetableStatus === "idle"
+                      ? "加载课表中…"
+                      : timetableStatus === "unconfigured"
+                        ? "未配置学期课表"
+                        : "今日无排课"
+                }}
+              </span>
             </div>
           </div>
 
@@ -880,7 +1330,7 @@ onMounted(() => {
           </div>
         </section>
 
-        <!-- 2. 今日安排（任务与今日课程前置；卡内 12.5px 弱标题，去重主按钮） -->
+        <!-- 3. 今日安排（课程只读 + 任务列表，去重主按钮） -->
         <section class="card today-panel">
           <header class="panel-head">
             <span class="card-title">今日安排</span>
@@ -893,6 +1343,13 @@ onMounted(() => {
               </RouterLink>
             </div>
           </header>
+
+          <p v-if="timetableStatus === 'error'" class="inline-notice" data-testid="timetable-error-notice">
+            <span>课表数据加载失败，当前仅展示今日任务。</span>
+            <button class="text-link" type="button" :disabled="timetableRetrying" @click="retryTimetable">
+              {{ timetableRetrying ? "重试中…" : "重新加载课表" }}
+            </button>
+          </p>
 
           <div v-if="emptyDay && !todayCourses.length" class="panel-empty">
             <p class="panel-empty__title">今天还没有安排任务</p>
@@ -923,7 +1380,7 @@ onMounted(() => {
                   </span>
                 </div>
                 <span class="task-row__dur">课程</span>
-                <span class="tag">只读课表</span>
+                <span class="tag tag-info">只读课表</span>
                 <span class="task-row__act" />
               </div>
             </div>
@@ -1040,7 +1497,7 @@ onMounted(() => {
           </div>
         </section>
 
-        <!-- 3. 下一件事/建库入口 + 资料更新（2 列紧凑卡） -->
+        <!-- 4. 下节课/建库入口 + 近 7 天 DDL（2 列 Bento） -->
         <section class="mp-split">
           <div class="card today-panel" data-testid="rail-next-card">
             <template v-if="nextTodayCourse">
@@ -1092,30 +1549,6 @@ onMounted(() => {
             </template>
           </div>
 
-          <div class="card today-panel" data-testid="rail-doc-updates">
-            <header class="panel-head">
-              <span class="card-title">资料更新</span>
-              <RouterLink class="text-link" to="/library">
-                全部 <ArrowRight :size="12" />
-              </RouterLink>
-            </header>
-            <ul v-if="recentDocs.length" class="doc-mini-list">
-              <li v-for="doc in recentDocs.slice(0, 4)" :key="doc.id">
-                <RouterLink class="doc-mini-link" :to="`/library/${doc.id}`">
-                  <span class="doc-mini-link__title">{{ doc.title }}</span>
-                  <span class="doc-mini-link__meta mono">
-                    {{ doc.latest_version ? `v${doc.latest_version.version_no}` : "文档" }} ·
-                    {{ formatDate(doc.latest_version?.created_at || doc.created_at) }}
-                  </span>
-                </RouterLink>
-              </li>
-            </ul>
-            <p v-else class="caption">暂无资料更新，可前往知识库上传个人资料或查看校园制度。</p>
-          </div>
-        </section>
-
-        <!-- 4. 近 7 天 DDL + 本周打卡（2 列紧凑卡，6px 语义绿打卡条） -->
-        <section class="mp-split">
           <div class="card today-panel" data-testid="today-deadlines-rail">
             <header class="panel-head">
               <span class="card-title">近 7 天 DDL · {{ deadlines.length }}</span>
@@ -1140,10 +1573,10 @@ onMounted(() => {
                 />
                 <span class="ddl-item__title">{{ ddl.title }}</span>
                 <span
-                  class="ddl-item__badge mono"
+                  class="tag ddl-item__badge mono"
                   :class="{
-                    'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
-                    'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
+                    'tag-danger': formatDeadlineCountdown(ddl.due_at).isOverdue,
+                    'tag-warning': !formatDeadlineCountdown(ddl.due_at).isOverdue && formatDeadlineCountdown(ddl.due_at).isUrgent,
                   }"
                 >
                   {{ formatDeadlineCountdown(ddl.due_at).label }}
@@ -1152,39 +1585,28 @@ onMounted(() => {
             </ul>
             <p v-else class="caption">近 7 天暂无待办截止事项。</p>
           </div>
+        </section>
 
-          <div class="card today-panel">
-            <header class="panel-head">
-              <span class="card-title">本周打卡 · 连续 {{ streak }} 天</span>
-              <button
-                class="btn btn-secondary btn-xs"
-                type="button"
-                :disabled="Boolean(data?.checkin)"
-                @click="data?.checkin ? null : (checkinOpen = true)"
-              >
-                <CheckCircle2 :size="12" />
-                {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
-              </button>
-            </header>
-            <div class="checkin-bar-row">
-              <div class="data-bar">
-                <span
-                  class="data-bar__fill data-bar__fill--ok"
-                  :style="{ transform: `scaleX(${checkinRatio})` }"
-                />
-              </div>
-              <span class="fine-print mono">{{ checkinDays }}/7 天</span>
-            </div>
-            <div class="checkin-days">
-              <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
-                <span class="checkin-day__label">{{ cell.label }}</span>
-                <span
-                  class="checkin-day__cell"
-                  :class="{ 'is-done': cell.done, 'is-today': cell.today }"
-                >{{ cell.day }}</span>
-              </div>
-            </div>
-          </div>
+        <!-- 5. 资料更新（紧凑 2 列卡片网格） -->
+        <section class="card today-panel" data-testid="rail-doc-updates">
+          <header class="panel-head">
+            <span class="card-title">资料更新</span>
+            <RouterLink class="text-link" to="/library">
+              全部资料 <ArrowRight :size="12" />
+            </RouterLink>
+          </header>
+          <ul v-if="recentDocs.length" class="doc-mini-grid">
+            <li v-for="doc in recentDocs.slice(0, 4)" :key="doc.id">
+              <RouterLink class="doc-mini-link" :to="`/library/${doc.id}`">
+                <span class="doc-mini-link__title">{{ doc.title }}</span>
+                <span class="doc-mini-link__meta mono">
+                  {{ doc.latest_version ? `v${doc.latest_version.version_no}` : "文档" }} ·
+                  {{ formatDate(doc.latest_version?.created_at || doc.created_at) }}
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
+          <p v-else class="caption">暂无资料更新，可前往知识库上传个人资料或查看校园制度。</p>
         </section>
       </div>
     </Transition>
@@ -1301,19 +1723,247 @@ onMounted(() => {
 .today-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .error-banner {
   border: 1px solid var(--bad);
-  background: var(--card);
-  color: var(--bad);
+  background: var(--pill-bad-bg);
+  color: var(--pill-bad-ink);
   border-radius: var(--r-md);
-  padding: 9px 12px;
+  padding: 10px 14px;
   font-size: 13px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
+/* ---------- Hero Bento 行（7 + 5 栅格） ---------- */
+.today-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.today-hero-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 228px;
+  padding: 22px 24px;
+}
+
+.hero-geo-deco {
+  position: absolute;
+  right: -4px;
+  bottom: -6px;
+  width: 196px;
+  height: 176px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.today-hero-tile__head,
+.today-hero-tile__body,
+.today-hero-tile__foot {
+  position: relative;
+  z-index: 2;
+}
+
+.today-hero-tile__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hero-clock-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: rgba(15, 19, 34, 0.28);
+  color: var(--feature-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.today-hero-tile__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 78%;
+}
+
+.hero-metric-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hero-metric__val {
+  font-size: clamp(34px, 3.2vw, 42px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--feature-ink);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: var(--num-features);
+}
+
+.hero-metric__unit {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--feature-ink);
+}
+
+.hero-subline {
+  font-size: 13.5px;
+  color: var(--feature-ink);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.today-hero-tile__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero-goal-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--feature-ink);
+}
+
+.hero-source-note {
+  color: var(--feature-ink);
+}
+
+.hero-inline-retry,
+.hero-goal-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--feature-ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin-left: 6px;
+}
+
+.hero-goal-link {
+  text-decoration: none;
+  margin-left: 0;
+}
+
+.hero-bar {
+  position: relative;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+}
+
+.hero-bar__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-pill);
+  background: var(--hi);
+  transform-origin: left center;
+}
+
+.hero-bar__fill.is-tween {
+  transition: transform var(--dur-base) var(--ease-standard);
+}
+
+/* ---------- 周趋势软色 SVG 图 + 紧凑打卡 ---------- */
+.today-chart-card {
+  justify-content: space-between;
+}
+
+.panel-head__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.week-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.week-chart-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+  overflow: visible;
+}
+
+.week-chart-val {
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-chart-day {
+  font-size: 11px;
+  font-weight: 500;
+  fill: var(--ink-3);
+}
+
+.week-chart-day.is-today {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
+.week-unavailable {
+  padding: 16px 12px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--line-2);
+  background: var(--bg2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.week-unavailable__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.checkin-compact {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkin-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- KPI 补充 ---------- */
 .kpi-bar-row {
   margin-top: 4px;
   display: flex;
@@ -1321,9 +1971,29 @@ onMounted(() => {
   gap: 5px;
 }
 
+.data-bar__fill--data {
+  background: var(--accent-data);
+}
+
+.kpi-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .kpi-link {
   text-decoration: none;
   transition: color var(--dur-fast) var(--ease-standard);
+}
+
+.kpi-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.kpi-inline-retry {
+  font-size: 12px;
 }
 
 .kpi-ellipsis {
@@ -1336,7 +2006,7 @@ onMounted(() => {
 .today-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .panel-head {
@@ -1351,10 +2021,22 @@ onMounted(() => {
 }
 
 .next-title {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink);
   line-height: 1.35;
+}
+
+.inline-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-ink);
+  font-size: 12.5px;
 }
 
 .panel-empty {
@@ -1362,16 +2044,16 @@ onMounted(() => {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 6px 0 2px;
+  padding: 8px 0 4px;
 }
 
 .panel-empty__title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ink);
 }
 
-/* ---------- 今日安排密排列表（行高 ≥36px，保证舒适阅读） ---------- */
+/* ---------- 今日安排列表 ---------- */
 .task-list {
   display: flex;
   flex-direction: column;
@@ -1379,25 +2061,25 @@ onMounted(() => {
 
 .task-group + .task-group {
   border-top: 1px solid var(--line);
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
 }
 
 .task-group__label {
   padding: 6px 0 4px;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ink-3);
 }
 
 .task-row {
   display: grid;
-  grid-template-columns: 8px 54px minmax(0, 1fr) 52px 76px 64px;
+  grid-template-columns: 8px 54px minmax(0, 1fr) 52px 80px 68px;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
-  padding: 6px 6px;
-  border-radius: 7px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
@@ -1449,7 +2131,7 @@ onMounted(() => {
 }
 
 .task-row__title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--ink);
   overflow: hidden;
@@ -1458,7 +2140,7 @@ onMounted(() => {
 }
 
 .task-row__sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1476,22 +2158,24 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--ctrl-line);
   background: transparent;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
 
 .task-toggle.is-next {
   border-color: var(--ink);
   color: var(--ink);
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .task-toggle.is-done {
@@ -1500,8 +2184,8 @@ onMounted(() => {
 }
 
 .task-toggle__check {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -1519,29 +2203,30 @@ onMounted(() => {
 .conflict-pill {
   display: inline-block;
   margin-left: 6px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--warn);
-  color: var(--warn);
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-ink);
   font-size: 11px;
+  font-weight: 600;
 }
 
 .conflict-warn {
   font-size: 12.5px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--warn);
-  background: var(--bg2);
-  color: var(--warn);
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--pill-warn-bg);
+  color: var(--pill-warn-ink);
 }
 
-/* ---------- 资料更新密排行 ---------- */
-.doc-mini-list {
+/* ---------- 资料更新 2 列紧凑网格 ---------- */
+.doc-mini-grid {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
 }
 
 .doc-mini-link {
@@ -1549,16 +2234,19 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 32px;
-  padding: 4px 6px;
-  border-radius: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
   text-decoration: none;
-  transition: background-color var(--dur-fast) var(--ease-standard);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
 }
 
 .doc-mini-link__title {
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 500;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1567,18 +2255,18 @@ onMounted(() => {
 }
 
 .doc-mini-link__meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
   flex: none;
 }
 
-/* ---------- DDL 与打卡 ---------- */
+/* ---------- DDL ---------- */
 .ddl-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 0;
+  padding: 8px 0;
 }
 
 .ddl-dot {
@@ -1590,7 +2278,7 @@ onMounted(() => {
 }
 
 .ddl-dot.is-urgent {
-  background: var(--cat-3);
+  background: var(--warn);
 }
 
 .ddl-dot.is-overdue {
@@ -1600,7 +2288,7 @@ onMounted(() => {
 .ddl-item__title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1608,29 +2296,14 @@ onMounted(() => {
 }
 
 .ddl-item__badge {
-  font-size: 11.5px;
-  color: var(--ink-2);
   white-space: nowrap;
   flex: none;
 }
 
-.ddl-item__badge.is-urgent {
-  color: var(--warn);
-}
-
-.ddl-item__badge.is-overdue {
-  color: var(--bad);
-}
-
-.checkin-bar-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .kpi-link:hover {
-    color: var(--ink);
+  .kpi-link:hover,
+  .hero-goal-link:hover {
+    opacity: 0.85;
   }
 
   .task-row:not(.is-next):hover {
@@ -1639,11 +2312,22 @@ onMounted(() => {
 
   .doc-mini-link:hover {
     background: var(--hover);
+    border-color: var(--line-2);
   }
 
   .task-toggle:hover {
-    border-color: var(--line-2);
+    border-color: var(--ink);
     color: var(--ink);
+  }
+}
+
+@media (max-width: 960px) {
+  .today-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-mini-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1660,6 +2344,21 @@ onMounted(() => {
   .task-row__dur,
   .task-row__act {
     display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .hero-geo-deco {
+    display: none;
+  }
+
+  .today-hero-tile__body {
+    max-width: 100%;
+  }
+
+  .today-hero-tile {
+    padding: 18px 18px;
+    min-height: 196px;
   }
 }
 </style>

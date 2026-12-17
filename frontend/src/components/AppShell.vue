@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * R9 壳层（Magpie 桌面应用主参考）：
- * 左侧 208px 分组侧栏（分组小字 11px + 图标条目 14px + 激活胶囊 + 底部设置与本地同步状态）
- * + 54px 面包屑顶栏（面包屑 13px + 28px 图标操作）+ 满宽主区（无 1080 居中窄列黑边）。
- * 动效遵循 Golf R7：m-page 140ms 淡入，无 backdrop-filter，无循环/弹簧动画。
+ * R10 壳层（Golf 终裁：208px 分组文字侧栏 + 64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列 + 边缘静态 mesh）：
+ * - 边缘 mesh 挂载在 .shell-mesh 可见层（fixed，位于内容下方）
+ * - 默认页面内容与顶栏对齐 1120px，宽页（课表/阅读/助手/治理/质量）按可用宽度展开
+ * - 动效遵循 Golf 终裁：m-page 140ms 淡入，自动循环 = 0，顶栏玻璃仅一层并在关闭透明效果时自动退化为实底
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -55,10 +55,20 @@ const sidebarCloseBtnRef = ref<HTMLButtonElement | null>(null);
 const resettingDemo = ref(false);
 
 const FLAT_ROUTES = new Set(["focus", "library-doc", "forbidden", "not-found"]);
+const WIDE_ROUTES = new Set([
+  "timetable",
+  "schedule",
+  "library-doc",
+  "assistant",
+  "assistant-detail",
+  "library-govern",
+  "library-quality",
+]);
 const pageTransition = computed(() => (FLAT_ROUTES.has(String(route.name)) ? "m-page-flat" : "m-page"));
 const pageLeaving = ref(false);
 
 const isImmersive = computed(() => Boolean(route.meta.immersive));
+const isWideRoute = computed(() => WIDE_ROUTES.has(String(route.name || "")));
 const canRenderWorkspaceView = computed(
   () => Boolean(auth.user) || Boolean(route.meta.public) || Boolean(route.meta.systemOffline),
 );
@@ -323,6 +333,9 @@ onMounted(async () => {
 
 <template>
   <div class="shell" :class="{ 'shell--immersive': isImmersive }">
+    <!-- R10 边缘静态彩色 mesh（位于可见壳层之下，不覆盖中心内容阅读区，无自动循环动效） -->
+    <div v-if="!isImmersive" class="shell-mesh" aria-hidden="true" />
+
     <!-- 窄屏侧栏遮罩 -->
     <div
       v-if="!isImmersive && sidebarOpen"
@@ -428,124 +441,130 @@ onMounted(async () => {
       </div>
     </nav>
 
-    <!-- 右侧主舞台：54px 面包屑顶栏 + 满宽自适应主区 -->
-    <div class="app-stage">
+    <!-- 右侧主舞台：64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列（宽页满宽） -->
+    <div class="app-stage" :class="{ 'app-stage--wide': isWideRoute }">
       <header v-if="!isImmersive" class="app-topbar">
-        <div class="topbar-left">
-          <button
-            ref="sidebarOpenBtnRef"
-            type="button"
-            class="nav-icon-btn sidebar-open-btn"
-            aria-label="打开导航菜单"
-            aria-controls="app-sidebar-nav"
-            :aria-expanded="sidebarOpen"
-            @click="openSidebar"
-          >
-            <Menu :size="15" />
-          </button>
+        <div class="topbar-inner">
+          <div class="topbar-left">
+            <button
+              ref="sidebarOpenBtnRef"
+              type="button"
+              class="nav-icon-btn sidebar-open-btn"
+              aria-label="打开导航菜单"
+              aria-controls="app-sidebar-nav"
+              :aria-expanded="sidebarOpen"
+              @click="openSidebar"
+            >
+              <Menu :size="15" />
+            </button>
 
-          <nav class="breadcrumb" aria-label="面包屑">
-            <span class="breadcrumb__parent">{{ breadcrumb.parent }}</span>
-            <span class="breadcrumb__sep" aria-hidden="true">/</span>
-            <span class="breadcrumb__current">{{ breadcrumb.current }}</span>
-          </nav>
+            <nav class="breadcrumb" aria-label="面包屑">
+              <span class="breadcrumb__parent">{{ breadcrumb.parent }}</span>
+              <span class="breadcrumb__sep" aria-hidden="true">/</span>
+              <span class="breadcrumb__current">{{ breadcrumb.current }}</span>
+            </nav>
 
-          <span v-if="auth.isDemo" class="demo-chip" data-testid="topbar-demo-badge">示例库</span>
-        </div>
+            <span v-if="auth.isDemo" class="demo-chip" data-testid="topbar-demo-badge">示例库</span>
+          </div>
 
-        <div class="topbar-right">
-          <button
-            v-if="auth.canDemoReset"
-            type="button"
-            class="btn btn-secondary btn-sm nav-demo-reset"
-            :disabled="resettingDemo"
-            data-testid="demo-reset-btn"
-            @click="handleResetDemo"
-          >
-            {{ resettingDemo ? "重置中…" : "重置示例" }}
-          </button>
+          <div class="topbar-right">
+            <button
+              v-if="auth.canDemoReset"
+              type="button"
+              class="btn btn-secondary btn-sm nav-demo-reset"
+              :disabled="resettingDemo"
+              data-testid="demo-reset-btn"
+              @click="handleResetDemo"
+            >
+              {{ resettingDemo ? "重置中…" : "重置示例" }}
+            </button>
 
-          <RouterLink v-if="auth.user && weekLabel" to="/settings/term" class="topbar-week">
-            {{ weekLabel }}
-          </RouterLink>
+            <RouterLink v-if="auth.user && weekLabel" to="/settings/term" class="topbar-week">
+              {{ weekLabel }}
+            </RouterLink>
 
-          <button
-            class="nav-icon-btn"
-            type="button"
-            aria-label="打开命令面板"
-            title="搜索页面、资料或速记 (⌘K)"
-            @click="palette?.openPalette()"
-          >
-            <Search :size="15" />
-          </button>
+            <button
+              class="topbar-search-pill"
+              type="button"
+              aria-label="打开命令面板"
+              title="搜索页面、资料或速记 (⌘K)"
+              @click="palette?.openPalette()"
+            >
+              <Search :size="14" />
+              <span class="topbar-search-pill__text">搜索</span>
+              <kbd class="topbar-search-pill__kbd">⌘K</kbd>
+            </button>
 
-          <NotificationBell />
+            <NotificationBell />
 
-          <button
-            class="nav-icon-btn"
-            type="button"
-            :aria-label="theme.resolved.value === 'dark' ? '切换到浅色' : '切换到深色'"
-            :title="theme.resolved.value === 'dark' ? '切换到浅色' : '切换到深色'"
-            data-testid="theme-toggle-btn"
-            @click="theme.toggleTheme()"
-          >
-            <Sun v-if="theme.resolved.value === 'dark'" :size="15" />
-            <Moon v-else :size="15" />
-          </button>
+            <button
+              class="nav-icon-btn"
+              type="button"
+              :aria-label="theme.resolved.value === 'dark' ? '切换到浅色' : '切换到深色'"
+              :title="theme.resolved.value === 'dark' ? '切换到浅色' : '切换到深色'"
+              data-testid="theme-toggle-btn"
+              @click="theme.toggleTheme()"
+            >
+              <Sun v-if="theme.resolved.value === 'dark'" :size="15" />
+              <Moon v-else :size="15" />
+            </button>
 
-          <button
-            v-if="auth.user"
-            class="nav-icon-btn nav-profile-btn"
-            type="button"
-            aria-label="打开本地画像编辑"
-            :title="auth.user.display_name || '本地画像'"
-            data-testid="rail-profile-trigger"
-            @click="profileOpen = true"
-          >
-            <span class="mini-av">{{ userInitial }}</span>
-          </button>
+            <button
+              v-if="auth.user"
+              class="nav-icon-btn nav-profile-btn"
+              type="button"
+              aria-label="打开本地画像编辑"
+              :title="auth.user.display_name || '本地画像'"
+              data-testid="rail-profile-trigger"
+              @click="profileOpen = true"
+            >
+              <span class="mini-av">{{ userInitial }}</span>
+            </button>
+          </div>
         </div>
       </header>
 
       <main class="main" :class="{ 'app-main': !isImmersive }">
-        <div
-          v-if="auth.sessionExpired || auth.staleWorkspace"
-          class="session-expired-banner"
-          role="alert"
-          data-testid="workspace-session-banner"
-        >
-          <span>
-            {{
-              auth.error ||
-              (auth.staleWorkspace
-                ? "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区。"
-                : "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开。")
-            }}
-          </span>
-          <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
-            重新检测连接
-          </button>
-        </div>
+        <div :class="{ 'app-main__inner': !isImmersive }">
+          <div
+            v-if="auth.sessionExpired || auth.staleWorkspace"
+            class="session-expired-banner"
+            role="alert"
+            data-testid="workspace-session-banner"
+          >
+            <span>
+              {{
+                auth.error ||
+                (auth.staleWorkspace
+                  ? "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区。"
+                  : "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开。")
+              }}
+            </span>
+            <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+              重新检测连接
+            </button>
+          </div>
 
-        <template v-if="canRenderWorkspaceView">
-          <WorkspaceSubnav />
-          <RouterView v-slot="{ Component }">
-            <Transition
-              :name="pageTransition"
-              mode="out-in"
-              @before-leave="pageLeaving = true"
-              @after-leave="pageLeaving = false"
-              @enter="onPageEnter"
-            >
-              <component :is="Component" />
-            </Transition>
-          </RouterView>
-        </template>
-        <div v-else class="session-empty-state" data-testid="workspace-session-empty">
-          <p>{{ auth.error || "本机会话未建立或已失效，同步已暂停并保留待传数据，请从启动器重新打开。" }}</p>
-          <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
-            重新检测连接
-          </button>
+          <template v-if="canRenderWorkspaceView">
+            <WorkspaceSubnav />
+            <RouterView v-slot="{ Component }">
+              <Transition
+                :name="pageTransition"
+                mode="out-in"
+                @before-leave="pageLeaving = true"
+                @after-leave="pageLeaving = false"
+                @enter="onPageEnter"
+              >
+                <component :is="Component" />
+              </Transition>
+            </RouterView>
+          </template>
+          <div v-else class="session-empty-state" data-testid="workspace-session-empty">
+            <p>{{ auth.error || "本机会话未建立或已失效，同步已暂停并保留待传数据，请从启动器重新打开。" }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+              重新检测连接
+            </button>
+          </div>
         </div>
       </main>
 

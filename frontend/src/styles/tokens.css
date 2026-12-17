@@ -1,90 +1,153 @@
-/* 设计令牌 · R9（Magpie 桌面应用主参考 + R7 单色/动效规范）
-   三层：primitive（字体 / 圆角 / 数据色）→ semantic（三档明度分层：底→卡→激活，亮暗只换这一层）
-   → 兼容别名（--v4-* / --color-* / --v3-*）。
-   - 壳层与按钮保持克制单色；新增 --accent-data / --ok / --cat-1..3 仅用于数据条、点与正向数值。
-   - 动效时间表（Golf R7：0/90/140/200ms、三条曲线）保持不动。 */
+/* 设计令牌 · R10（按 Golf 终裁修正 Charlie §3.1）
+   - 公共值与亮色默认只放 :root；暗色由 :root[data-theme="dark"] 覆盖颜色/玻璃/投影
+   - 移动断点（≤640px）、紧凑密度与桌面标题栏规则置后，避免被亮色选择器压住
+   - 保留 R9 全部旧变量名兼容；删除 --ink-4 自环；修正 --line-strong / --tile-ink3 / --feature-*
+   - 动效时间表沿用 Golf R7：0 / 90 / 140 / 200ms + 三条曲线，无自动循环 */
 
-:root,
-:root[data-theme="light"] {
-  /* ---- 排版（系统无衬线 + 等宽数字栈） ---- */
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui,
-    "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+:root {
+  /* ---------- 1. 排版 ---------- */
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui,
+    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-text: var(--font);
   --font-display: var(--font);
+  --font-num: "Inter", "SF Pro Display", -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --num: var(--font-num);
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --num: var(--font-mono);
+  --num-features: "tnum" 1, "lnum" 1, "cv11" 1;
 
-  /* ---- 圆角（Magpie 桌面应用：卡 10–12、控件/胶囊 8、条形全圆） ---- */
-  --r-shell: 12px;
-  --r-xl: 12px;
-  --r-lg: 12px;
-  --r-md: 10px;
-  --r-sm: 8px;
+  --fs-display: 40px;
+  --fs-kpi-xl: 36px;
+  --fs-kpi: 30px;
+  --fs-kpi-sm: 22px;
+  --fs-h1: 26px;
+  --fs-h2: 18px;
+  --fs-h3: 15px;
+  --fs-body: 14px;
+  --fs-body-sm: 13px;
+  --fs-label: 12px;
+  --fs-micro: 11px;
+  --fs-chip: 12px;
+  --fs-btn: 13px;
+  --lh-tight: 1.08;
+  --lh-snug: 1.25;
+  --lh-normal: 1.5;
+  --lh-relaxed: 1.65;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+  --track-tight: -0.02em;
+  --track-eyebrow: 0.06em;
+
+  /* ---------- 2. 圆角 ---------- */
+  --r-xs: 8px;
+  --r-sm: 10px;
+  --r-md: 16px;
+  --r-lg: 20px;
+  --r-xl: 24px;
+  --r-2xl: 28px;
+  --r-shell: 24px;
   --r-pill: 999px;
 
-  /* 课程 / 分类 8 色：仅用于课表识别，不参与界面主色 */
-  --c1: #8f8f96;
-  --c2: #7d8a99;
-  --c3: #8a86a8;
-  --c4: #a3906f;
-  --c5: #a07f93;
-  --c6: #7f9a86;
-  --c7: #6f95a3;
-  --c8: #9a8474;
+  /* ---------- 3. 间距 / 栅格 / 壳层 ---------- */
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 20px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --space-section: 32px;
+  --gutter: 24px;
+  --gap-grid: 16px;
+  --card-pad: 20px;
+  --card-pad-lg: 24px;
+  --control-h-sm: 28px;
+  --control-h: 34px;
+  --control-h-lg: 42px;
+  --row-h: 44px;
+  --content-max: 1120px;
+  --reading-max: 760px;
+  --nav-height: 64px;
+  --subnav-height: 40px;
+  --sidebar-w: 208px;
+  --desktop-titlebar-h: 0px;
 
-  /* ---- 浅色三档明度分层（底 #f6f6f7 → 卡 #ffffff → 激活 #e6e7ec） ---- */
-  --bg: #f6f6f7;
-  --bg2: #ededef;
+  /* ---------- 4. 画布与表面（亮色默认） ---------- */
+  --bg: #f4f6fc;
+  --bg2: #edf1fa;
   --card: #ffffff;
-  --active: #e6e7ec;
-  --hover: #eceef1;
-  --ink: #111214;
-  --ink2: #4e5058;
-  --ink3: #62646c;
-  --line: #e2e3e8;
-  --line-2: #cfd1d8;
-  --btn: #141518;
-  --btn-ink: #fafafa;
-  --code: #f1f2f5;
-  --track: #e6e7ec;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px -12px rgba(0, 0, 0, 0.14);
+  --card-2: #f7f9fe;
+  --hover: #f0f4fc;
+  --active: #e6edfb;
+  --ink: #101322;
+  --ink2: #475069;
+  --ink3: #5c667f;
+  --ink-4: #9aa4bc; /* 仅装饰/删除线，不用于正文或占位 */
+  --line: #e4e9f5;
+  --line-2: #d3daeb;
+  --line-strong: #74809a; /* Golf §三：对 --active 3.37:1，用于交互控件边界 */
+  --btn: #111318;
+  --btn-ink: #fafafb;
+  --code: #f1f4fb;
+  --track: #e8edf8;
+  --scrim: rgba(10, 14, 30, 0.42);
 
-  /* ---- 数据强调与语义色（仅用于数据条/点/正向指标，不给通用按钮与徽标上色） ---- */
-  --accent-data: #5b65c9;
-  --ok: #177043;
-  --cat-3: #b37432;
+  /* 边缘静态渐变 mesh（落在壳层可见层，中心保持可读实底） */
+  --mesh-image:
+    radial-gradient(58% 46% at 6% 0%, #c9dcff 0%, transparent 62%),
+    radial-gradient(48% 42% at 94% 4%, #ffd3e8 0%, transparent 64%),
+    radial-gradient(52% 46% at 82% 96%, #d8ccff 0%, transparent 62%),
+    radial-gradient(46% 42% at 8% 92%, #c6f3e4 0%, transparent 64%);
+  --mesh-opacity: 0.72;
+  --blob-1: #7fb8ff;
+  --blob-2: #ff9fd0;
+  --blob-3: #b49cff;
+  --blob-4: #6fe8d0;
+  --blob-opacity: 0.34;
+  --blob-blur: 96px;
+  --grain-opacity: 0.03;
 
-  /* ---- 本项目语义 ---- */
-  --well: var(--bg2);
-  --well-line: var(--line);
-  --card-solid: var(--card);
-  --card-line: var(--line);
-  --card-edge: var(--line);
-  --shadow-hover: var(--shadow);
-  --shell-bg: var(--bg);
-  --shell-solid: var(--card);
-  --shell-line: var(--line);
-  --shell-shadow: var(--shadow);
-  --ink-2: var(--ink2);
-  --ink-3: var(--ink3);
-  --ink-4: color-mix(in srgb, var(--ink) 28%, var(--bg));
-  --scrim: rgba(13, 14, 16, 0.42);
-  --code-bg: var(--code);
+  /* 玻璃（仅顶栏 / 浮层 / 最多 1 个悬浮信息片；同时可见滤镜层 ≤ 3） */
+  --glass-bg: rgba(255, 255, 255, 0.74);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.7);
+  --glass-edge: rgba(16, 24, 40, 0.07);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-blur: 18px;
 
-  /* 深色瓦片（专注页 / 沉浸页）：两套主题下均保持深色 */
-  --tile: #0d0e10;
-  --tile-card: #151619;
-  --tile-well: #121316;
-  --tile-ink: #ececef;
-  --tile-ink2: #a0a1a8;
-  --tile-ink3: #6f7078;
-  --tile-line: #222327;
-  --tile-btn: #ececef;
-  --tile-btn-ink: #0d0e10;
-  --on-dark: var(--tile-ink);
-  --color-tile: var(--tile);
+  /* ---------- 5. 渐变、饱和卡与高亮 ---------- */
+  --grad-lime: linear-gradient(135deg, #0a5b34 0%, #0c7a45 52%, #0d8249 100%);
+  --grad-sunset: linear-gradient(135deg, #b83a0f 0%, #c4461f 50%, #c22a5e 100%);
+  --grad-violet: linear-gradient(135deg, #4c3fc4 0%, #6b45d8 52%, #9b2fbf 100%);
+  --grad-aqua: linear-gradient(135deg, #0b5e8a 0%, #0e78b5 50%, #1d5fc4 100%);
+  --lime-glow: #d7f45a;
+  --sunset-glow: #ffb35c;
+  --violet-glow: #e879f9;
+  --aqua-glow: #5ad7f0;
 
-  /* 通用主按钮仍为黑白反相 */
+  /* 粉彩渐变（浅底深字） */
+  --grad-soft-lime: linear-gradient(135deg, #eaf9d4 0%, #cff3e0 100%);
+  --grad-soft-violet: linear-gradient(135deg, #ede7ff 0%, #ffe1f1 100%);
+  --grad-soft-sunset: linear-gradient(135deg, #ffebd2 0%, #ffdce0 100%);
+  --grad-soft-aqua: linear-gradient(135deg, #ddf3ff 0%, #e3e9ff 100%);
+
+  /* Golf §三：饱和卡固定白字、卡内浅底 chip 固定白底深字、整块文字压暗层 */
+  --feature-ink: #ffffff;
+  --feature-chip-bg: #ffffff;
+  --feature-chip-ink: #101322;
+  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.26) 100%);
+  --tile-scrim: var(--feature-scrim);
+
+  /* 高亮黄（每屏 ≤ 3 处） */
+  --hi: #e3f548;
+  --hi-deep: #c9e026;
+  --hi-ink: #1b2008;
+  --hi-soft: color-mix(in srgb, var(--hi) 30%, transparent);
+
+  /* 主强调：黑白反相 */
   --accent: var(--btn);
   --accent-deep: var(--ink);
   --accent-light: var(--ink2);
@@ -92,22 +155,102 @@
   --accent-soft: var(--active);
   --accent-line: var(--line-2);
 
-  /* 状态色 */
-  --good: var(--ok);
-  --warn: #9a6408;
-  --bad: #c03028;
+  /* 数据与图表色 */
+  --accent-data: #4f63e0;
+  --chart-1: #2f6bea;
+  --chart-2: #7c4ddb;
+  --chart-3: #d9488f;
+  --chart-4: #e4572e;
+  --chart-5: #15703a;
+  --chart-6: #b7c81e; /* 仅填充，不用于白底文字 */
   --chart-grid: var(--line);
   --chart-mute: var(--line);
-  --bar: var(--accent-data);
+  --chart-area-opacity: 0.22;
+  --ring-track: var(--line-2);
+  --grad-ring-lime: conic-gradient(from 210deg, #0d8249, #64b53c, #b7c81e, #0d8249);
+  --grad-ring-aqua: conic-gradient(from 210deg, #0b5e8a, #0e78b5, #6b45d8, #0b5e8a);
+  --grad-ring-violet: conic-gradient(from 210deg, #4c3fc4, #6b45d8, #c22a5e, #4c3fc4);
+  --bar: var(--chart-1);
   --seq0: var(--bg2);
-  --seq1: #d4d6e8;
-  --seq2: #aab0df;
+  --seq1: #dce6fa;
+  --seq2: #a9c1f5;
   --seq3: var(--accent-data);
   --seq4: var(--ink);
-  --focus-card-bg: var(--color-tile);
-  --color-control-border: var(--line-2);
 
-  /* ---- 时间表（Golf R7 §2；只在 :root 定义，亮暗共用） ---- */
+  /* 语义色（在最深表面 #edf1fa 上均 ≥ 4.5:1） */
+  --good: #15703a;
+  --warn: #a64b08;
+  --bad: #c62828;
+  --ok: var(--good);
+  --cat-3: #b4692e;
+  --focus-color: #2563eb;
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--focus-color);
+
+  /* delta / 状态 pill（对比 ≥ 7:1） */
+  --pill-good-bg: #e3f5e8;
+  --pill-good-ink: #135c30;
+  --pill-warn-bg: #fdf0d5;
+  --pill-warn-ink: #7a3a06;
+  --pill-bad-bg: #fde4e2;
+  --pill-bad-ink: #8c1d18;
+  --pill-info-bg: #e7eeff;
+  --pill-info-ink: #1d3b8c;
+
+  /* 控件 */
+  --ctrl-bg: var(--card);
+  --ctrl-bg-hover: var(--hover);
+  --ctrl-line: var(--line-strong);
+  --ctrl-ink: var(--ink);
+  --pill-bg: var(--glass-bg);
+  --pill-line: var(--glass-border);
+  --pill-ink: var(--ink);
+  --pill-active-bg: var(--btn);
+  --pill-active-ink: var(--btn-ink);
+  --seg-bg: var(--bg2);
+  --seg-thumb: var(--card);
+  --seg-thumb-shadow: var(--shadow-xs);
+  --chip-bg: var(--card-2);
+  --chip-ink: var(--ink2);
+  --chip-line: var(--line);
+  --input-bg: var(--card);
+  --input-placeholder: var(--ink3);
+
+  /* 投影 */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 16px -8px rgba(31, 45, 90, 0.12);
+  --shadow-md: 0 2px 4px rgba(16, 24, 40, 0.04), 0 14px 32px -12px rgba(31, 45, 90, 0.16);
+  --shadow-lg: 0 4px 8px rgba(16, 24, 40, 0.04), 0 24px 56px -20px rgba(31, 45, 90, 0.22);
+  --shadow: var(--shadow-sm);
+  --shadow-hover: var(--shadow-md);
+  --shadow-tile-lime: 0 18px 40px -18px rgba(12, 122, 69, 0.55);
+  --shadow-tile-sunset: 0 18px 40px -18px rgba(196, 70, 31, 0.5);
+  --shadow-tile-violet: 0 18px 40px -18px rgba(107, 69, 216, 0.5);
+  --shadow-tile-aqua: 0 18px 40px -18px rgba(14, 120, 181, 0.5);
+
+  /* 深色瓦片（专注/沉浸页；Golf §三：--tile-ink3 提亮至 #9295a3，对比 6.07:1） */
+  --tile: #0d0e10;
+  --tile-card: #151619;
+  --tile-well: #121316;
+  --tile-ink: #ececef;
+  --tile-ink2: #a0a1a8;
+  --tile-ink3: #9295a3;
+  --tile-line: #222327;
+  --tile-btn: #ececef;
+  --tile-btn-ink: #0d0e10;
+  --on-dark: var(--tile-ink);
+  --color-tile: var(--tile);
+
+  /* 课程 / 分类 8 色 */
+  --c1: #7f8fb8;
+  --c2: #8a9bb0;
+  --c3: #9488c2;
+  --c4: #b09872;
+  --c5: #b085a6;
+  --c6: #78a890;
+  --c7: #6f9db0;
+  --c8: #a08d7c;
+
+  /* ---------- 时间表（Golf R7 §2；亮暗共用，不新增交互时长） ---------- */
   --dur-none: 0ms;
   --dur-instant: 90ms;
   --dur-fast: 140ms;
@@ -120,23 +263,22 @@
   --shift-sm: 4px;
   --press-scale-sm: 0.98;
 
-  /* ---- 间距与壳层尺寸（Magpie 桌面应用刻度） ---- */
-  --space-xxs: 4px;
-  --space-xs: 8px;
-  --space-sm: 12px;
-  --space-md: 14px;
-  --space-lg: 16px;
-  --space-xl: 20px;
-  --space-xxl: 28px;
-  --space-section: 24px;
-  --sidebar-w: 208px;
-  --nav-height: 54px;
-  --subnav-height: 36px;
-  --content-max: 100%;
-  --reading-max: 780px;
-  --desktop-titlebar-h: 0px;
+  /* ---------- 6. 兼容别名（R9 旧变量名全部保留，已删除 --ink-4 自环） ---------- */
+  --well: var(--bg2);
+  --well-line: var(--line);
+  --card-solid: var(--card);
+  --card-line: var(--line);
+  --card-edge: var(--line);
+  --shell-bg: var(--bg);
+  --shell-solid: var(--card);
+  --shell-line: var(--line);
+  --shell-shadow: var(--shadow-md);
+  --ink-2: var(--ink2);
+  --ink-3: var(--ink3);
+  --code-bg: var(--code);
+  --focus-card-bg: var(--color-tile);
+  --color-control-border: var(--line-strong);
 
-  /* ---- 兼容别名 ---- */
   --v4-accent: var(--accent);
   --v4-accent-deep: var(--accent-deep);
   --v4-accent-light: var(--accent-light);
@@ -184,67 +326,167 @@
   --color-divider: var(--line);
   --color-chip: var(--line);
   --color-success: var(--good);
-  --color-success-bg: var(--bg2);
+  --color-success-bg: var(--pill-good-bg);
   --color-warning: var(--warn);
-  --color-warning-bg: var(--bg2);
+  --color-warning-bg: var(--pill-warn-bg);
   --color-danger: var(--bad);
-  --color-danger-bg: var(--bg2);
+  --color-danger-bg: var(--pill-bad-bg);
   --color-info: var(--ink2);
-  --color-info-bg: var(--bg2);
+  --color-info-bg: var(--pill-info-bg);
 
-  --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
   --radius-pill: var(--r-pill);
 
-  --nav-frost: var(--bg);
-  --nav-frost-border: var(--line);
+  --nav-frost: var(--glass-bg-strong);
+  --nav-frost-border: var(--glass-border);
   --product-shadow: var(--shadow);
 
   color-scheme: light;
 }
 
-/* 深色语义（Magpie 桌面应用三档明度：底 #0d0e10 → 卡 #151619 → 激活 #202126，边 #222327） */
+/* ================= 深色：深蓝黑画布 + 边缘光雾 + 实底卡 ================= */
 :root[data-theme="dark"] {
-  --bg: #0d0e10;
-  --bg2: #121316;
-  --card: #151619;
-  --active: #202126;
-  --hover: #1b1c20;
-  --ink: #ececef;
-  --ink2: #a0a1a8;
-  --ink3: #8a8b94;
-  --line: #222327;
-  --line-2: #2c2d33;
-  --btn: #ececef;
-  --btn-ink: #0d0e10;
-  --code: #121316;
-  --track: #22232a;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 48px -18px rgba(0, 0, 0, 0.78);
+  --bg: #0a0c14;
+  --bg2: #0e1220;
+  --card: #141827;
+  --card-2: #1a1f31;
+  --hover: #1c2236;
+  --active: #242b44;
+  --ink: #f2f5fc;
+  --ink2: #b3bcd3;
+  --ink3: #8e98b3;
+  --ink-4: #5b6480;
+  --line: #232a3e;
+  --line-2: #2f3852;
+  --line-strong: #707c9b; /* Golf §三：对 --active 3.36:1 */
+  --btn: #f2f2f3;
+  --btn-ink: #0b0b0c;
+  --code: #10142a;
+  --track: #232b42;
+  --scrim: rgba(0, 0, 0, 0.6);
 
-  --accent-data: #8f97e8;
-  --ok: #6fd08c;
-  --cat-3: #e09a56;
+  --mesh-image:
+    radial-gradient(58% 46% at 6% 0%, rgba(59, 130, 246, 0.3) 0%, transparent 62%),
+    radial-gradient(48% 42% at 94% 4%, rgba(236, 72, 153, 0.2) 0%, transparent 64%),
+    radial-gradient(52% 46% at 82% 96%, rgba(139, 92, 246, 0.26) 0%, transparent 62%),
+    radial-gradient(46% 42% at 8% 92%, rgba(20, 184, 166, 0.18) 0%, transparent 64%);
+  --mesh-opacity: 1;
+  --blob-1: #3b82f6;
+  --blob-2: #ec4899;
+  --blob-3: #8b5cf6;
+  --blob-4: #14b8a6;
+  --blob-opacity: 0.22;
+  --blob-blur: 110px;
+  --grain-opacity: 0.045;
 
-  --scrim: rgba(0, 0, 0, 0.58);
-  --good: var(--ok);
-  --warn: #e0b25c;
-  --bad: #f08a80;
-  --seq1: #2a2c38;
-  --seq2: #4e537a;
-  --c1: #a3a3aa;
-  --c2: #93a0ae;
-  --c3: #a09cc0;
-  --c4: #b8a688;
-  --c5: #b596a9;
-  --c6: #95ae9b;
-  --c7: #86a9b6;
-  --c8: #ad9889;
+  --glass-bg: rgba(20, 24, 39, 0.68);
+  --glass-bg-strong: rgba(20, 24, 39, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-edge: rgba(255, 255, 255, 0.07);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-blur: 20px;
+
+  --grad-soft-lime: linear-gradient(135deg, #16261f 0%, #1b3a2c 100%);
+  --grad-soft-violet: linear-gradient(135deg, #1e1b35 0%, #2a1b2e 100%);
+  --grad-soft-sunset: linear-gradient(135deg, #2e2118 0%, #2f1a24 100%);
+  --grad-soft-aqua: linear-gradient(135deg, #152438 0%, #1b2540 100%);
+  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.32) 100%);
+
+  --hi: #e3f548;
+  --hi-deep: #d2e636;
+  --hi-ink: #1b2008;
+  --hi-soft: color-mix(in srgb, var(--hi) 22%, transparent);
+
+  --accent-data: #8fa8ff;
+  --chart-1: #60a5fa;
+  --chart-2: #a78bfa;
+  --chart-3: #f472b6;
+  --chart-4: #fb923c;
+  --chart-5: #4ade80;
+  --chart-6: #d9f233;
+  --chart-area-opacity: 0.26;
+  --ring-track: var(--line-2);
+  --seq1: #2a3350;
+  --seq2: #3d4c7e;
+  --seq3: var(--accent-data);
+  --seq4: var(--ink);
+
+  --good: #4ade80;
+  --warn: #fbbf24;
+  --bad: #ff7b72;
+  --ok: var(--good);
+  --cat-3: #e8a06a;
+  --focus-color: #93c5fd;
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--focus-color);
+
+  --pill-good-bg: color-mix(in srgb, #4ade80 14%, var(--card));
+  --pill-good-ink: #86efac;
+  --pill-warn-bg: color-mix(in srgb, #fbbf24 14%, var(--card));
+  --pill-warn-ink: #fcd34d;
+  --pill-bad-bg: color-mix(in srgb, #ff7b72 14%, var(--card));
+  --pill-bad-ink: #ffa8a2;
+  --pill-info-bg: color-mix(in srgb, #93c5fd 14%, var(--card));
+  --pill-info-ink: #bfdbfe;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.45), 0 18px 44px -18px rgba(0, 0, 0, 0.7);
+  --shadow-lg: 0 4px 10px rgba(0, 0, 0, 0.5), 0 28px 64px -24px rgba(0, 0, 0, 0.8);
+  --shadow-hover: var(--shadow-md);
+  --shadow-tile-lime: 0 20px 48px -18px rgba(13, 130, 73, 0.6), 0 0 40px -18px rgba(215, 244, 90, 0.35);
+  --shadow-tile-sunset: 0 20px 48px -18px rgba(196, 42, 94, 0.6), 0 0 40px -18px rgba(255, 179, 92, 0.3);
+  --shadow-tile-violet: 0 20px 48px -18px rgba(107, 69, 216, 0.62), 0 0 40px -18px rgba(232, 121, 249, 0.32);
+  --shadow-tile-aqua: 0 20px 48px -18px rgba(14, 120, 181, 0.62), 0 0 40px -18px rgba(90, 215, 240, 0.3);
+
+  --c1: #93a6cf;
+  --c2: #9fb0c4;
+  --c3: #b0a4dd;
+  --c4: #cbb18c;
+  --c5: #c99ebf;
+  --c6: #8fc0a9;
+  --c7: #86b4c8;
+  --c8: #b6a594;
 
   color-scheme: dark;
 }
 
+/* 关闭透明效果：玻璃层退化为可读实底，无 backdrop-filter */
+:root[data-transparency="off"] {
+  --glass-bg: var(--card);
+  --glass-bg-strong: var(--card);
+  --glass-border: var(--line);
+  --glass-blur: 0px;
+}
+
+/* 移动端字号与留白（≤640px；置于 :root 后以保证亮暗主题共同生效） */
+@media (max-width: 640px) {
+  :root {
+    --gutter: 16px;
+    --gap-grid: 12px;
+    --card-pad: 16px;
+    --card-pad-lg: 20px;
+    --fs-display: 32px;
+    --fs-kpi-xl: 30px;
+    --fs-kpi: 26px;
+    --fs-h1: 22px;
+    --space-section: 24px;
+  }
+}
+
+/* 紧凑密度 */
+:root[data-density="compact"] {
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --card-pad: 14px;
+  --card-pad-lg: 18px;
+  --gap-grid: 12px;
+}
+
+/* 桌面端无边框标题栏预留 */
 :root.is-desktop-runtime {
   --desktop-titlebar-h: 36px;
 }

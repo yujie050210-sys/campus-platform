@@ -149,7 +149,8 @@ html {
   .m-press-sm:active,
   .btn:active,
   .send-btn:active,
-  .next:active {
+  .next:active,
+  .card--interactive:hover {
     transform: none !important;
   }
 
@@ -180,6 +181,13 @@ html[data-theme-switching] *::after {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+
+  .card--interactive:hover,
+  .m-press:active,
+  .m-press-sm:active,
+  .btn:active {
+    transform: none !important;
+  }
 }
 
 html[data-motion="off"],
@@ -189,6 +197,13 @@ html[data-motion="off"] *::after {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
+}
+
+html[data-motion="off"] .card--interactive:hover,
+html[data-motion="off"] .m-press:active,
+html[data-motion="off"] .m-press-sm:active,
+html[data-motion="off"] .btn:active {
+  transform: none !important;
 }
 
 /* 清掉动态起点：可见节点立即处于可读终态，关闭节点即时移除（不写全局 transform / opacity）。 */

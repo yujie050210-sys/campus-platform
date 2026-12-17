@@ -1053,6 +1053,133 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(kpiGrid.text()).toContain("30");
     expect(kpiGrid.text()).toContain("连续打卡");
 
+    // R10 shell & TodayPage visual foundation contracts
+    expect(appWrap.find(".shell-mesh").exists()).toBe(true);
+    expect(appWrap.find(".topbar-inner").exists()).toBe(true);
+    expect(appWrap.find(".app-main__inner").exists()).toBe(true);
+    expect(appWrap.find(".topbar-search-pill").exists()).toBe(true);
+    expect(appWrap.find('[data-testid="today-hero-tile"]').exists()).toBe(true);
+    expect(stage.classes()).not.toContain("app-stage--wide");
+
+    // Navigating to wide route (/timetable) enables full-width stage
+    await router.push("/timetable");
+    await flushPromises();
+    expect(appWrap.find(".app-stage").classes()).toContain("app-stage--wide");
+
     appWrap.unmount();
+  });
+
+  it("R10 regression: uses same-week same-workspace cache with badge on summary failure and distinguishes timetable error", async () => {
+    const auth = seedOwner({ isDemo: false, demoReset: false });
+    setNavigatorOnline(true);
+
+    const { openUserDb } = await import("../../../offline/db");
+    const { saveSnapshot } = await import("../../../offline/repository");
+    const { usePreferences } = await import("../../../stores/preferences");
+    const { addBizDays, bizWeekday1to7, toBizDateISO } = await import("../../../utils/timeline");
+
+    const db = (await openUserDb(7))!;
+    const todayIso = toBizDateISO();
+    const dow = bizWeekday1to7(todayIso);
+    const weekStart = addBizDays(todayIso, -(dow - 1));
+    const weekEnd = addBizDays(weekStart, 6);
+
+    await saveSnapshot(db, `summary:${auth.workspaceId}:g${auth.generation}:${weekStart}:${weekEnd}`, {
+      start: weekStart,
+      end: weekEnd,
+      days: Array.from({ length: 7 }, (_, i) => ({
+        date: addBizDays(weekStart, i),
+        focus_seconds: i === 0 ? 3600 : 0,
+        tasks_done: 1,
+        checked_in: i === 0,
+      })),
+      totals: {
+        focus_seconds: 3600,
+        tasks_done: 1,
+        full_pomodoros: 2,
+        checkin_days: 1,
+        todo_tasks: 0,
+        active_plans: 0,
+      },
+      streak: 1,
+    });
+
+    const prefs = usePreferences();
+    prefs.prefs.current_term = "2026-2027-1";
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: todayIso,
+            weekday: "周四",
+            tasks: [],
+            unplanned: [],
+            plans: [],
+            deadlines: [],
+            focus: null,
+            checkin: null,
+            summary: {
+              start: todayIso,
+              end: todayIso,
+              days: [{ date: todayIso, focus_seconds: 600, tasks_done: 0, checked_in: false }],
+              totals: {
+                focus_seconds: 600,
+                tasks_done: 0,
+                full_pomodoros: 0,
+                checkin_days: 0,
+                todo_tasks: 0,
+                active_plans: 0,
+              },
+              streak: 1,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/study/summary")) {
+        return new Response(JSON.stringify({ message: "server error" }), { status: 500 });
+      }
+      if (url.includes("/api/v1/academics/timetable")) {
+        return new Response(JSON.stringify({ message: "timetable error" }), { status: 500 });
+      }
+      if (url.includes("/api/v1/library")) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ items: [], days: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await router.push("/today");
+    await router.isReady();
+
+    const { default: TodayPage } = await import("../../TodayPage.vue");
+    const wrap = mount(TodayPage, {
+      global: { plugins: [router, ElementPlus] },
+    });
+    await flushPromises();
+
+    // Uses same-week same-workspace cache (60 min), NOT 1-day summary (10 min), and labels source
+    await vi.waitFor(() => {
+      expect(wrap.find('[data-testid="week-summary-source-badge"]').exists()).toBe(true);
+      expect(wrap.find('[data-testid="timetable-error-notice"]').exists()).toBe(true);
+    });
+    expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
+    expect(wrap.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-info");
+    expect(wrap.find('[data-testid="rail-focus-card"]').text()).toContain("60");
+    expect(wrap.find('[data-testid="today-week-chart"]').exists()).toBe(true);
+
+    // Timetable failure is clearly distinguished from "今日无排课"
+    const courseKpi = wrap.find('[data-testid="today-courses-kpi"]');
+    expect(courseKpi.text()).toContain("课表加载失败");
+    expect(courseKpi.text()).not.toContain("今日无排课");
+
+    wrap.unmount();
   });
 });
