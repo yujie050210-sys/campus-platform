@@ -562,6 +562,27 @@ export interface IngestionTaskRow {
   error_message: string;
   updated_at: string;
   can_retry?: boolean;
+  is_dead_letter?: boolean;
+}
+
+export interface PersonalIngestionTask {
+  id: number;
+  version_id: number;
+  stage: string;
+  status: string;
+  attempt: number;
+  progress: number;
+  error_message: string;
+  updated_at: string;
+  can_retry?: boolean;
+  is_dead_letter?: boolean;
+}
+
+export interface PersonalDocumentUploadResponse {
+  document: LibraryDocument;
+  version: DocumentVersion;
+  task_id: number;
+  task: PersonalIngestionTask | null;
 }
 
 export interface AdminConversationRow {

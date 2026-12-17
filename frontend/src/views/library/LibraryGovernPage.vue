@@ -391,8 +391,9 @@ async function retryActiveVersion() {
   panelError.value = "";
   flashMsg.value = "";
   try {
+    // 版本治理面板按版本最新构建重试（版本路由不接收 X-Idempotency-Key；单任务行级重试见「构建任务」页）
     await api(`/admin/versions/${targetVersion.id}/retry`, { method: "POST" });
-    const nextFlash = `已重新触发 v${targetVersion.version_no} 的解析构建。`;
+    const nextFlash = `已重新触发 v${targetVersion.version_no} 的最新解析构建。`;
     await loadDocs({ skipAutoSelect: true });
     if (selectedDocId.value != null) {
       await selectDoc(selectedDocId.value, {
@@ -765,14 +766,14 @@ onMounted(async () => {
                   </template>
 
                   <button
-                    v-if="activeVersion.status === 'failed' || activeVersion.build_state === 'failed'"
+                    v-if="activeVersion.status === 'failed' || activeVersion.build_state === 'failed' || activeVersion.build_state === 'dead_letter'"
                     type="button"
                     class="btn btn-secondary btn-sm"
                     :disabled="actionBusy === 'retry'"
                     data-testid="govern-retry-btn"
                     @click="retryActiveVersion"
                   >
-                    <RotateCcw :size="13" /> {{ actionBusy === "retry" ? "重试中…" : "重试构建" }}
+                    <RotateCcw :size="13" /> {{ actionBusy === "retry" ? "重试中…" : "重试该版本最新构建" }}
                   </button>
                 </div>
 
@@ -841,7 +842,7 @@ onMounted(async () => {
 }
 
 .gov-arrow {
-  color: var(--ink-4);
+  color: var(--line-strong);
 }
 
 /* ---- 内联上传表单 ---- */

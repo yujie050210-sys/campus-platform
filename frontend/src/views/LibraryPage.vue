@@ -2,11 +2,12 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { routeLocationKey, routerKey } from "vue-router";
 import { ElMessage } from "element-plus";
-import { FileText, Trash2, Upload, BookOpen, Download, Search, Sparkles } from "lucide-vue-next";
+import { FileText, RefreshCw, Trash2, Upload, BookOpen, Download, Search, Sparkles } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import EmptyState from "../components/EmptyState.vue";
 import StatusTag from "../components/StatusTag.vue";
 import WikiWorkspace from "../components/library/WikiWorkspace.vue";
+import { usePersonalUploadTask, type PersonalUploadPhase } from "../composables/usePersonalUploadTask";
 import { api, apiBlob, ApiError, formatDate, newIdempotencyKey } from "../api/client";
 import type {
   LibraryDocument,
@@ -54,11 +55,55 @@ const activeWikiSlug = ref("");
 const items = ref<LibraryDocument[]>([]);
 const loading = ref(false);
 const error = ref("");
-const uploading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const pickedFile = ref<File | null>(null);
 const title = ref("");
 const busyId = ref<number | null>(null);
+
+const uploadTracker = usePersonalUploadTask({
+  onSucceeded: async () => {
+    ElMessage.success("资料已上传并完成解析");
+    triggerPushDebounced();
+    if (scope.value === "personal") {
+      await load();
+    }
+  },
+  onManualListRefresh: async () => {
+    if (scope.value === "personal") {
+      await load();
+    }
+  },
+});
+
+const uploading = computed(() => uploadTracker.state.phase === "uploading");
+
+function uploadPhaseStatus(phase: PersonalUploadPhase): string {
+  const map: Record<PersonalUploadPhase, string> = {
+    idle: "",
+    uploading: "processing",
+    queued: "queued",
+    running: "processing",
+    succeeded: "succeeded",
+    failed: "failed",
+    canceled: "canceled",
+    unconfirmed: "pending",
+  };
+  return map[phase];
+}
+
+function uploadPhaseLabel(phase: PersonalUploadPhase): string {
+  const map: Record<PersonalUploadPhase, string> = {
+    idle: "",
+    uploading: "上传中",
+    queued: "排队中",
+    running: "解析中",
+    succeeded: "解析完成",
+    failed: "解析失败",
+    canceled: "已取消",
+    unconfirmed: "状态待确认",
+  };
+  return map[phase];
+}
 const cachedDocIds = ref<Set<number>>(new Set());
 const cachedPdfDocIds = ref<Set<number>>(new Set());
 const cachingId = ref<number | null>(null);
@@ -410,6 +455,9 @@ async function runOfflineSearch() {
 }
 
 function switchScope(next: LibraryTab, slug?: string) {
+  if (next !== "personal") {
+    uploadTracker.cancel("reset");
+  }
   scope.value = next;
   if (next === "wiki") {
     if (slug !== undefined) activeWikiSlug.value = slug;
@@ -458,27 +506,28 @@ async function upload() {
     ElMessage.warning("请选择文件");
     return;
   }
+  const fallbackTitle = title.value.trim() || pickedFile.value.name;
   const form = new FormData();
   form.append("file", pickedFile.value);
-  form.append("title", title.value || pickedFile.value.name);
+  form.append("title", fallbackTitle);
   form.append("category", "课程资料");
-  uploading.value = true;
-  try {
-    await api("/personal-documents", { method: "POST", form });
-    ElMessage.success("资料已上传并完成解析");
+  const phase = await uploadTracker.submitUpload(form, fallbackTitle);
+  // 文件一旦被服务端接收（含 200/202 排队、成功、派发失败或待确认），即清空文件选择防止重复上传
+  if (phase !== "idle" && !(phase === "failed" && uploadTracker.state.taskId == null)) {
     pickedFile.value = null;
     title.value = "";
     if (fileInput.value) fileInput.value.value = "";
-    await load();
-  } catch (err) {
-    ElMessage.error((err as ApiError).message);
-  } finally {
-    uploading.value = false;
+  }
+  if (phase === "failed" && uploadTracker.state.error) {
+    ElMessage.error(uploadTracker.state.error);
   }
 }
 
 async function remove(doc: LibraryDocument) {
   if (!window.confirm(`删除《${doc.title}》？删除后历史回答中的原文与关联编译引用将立即失效。`)) return;
+  if (uploadTracker.state.documentId === doc.id) {
+    uploadTracker.cancel("reset");
+  }
   busyId.value = doc.id;
   const capturedDb = getActiveLocalDb();
   const capturedUserId = getActiveOfflineUserId();
@@ -543,6 +592,12 @@ if (route) {
     },
   );
 }
+
+watch(scope, (next) => {
+  if (next !== "personal") {
+    uploadTracker.cancel("reset");
+  }
+});
 
 onMounted(() => {
   syncTabFromRoute();
@@ -672,9 +727,37 @@ onBeforeUnmount(() => {
               class="btn btn-primary btn-sm"
               type="button"
               :disabled="uploading || !isOnlineRef"
+              data-testid="library-upload-btn"
               @click="upload"
             >
-              <Upload :size="13" /> {{ !isOnlineRef ? "离线不可上传" : uploading ? "解析中…" : "上传并解析" }}
+              <Upload :size="13" /> {{ !isOnlineRef ? "离线不可上传" : uploading ? "上传中…" : "上传并解析" }}
+            </button>
+          </div>
+          <div
+            v-if="uploadTracker.state.phase !== 'idle'"
+            class="upload-task-status"
+            role="status"
+            aria-live="polite"
+            data-testid="personal-upload-status"
+          >
+            <StatusTag
+              :status="uploadPhaseStatus(uploadTracker.state.phase)"
+              :label="uploadPhaseLabel(uploadTracker.state.phase)"
+            />
+            <span class="upload-task-status__msg">{{ uploadTracker.state.message }}</span>
+            <button
+              v-if="
+                uploadTracker.state.phase === 'unconfirmed' ||
+                uploadTracker.state.phase === 'queued' ||
+                uploadTracker.state.phase === 'running'
+              "
+              type="button"
+              class="btn btn-secondary btn-xs"
+              :disabled="uploadTracker.state.refreshing"
+              data-testid="personal-upload-refresh-btn"
+              @click="uploadTracker.manualRefresh()"
+            >
+              <RefreshCw :size="11" /> {{ uploadTracker.state.refreshing ? "查询中…" : "手动刷新状态" }}
             </button>
           </div>
           <p class="fine-print">你应当只上传自己有权使用的材料。个人资料不会自动公开，也不会进入校园知识库。</p>
@@ -889,6 +972,25 @@ onBeforeUnmount(() => {
   margin-top: 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+.upload-task-status {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+}
+
+.upload-task-status__msg {
+  flex: 1 1 200px;
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 0;
 }
 
 .upload-controls {

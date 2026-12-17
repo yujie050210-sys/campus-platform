@@ -17,6 +17,8 @@ const MAP: Record<string, { text: string; tone: string }> = {
   ready: { text: "待审核", tone: "tag-warning" },
   published: { text: "已发布", tone: "tag-success" },
   failed: { text: "处理失败", tone: "tag-danger" },
+  dead_letter: { text: "死信", tone: "tag-danger" },
+  canceled: { text: "已取消", tone: "" },
   withdrawn: { text: "已下架", tone: "" },
   deleted: { text: "已删除", tone: "tag-danger" },
   pending: { text: "待处理", tone: "tag-warning" },

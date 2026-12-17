@@ -183,9 +183,10 @@ async function retry() {
   error.value = "";
   flash.value = "";
   try {
+    // 版本审核页按版本最新构建重试（该版本路由不接收 X-Idempotency-Key；行级重试见 TasksPage）
     await api(`/admin/versions/${versionId}/retry`, { method: "POST" });
     await load();
-    flash.value = "已重新触发构建。";
+    flash.value = "已重新触发该版本的最新构建。";
   } catch (err) {
     error.value = (err as ApiError).message;
   } finally {
@@ -232,7 +233,7 @@ onMounted(async () => {
         <p v-if="version.status === 'failed'" class="banner banner-error">
           <span>构建失败：{{ version.error_message || "未知原因" }}</span>
           <button class="btn btn-sm btn-secondary" type="button" :disabled="busy === 'retry'" @click="retry">
-            <RotateCcw :size="13" /> 重新构建
+            <RotateCcw :size="13" /> 重试该版本最新构建
           </button>
         </p>
 

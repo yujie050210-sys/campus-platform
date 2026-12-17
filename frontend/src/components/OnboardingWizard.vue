@@ -2,8 +2,9 @@
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { ArrowRight, CheckCircle2, Copy, FileUp, Sparkles, Terminal, UserCheck } from "lucide-vue-next";
-import { api, ApiError } from "../api/client";
+import { ArrowRight, CheckCircle2, Copy, FileUp, RefreshCw, Sparkles, Terminal, UserCheck } from "lucide-vue-next";
+import StatusTag from "./StatusTag.vue";
+import { usePersonalUploadTask, type PersonalUploadPhase } from "../composables/usePersonalUploadTask";
 import { patchProfile } from "../api/settings";
 import type { SettingsProfilePatch } from "../api/types";
 import { isOnlineRef } from "../offline/network";
@@ -84,10 +85,52 @@ const profileSaved = ref(initial.profileSaved);
 const fileInput = ref<HTMLInputElement | null>(null);
 const pickedFile = ref<File | null>(null);
 const docTitle = ref("");
-const uploading = ref(false);
 const uploadedTitle = ref(initial.uploadedTitle);
 const showDemoGuide = ref(false);
 const errorMsg = ref("");
+
+const uploadTracker = usePersonalUploadTask({
+  onSucceeded: ({ documentTitle }) => {
+    uploadedTitle.value = documentTitle;
+    ElMessage.success("资料已上传并解析完成");
+    if (step.value === 2) {
+      step.value = 3;
+      persistWizardState({ step: 3, uploadedTitle: documentTitle });
+    } else {
+      persistWizardState({ uploadedTitle: documentTitle });
+    }
+  },
+});
+
+const uploading = computed(() => uploadTracker.state.phase === "uploading");
+
+function uploadPhaseStatus(phase: PersonalUploadPhase): string {
+  const map: Record<PersonalUploadPhase, string> = {
+    idle: "",
+    uploading: "processing",
+    queued: "queued",
+    running: "processing",
+    succeeded: "succeeded",
+    failed: "failed",
+    canceled: "canceled",
+    unconfirmed: "pending",
+  };
+  return map[phase];
+}
+
+function uploadPhaseLabel(phase: PersonalUploadPhase): string {
+  const map: Record<PersonalUploadPhase, string> = {
+    idle: "",
+    uploading: "上传中",
+    queued: "排队中",
+    running: "解析中",
+    succeeded: "解析完成",
+    failed: "解析失败",
+    canceled: "已取消",
+    unconfirmed: "状态待确认",
+  };
+  return map[phase];
+}
 
 const GRADE_PRESETS = ["2022级", "2023级", "2024级", "2025级"];
 const DEMO_CMD = "python -m app.cli serve --demo";
@@ -98,6 +141,7 @@ function setStep(next: 1 | 2 | 3) {
 }
 
 function markDone() {
+  uploadTracker.cancel("reset");
   clearWizardState();
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(DONE_KEY.value, "1");
@@ -162,24 +206,24 @@ async function uploadFirstDoc() {
     return;
   }
   errorMsg.value = "";
-  uploading.value = true;
-  try {
-    const form = new FormData();
-    form.append("file", pickedFile.value);
-    form.append("title", docTitle.value.trim() || pickedFile.value.name);
-    form.append("category", "课程资料");
-    await api("/personal-documents", { method: "POST", form });
-    uploadedTitle.value = docTitle.value.trim() || pickedFile.value.name;
+  const fallbackTitle = docTitle.value.trim() || pickedFile.value.name;
+  const form = new FormData();
+  form.append("file", pickedFile.value);
+  form.append("title", fallbackTitle);
+  form.append("category", "课程资料");
+  const phase = await uploadTracker.submitUpload(form, fallbackTitle);
+
+  // 文件已被服务端接收（含 200/202 排队、解析、成功、派发失败或待确认），清空选择避免重复上传
+  if (phase !== "idle" && !(phase === "failed" && uploadTracker.state.taskId == null)) {
     pickedFile.value = null;
     docTitle.value = "";
     if (fileInput.value) fileInput.value.value = "";
-    ElMessage.success("资料已上传并解析完成");
-    step.value = 3;
-    persistWizardState({ step: 3, uploadedTitle: uploadedTitle.value });
-  } catch (err) {
-    errorMsg.value = err instanceof ApiError ? err.message : "上传失败，请检查文件格式（PDF/DOCX/MD/TXT）";
-  } finally {
-    uploading.value = false;
+  }
+  if (phase === "queued" || phase === "running") {
+    uploadedTitle.value = uploadTracker.state.documentTitle || fallbackTitle;
+    persistWizardState({ uploadedTitle: uploadedTitle.value });
+  } else if (phase === "failed") {
+    errorMsg.value = uploadTracker.state.error || "解析失败，请检查文件格式（PDF/DOCX/MD/TXT）";
   }
 }
 
@@ -314,7 +358,42 @@ function finishToToday() {
             </button>
             <input v-model="docTitle" class="input" placeholder="资料标题（可选）" />
           </div>
-          <p v-if="uploadedTitle" class="ob-ok">
+          <div
+            v-if="uploadTracker.state.phase !== 'idle'"
+            class="ob-upload-status"
+            role="status"
+            aria-live="polite"
+            data-testid="ob-upload-status"
+          >
+            <div class="ob-upload-status__row">
+              <StatusTag
+                :status="uploadPhaseStatus(uploadTracker.state.phase)"
+                :label="uploadPhaseLabel(uploadTracker.state.phase)"
+              />
+              <span>{{ uploadTracker.state.message }}</span>
+            </div>
+            <p
+              v-if="uploadTracker.state.phase === 'queued' || uploadTracker.state.phase === 'running'"
+              class="caption"
+            >
+              你现在就可以点击下方「下一步」继续引导，稍后可到「知识库 → 我的资料」查看解析进度。
+            </p>
+            <button
+              v-if="
+                uploadTracker.state.phase === 'unconfirmed' ||
+                uploadTracker.state.phase === 'queued' ||
+                uploadTracker.state.phase === 'running'
+              "
+              type="button"
+              class="btn btn-secondary btn-xs"
+              :disabled="uploadTracker.state.refreshing"
+              data-testid="ob-upload-refresh-btn"
+              @click="uploadTracker.manualRefresh()"
+            >
+              <RefreshCw :size="11" /> {{ uploadTracker.state.refreshing ? "查询中…" : "手动刷新状态" }}
+            </button>
+          </div>
+          <p v-else-if="uploadedTitle" class="ob-ok">
             <CheckCircle2 :size="13" /> 已上传《{{ uploadedTitle }}》
           </p>
           <button
@@ -324,7 +403,7 @@ function finishToToday() {
             data-testid="ob-upload-btn"
             @click="uploadFirstDoc"
           >
-            {{ uploading ? "解析中…" : "上传并解析" }}
+            {{ uploading ? "上传中…" : "上传并解析" }}
           </button>
         </div>
 
@@ -663,6 +742,27 @@ function finishToToday() {
   gap: 5px;
   font-size: 12px;
   color: var(--good);
+}
+
+.ob-upload-status {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--card-solid);
+  border: 1px solid var(--line-2);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.ob-upload-status__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 @media (max-width: 820px) {
