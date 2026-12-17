@@ -430,15 +430,15 @@ onMounted(load);
 .plan-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .plan-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 22px 24px;
-  border-radius: 16px;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
   background: var(--card);
   border: 1px solid var(--line);
   cursor: pointer;
@@ -448,7 +448,7 @@ onMounted(load);
 @media (hover: hover) and (pointer: fine) {
 
 .plan-card:hover {
-  border-color: var(--ink-3);
+  border-color: var(--line-2);
 }
 }
 
@@ -534,17 +534,16 @@ onMounted(load);
 
 .progress {
   height: 6px;
-  border-radius: var(--r-pill);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-radius: 3px;
+  background: var(--track);
   overflow: hidden;
 }
 
 .progress span {
   display: block;
   height: 100%;
-  border-radius: var(--r-pill);
-  background: var(--accent);
+  border-radius: 3px;
+  background: var(--accent-data);
 }
 
 .go {

@@ -22,8 +22,8 @@ defineProps<{
 <style scoped>
 .empty {
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 36px 24px;
+  border-radius: var(--r-md);
+  padding: 24px 20px;
   text-align: center;
   background: var(--card);
   display: flex;
@@ -32,48 +32,48 @@ defineProps<{
 }
 
 .empty.compact {
-  padding: 22px 18px;
-  border-radius: 14px;
+  padding: 16px 14px;
+  border-radius: var(--r-md);
 }
 
 .empty__badge {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--bg2);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--active);
   border: 1px solid var(--line);
   color: var(--ink-2);
   display: grid;
   place-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .empty.compact .empty__badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  margin-bottom: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  margin-bottom: 6px;
 }
 
 .empty__title {
-  font-size: 16px;
-  font-weight: 640;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .empty__desc {
-  margin-top: 6px;
-  font-size: 14.5px;
-  line-height: 1.6;
-  color: var(--ink-2);
-  max-width: 36em;
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  max-width: 38em;
 }
 
 .empty__action {
-  margin-top: 16px;
+  margin-top: 12px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 </style>

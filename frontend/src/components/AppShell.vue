@@ -1,14 +1,24 @@
 <script setup lang="ts">
 /**
- * R8 壳层（Magpie 版式）：
- * 全宽页面 + 60px 实底 sticky 顶部导航（1080px 居中 .site-wrap）+ 单列主区 .site-main + 细线页脚。
- * 去掉旧三栏悬浮壳（左图标栏 + 常驻右栏 + topbar 大标题）；右栏内容已并入今日页。
+ * R9 壳层（Magpie 桌面应用主参考）：
+ * 左侧 208px 分组侧栏（分组小字 11px + 图标条目 14px + 激活胶囊 + 底部设置与本地同步状态）
+ * + 54px 面包屑顶栏（面包屑 13px + 28px 图标操作）+ 满宽主区（无 1080 居中窄列黑边）。
  * 动效遵循 Golf R7：m-page 140ms 淡入，无 backdrop-filter，无循环/弹簧动画。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { GraduationCap, Menu, Moon, Search, Sun, X } from "lucide-vue-next";
+import {
+  ChevronRight,
+  GraduationCap,
+  Menu,
+  Moon,
+  Search,
+  Settings,
+  Sun,
+  Timer,
+  X,
+} from "lucide-vue-next";
 import { ApiError } from "../api/client";
 import { useAuth } from "../stores/auth";
 import { useFocus } from "../stores/focus";
@@ -38,8 +48,10 @@ const route = useRoute();
 const router = useRouter();
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
 const profileOpen = ref(false);
-const mobileMenuOpen = ref(false);
-const scrolled = ref(false);
+const sidebarOpen = ref(false);
+const isNarrow = ref(false);
+const sidebarOpenBtnRef = ref<HTMLButtonElement | null>(null);
+const sidebarCloseBtnRef = ref<HTMLButtonElement | null>(null);
 const resettingDemo = ref(false);
 
 const FLAT_ROUTES = new Set(["focus", "library-doc", "forbidden", "not-found"]);
@@ -53,6 +65,58 @@ const canRenderWorkspaceView = computed(
 
 const weekLabel = computed(() => preferences.weekInfo.label);
 const userInitial = computed(() => (auth.user?.display_name || "同").slice(0, 1));
+
+const navByPath = Object.fromEntries(PRIMARY_RAIL_ITEMS.map((item) => [item.to, item])) as Record<string, NavItem>;
+
+const sidebarGroups = computed<Array<{ title: string; items: NavItem[] }>>(() => [
+  {
+    title: "学习",
+    items: [navByPath["/today"], navByPath["/timetable"], navByPath["/insights"]].filter(Boolean),
+  },
+  {
+    title: "知识与问答",
+    items: [navByPath["/library"], navByPath["/assistant"]].filter(Boolean),
+  },
+]);
+
+const breadcrumb = computed<{ parent: string; current: string }>(() => {
+  const name = String(route.name || "");
+  const map: Record<string, { parent: string; current: string }> = {
+    today: { parent: "学习", current: "今日" },
+    onboarding: { parent: "学习", current: "首启引导" },
+    plans: { parent: "学习", current: "学习计划" },
+    "plan-detail": { parent: "学习 / 计划", current: "计划详情" },
+    focus: { parent: "学习", current: "专注模式" },
+    timetable: { parent: "学习", current: "课表" },
+    schedule: { parent: "学习", current: "本周安排" },
+    graduation: { parent: "学习", current: "毕业自查" },
+    insights: { parent: "学习", current: "记录" },
+    library: { parent: "知识库", current: "资料" },
+    "library-doc": { parent: "知识库", current: "文档阅读" },
+    "library-govern": { parent: "知识库", current: "治理" },
+    "library-quality": { parent: "知识库", current: "质量" },
+    "library-eval-report": { parent: "知识库 / 质量", current: "评测报告" },
+    assistant: { parent: "知识与问答", current: "助手" },
+    "assistant-detail": { parent: "知识与问答", current: "助手会话" },
+    "settings-root": { parent: "系统", current: "设置" },
+    settings: { parent: "系统", current: "设置" },
+    privacy: { parent: "系统", current: "隐私与数据" },
+    design: { parent: "系统", current: "设计系统" },
+    "admin-overview": { parent: "知识库", current: "质量概览" },
+    "admin-knowledge-gaps": { parent: "知识库 / 质量", current: "知识缺口" },
+    "admin-academic-rules": { parent: "知识库 / 治理", current: "学业规则" },
+    "admin-documents": { parent: "知识库 / 治理", current: "文档与版本" },
+    "admin-document-new": { parent: "知识库 / 治理", current: "上传文档" },
+    "admin-document-detail": { parent: "知识库 / 治理", current: "文档详情" },
+    "admin-version-new": { parent: "知识库 / 治理", current: "上传新版本" },
+    "admin-version-review": { parent: "知识库 / 治理", current: "版本审核" },
+    "admin-tasks": { parent: "知识库 / 治理", current: "构建任务" },
+    "admin-messages": { parent: "知识库 / 治理", current: "问答记录" },
+    "admin-message-detail": { parent: "知识库 / 治理", current: "问答详情" },
+    "admin-feedback": { parent: "知识库 / 质量", current: "用户反馈" },
+  };
+  return map[name] || { parent: "工作台", current: String(route.meta.title || "校园知识平台") };
+});
 
 function isRailActive(item: NavItem): boolean {
   return isNavItemActive(item, route.path);
@@ -121,10 +185,6 @@ function onPageEnter() {
   target.focus({ preventScroll: true });
 }
 
-function onWindowScroll() {
-  scrolled.value = (window.scrollY || 0) > 4;
-}
-
 async function reconnectWorkspace() {
   await auth.bootstrap();
 }
@@ -169,7 +229,7 @@ watch(
   () => {
     const pathChanged = route.path !== shownPath;
     shownPath = route.path;
-    if (pathChanged) mobileMenuOpen.value = false;
+    if (pathChanged) sidebarOpen.value = false;
     saveScrollOffset();
     const landed = historyKey(route.fullPath);
     scrollMode =
@@ -205,22 +265,51 @@ watch(
   { immediate: true },
 );
 
+function openSidebar() {
+  sidebarOpen.value = true;
+  void nextTick(() => sidebarCloseBtnRef.value?.focus({ preventScroll: true }));
+}
+
+function closeSidebar(restoreFocus = false) {
+  if (!sidebarOpen.value) return;
+  sidebarOpen.value = false;
+  if (restoreFocus) {
+    void nextTick(() => sidebarOpenBtnRef.value?.focus({ preventScroll: true }));
+  }
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && sidebarOpen.value) {
+    closeSidebar(true);
+  }
+}
+
+let narrowQuery: MediaQueryList | null = null;
+function onNarrowChange(event: MediaQueryListEvent) {
+  isNarrow.value = event.matches;
+  if (!event.matches) sidebarOpen.value = false;
+}
+
 onBeforeUnmount(() => {
-  window.removeEventListener("scroll", onWindowScroll);
   notifications.stopPolling();
   stopHistoryListener?.();
   stopHistoryListener = null;
+  window.removeEventListener("keydown", onGlobalKeydown);
+  narrowQuery?.removeEventListener?.("change", onNarrowChange);
+  narrowQuery = null;
 });
 
 onMounted(async () => {
-  window.addEventListener("scroll", onWindowScroll, { passive: true });
-  onWindowScroll();
   shownPath = route.path;
   entryKey = historyKey(route.fullPath);
   stopHistoryListener = router.options.history.listen((to) => {
     saveScrollOffset();
     popEntryKey = historyKey(to);
   });
+  narrowQuery = window.matchMedia?.("(max-width: 860px)") ?? null;
+  isNarrow.value = Boolean(narrowQuery?.matches);
+  narrowQuery?.addEventListener?.("change", onNarrowChange);
+  window.addEventListener("keydown", onGlobalKeydown);
   if (route.hash) {
     scrollMode = "anchor";
     applyScrollMode();
@@ -234,47 +323,137 @@ onMounted(async () => {
 
 <template>
   <div class="shell" :class="{ 'shell--immersive': isImmersive }">
-    <!-- 顶部 60px sticky 导航（Magpie 版式，无 backdrop-filter） -->
+    <!-- 窄屏侧栏遮罩 -->
+    <div
+      v-if="!isImmersive && sidebarOpen"
+      class="sidebar-scrim"
+      aria-hidden="true"
+      @click="closeSidebar(true)"
+    />
+
+    <!-- 左侧分组侧栏（Magpie 桌面应用：208px，分组小字 11px + 条目 14px + 底部设置/同步状态） -->
     <nav
       v-if="!isImmersive"
-      class="site-nav"
-      :class="{ 'is-scrolled': scrolled, 'is-menu-open': mobileMenuOpen }"
+      id="app-sidebar-nav"
+      class="app-sidebar"
+      :class="{ 'is-open': sidebarOpen }"
       aria-label="主导航"
+      :aria-hidden="isNarrow && !sidebarOpen ? 'true' : undefined"
+      :inert="isNarrow && !sidebarOpen ? true : undefined"
       data-testid="primary-icon-rail"
     >
-      <div class="site-wrap site-nav__inner">
-        <RouterLink class="brand" to="/today" aria-label="返回今日">
-          <GraduationCap :size="24" class="brand__icon" />
-          <span class="brand__name">校园知识服务平台</span>
+      <div class="sidebar-brand">
+        <RouterLink class="sidebar-brand__link" to="/today" aria-label="返回今日" @click="closeSidebar(false)">
+          <span class="sidebar-brand__icon" aria-hidden="true">
+            <GraduationCap :size="15" />
+          </span>
+          <span class="sidebar-brand__name">校园知识平台</span>
         </RouterLink>
+        <button
+          ref="sidebarCloseBtnRef"
+          type="button"
+          class="nav-icon-btn sidebar-close-btn"
+          aria-label="收起导航菜单"
+          @click="closeSidebar(true)"
+        >
+          <X :size="15" />
+        </button>
+      </div>
 
-        <div id="site-nav-links" class="site-nav__links">
+      <div class="sidebar-scroll">
+        <div v-for="group in sidebarGroups" :key="group.title" class="sidebar-group">
+          <p class="sidebar-group__title">{{ group.title }}</p>
           <RouterLink
-            v-for="item in PRIMARY_RAIL_ITEMS"
+            v-for="item in group.items"
             :key="item.to"
             :to="item.to"
-            class="site-nav__link"
+            class="sidebar-item"
             :class="{ 'is-active': isRailActive(item) }"
             :aria-current="isRailActive(item) ? 'page' : undefined"
             :data-testid="`rail-nav-${item.to.slice(1)}`"
-            @click="mobileMenuOpen = false"
+            @click="sidebarOpen = false"
           >
-            {{ item.label }}
-          </RouterLink>
-          <RouterLink
-            class="site-nav__link"
-            :class="{ 'is-active': route.path.startsWith('/settings') }"
-            :aria-current="route.path.startsWith('/settings') ? 'page' : undefined"
-            to="/settings"
-            data-testid="rail-nav-settings"
-            @click="mobileMenuOpen = false"
-          >
-            设置
+            <component :is="item.icon" :size="16" class="sidebar-item__ico" />
+            <span class="sidebar-item__label">{{ item.label }}</span>
+            <ChevronRight :size="13" class="sidebar-item__chev" aria-hidden="true" />
           </RouterLink>
         </div>
 
-        <div class="site-nav__tools">
+        <div class="sidebar-group">
+          <p class="sidebar-group__title">工具</p>
+          <RouterLink
+            to="/focus"
+            class="sidebar-item"
+            :class="{ 'is-active': route.path.startsWith('/focus') }"
+            @click="sidebarOpen = false"
+          >
+            <Timer :size="16" class="sidebar-item__ico" />
+            <span class="sidebar-item__label">专注模式</span>
+            <ChevronRight :size="13" class="sidebar-item__chev" aria-hidden="true" />
+          </RouterLink>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <RouterLink
+          class="sidebar-item"
+          :class="{ 'is-active': route.path.startsWith('/settings') }"
+          :aria-current="route.path.startsWith('/settings') ? 'page' : undefined"
+          to="/settings"
+          data-testid="rail-nav-settings"
+          @click="sidebarOpen = false"
+        >
+          <Settings :size="16" class="sidebar-item__ico" />
+          <span class="sidebar-item__label">设置</span>
+        </RouterLink>
+
+        <button
+          v-if="auth.user"
+          type="button"
+          class="sidebar-status"
+          aria-label="打开同步状态"
+          :title="sync.statusLabel"
+          @click="sync.openDrawer()"
+        >
+          <span class="sync-dot" :class="`sync-dot--${sync.status}`" />
+          <span class="sidebar-status__text">{{ sync.statusLabel }}</span>
+          <span v-if="sync.unreadConflictCount > 0" class="conflict-badge">
+            {{ sync.unreadConflictCount }}
+          </span>
+        </button>
+
+        <span v-if="auth.isDemo" class="sidebar-demo-note" data-testid="rail-demo-badge">
+          示例工作区 · 物理隔离
+        </span>
+      </div>
+    </nav>
+
+    <!-- 右侧主舞台：54px 面包屑顶栏 + 满宽自适应主区 -->
+    <div class="app-stage">
+      <header v-if="!isImmersive" class="app-topbar">
+        <div class="topbar-left">
+          <button
+            ref="sidebarOpenBtnRef"
+            type="button"
+            class="nav-icon-btn sidebar-open-btn"
+            aria-label="打开导航菜单"
+            aria-controls="app-sidebar-nav"
+            :aria-expanded="sidebarOpen"
+            @click="openSidebar"
+          >
+            <Menu :size="15" />
+          </button>
+
+          <nav class="breadcrumb" aria-label="面包屑">
+            <span class="breadcrumb__parent">{{ breadcrumb.parent }}</span>
+            <span class="breadcrumb__sep" aria-hidden="true">/</span>
+            <span class="breadcrumb__current">{{ breadcrumb.current }}</span>
+          </nav>
+
           <span v-if="auth.isDemo" class="demo-chip" data-testid="topbar-demo-badge">示例库</span>
+        </div>
+
+        <div class="topbar-right">
           <button
             v-if="auth.canDemoReset"
             type="button"
@@ -286,20 +465,9 @@ onMounted(async () => {
             {{ resettingDemo ? "重置中…" : "重置示例" }}
           </button>
 
-          <button
-            v-if="auth.user"
-            type="button"
-            class="nav-sync-btn"
-            aria-label="打开同步状态"
-            :title="sync.statusLabel"
-            @click="sync.openDrawer()"
-          >
-            <span class="sync-dot" :class="`sync-dot--${sync.status}`" />
-            <span class="nav-sync-btn__label">{{ sync.statusLabel }}</span>
-            <span v-if="sync.unreadConflictCount > 0" class="conflict-badge">
-              {{ sync.unreadConflictCount }}
-            </span>
-          </button>
+          <RouterLink v-if="auth.user && weekLabel" to="/settings/term" class="topbar-week">
+            {{ weekLabel }}
+          </RouterLink>
 
           <button
             class="nav-icon-btn"
@@ -327,7 +495,7 @@ onMounted(async () => {
 
           <button
             v-if="auth.user"
-            class="nav-icon-btn"
+            class="nav-icon-btn nav-profile-btn"
             type="button"
             aria-label="打开本地画像编辑"
             :title="auth.user.display_name || '本地画像'"
@@ -336,86 +504,54 @@ onMounted(async () => {
           >
             <span class="mini-av">{{ userInitial }}</span>
           </button>
+        </div>
+      </header>
 
-          <button
-            class="nav-icon-btn nav-menu-btn"
-            type="button"
-            aria-label="导航菜单"
-            :aria-expanded="mobileMenuOpen"
-            aria-controls="site-nav-links"
-            @click="mobileMenuOpen = !mobileMenuOpen"
-          >
-            <X v-if="mobileMenuOpen" :size="15" />
-            <Menu v-else :size="15" />
+      <main class="main" :class="{ 'app-main': !isImmersive }">
+        <div
+          v-if="auth.sessionExpired || auth.staleWorkspace"
+          class="session-expired-banner"
+          role="alert"
+          data-testid="workspace-session-banner"
+        >
+          <span>
+            {{
+              auth.error ||
+              (auth.staleWorkspace
+                ? "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区。"
+                : "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开。")
+            }}
+          </span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+            重新检测连接
           </button>
         </div>
-      </div>
-    </nav>
 
-    <!-- 主内容（单列 1080px 居中） -->
-    <main class="main" :class="{ 'site-main': !isImmersive }">
-      <div
-        v-if="auth.sessionExpired || auth.staleWorkspace"
-        class="session-expired-banner"
-        role="alert"
-        data-testid="workspace-session-banner"
-      >
-        <span>
-          {{
-            auth.error ||
-            (auth.staleWorkspace
-              ? "工作区代次已更新，已暂停同步并保留待传数据，请刷新工作区。"
-              : "本机会话已失效，同步已暂停并保留待传数据，请从启动器重新打开。")
-          }}
-        </span>
-        <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
-          重新检测连接
-        </button>
-      </div>
-
-      <template v-if="canRenderWorkspaceView">
-        <WorkspaceSubnav />
-        <RouterView v-slot="{ Component }">
-          <Transition
-            :name="pageTransition"
-            mode="out-in"
-            @before-leave="pageLeaving = true"
-            @after-leave="pageLeaving = false"
-            @enter="onPageEnter"
-          >
-            <component :is="Component" />
-          </Transition>
-        </RouterView>
-      </template>
-      <div v-else class="session-empty-state" data-testid="workspace-session-empty">
-        <p>{{ auth.error || "本机会话未建立或已失效，同步已暂停并保留待传数据，请从启动器重新打开。" }}</p>
-        <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
-          重新检测连接
-        </button>
-      </div>
-    </main>
-
-    <!-- Magpie 细线页脚 -->
-    <footer v-if="!isImmersive" class="site-footer">
-      <div class="site-wrap site-footer__inner">
-        <div class="site-footer__links">
-          <RouterLink to="/today">今日</RouterLink>
-          <RouterLink to="/library">知识库</RouterLink>
-          <RouterLink to="/assistant">助手</RouterLink>
-          <RouterLink to="/timetable">课表</RouterLink>
-          <RouterLink to="/insights">记录</RouterLink>
-          <RouterLink to="/focus">专注模式</RouterLink>
-          <RouterLink to="/settings">设置</RouterLink>
-          <RouterLink to="/settings/privacy">隐私与数据</RouterLink>
+        <template v-if="canRenderWorkspaceView">
+          <WorkspaceSubnav />
+          <RouterView v-slot="{ Component }">
+            <Transition
+              :name="pageTransition"
+              mode="out-in"
+              @before-leave="pageLeaving = true"
+              @after-leave="pageLeaving = false"
+              @enter="onPageEnter"
+            >
+              <component :is="Component" />
+            </Transition>
+          </RouterView>
+        </template>
+        <div v-else class="session-empty-state" data-testid="workspace-session-empty">
+          <p>{{ auth.error || "本机会话未建立或已失效，同步已暂停并保留待传数据，请从启动器重新打开。" }}</p>
+          <button type="button" class="btn btn-secondary btn-sm" @click="reconnectWorkspace">
+            重新检测连接
+          </button>
         </div>
-        <div class="site-footer__meta">
-          <span>{{ auth.school }}</span>
-          <RouterLink v-if="auth.user" to="/settings/term">{{ weekLabel }}</RouterLink>
-          <span v-else>{{ weekLabel }}</span>
-          <span v-if="auth.isDemo" data-testid="rail-demo-badge">示例工作区</span>
-        </div>
-      </div>
-    </footer>
+      </main>
+
+      <!-- P1-1：FocusBar 置于纵向 .app-stage 内部底部，保证全宽贴底不挤压主区 -->
+      <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
+    </div>
 
     <!-- 本地画像编辑抽屉 -->
     <ProfileDrawer :open="profileOpen" @close="profileOpen = false" />
@@ -427,6 +563,5 @@ onMounted(async () => {
     />
     <NotificationDrawer />
     <SyncConflictDrawer v-if="auth.user" />
-    <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
   </div>
 </template>

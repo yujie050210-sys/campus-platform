@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
 import { router } from "../../../router";
 import { useAuth } from "../../../stores/auth";
+import { useFocus } from "../../../stores/focus";
 import { setTheme } from "../../../stores/theme";
 import App from "../../../App.vue";
 import AppShell from "../../../components/AppShell.vue";
@@ -284,7 +285,7 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     });
     await flushPromises();
 
-    // Top sticky nav has 5 primary items + Settings
+    // Left grouped sidebar has 5 primary items + Settings
     const rail = wrapper.find('[data-testid="primary-icon-rail"]');
     expect(rail.exists()).toBe(true);
     expect(rail.text()).toContain("今日");
@@ -950,5 +951,108 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(publishPayloads).toEqual([{ replaces_version_ids: [501], expected_version: 2 }]);
     expect(wrap.find('[data-testid="govern-flash"]').text()).toContain("同时下架 1 个旧版本");
     wrap.unmount();
+  });
+
+  it("R9 regression: mounts un-stubbed FocusBar inside .app-stage (never as a sibling column in .shell) and renders breadcrumb + 6 KPI cells", async () => {
+    seedOwner({ isDemo: false, demoReset: false });
+    setNavigatorOnline(true);
+
+    const activeFocus = {
+      id: 99,
+      task_id: 1,
+      task: { id: 1, title: "线性代数习题", status: "todo" },
+      target_minutes: 25,
+      status: "running",
+      accumulated_seconds: 300,
+      remaining_seconds: 1200,
+      server_now: "2026-12-17T02:00:00Z",
+      started_at: "2026-12-17T01:55:00Z",
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/focus/sessions/current")) {
+        return new Response(JSON.stringify({ session: activeFocus }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-17",
+            weekday: "周四",
+            tasks: [],
+            unplanned: [],
+            plans: [],
+            deadlines: [],
+            focus: activeFocus,
+            checkin: null,
+            summary: {
+              start: "2026-12-14",
+              end: "2026-12-20",
+              days: [{ date: "2026-12-17", focus_seconds: 1800, tasks_done: 0, checked_in: true }],
+              totals: {
+                focus_seconds: 1800,
+                tasks_done: 0,
+                full_pomodoros: 1,
+                checkin_days: 1,
+                todo_tasks: 0,
+                active_plans: 0,
+              },
+              streak: 2,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/library")) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ days: [], items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await router.push("/today");
+    await router.isReady();
+
+    const focus = useFocus();
+    focus.apply(activeFocus as never);
+
+    const appWrap = mount(App, {
+      attachTo: document.body,
+      global: {
+        plugins: [router, ElementPlus],
+        stubs: { CommandPalette: true, NotificationBell: true, NotificationDrawer: true },
+      },
+    });
+    await flushPromises();
+
+    // P1-1: FocusBar MUST be inside .app-stage (vertical column), never a direct child of row .shell
+    const stage = appWrap.find(".app-stage");
+    expect(stage.exists()).toBe(true);
+    expect(stage.find(".focus-bar").exists()).toBe(true);
+    expect(appWrap.find(".shell > .focus-bar").exists()).toBe(false);
+
+    // Semantic breadcrumb & active sidebar item
+    const crumb = appWrap.find('nav.breadcrumb[aria-label="面包屑"]');
+    expect(crumb.exists()).toBe(true);
+    expect(crumb.text()).toContain("学习");
+    expect(crumb.text()).toContain("今日");
+    expect(appWrap.find('[data-testid="rail-nav-today"]').attributes("aria-current")).toBe("page");
+
+    // 3x2 KPI grid renders 6 real cells
+    const kpiGrid = appWrap.find('[data-testid="today-kpi-grid"]');
+    expect(kpiGrid.exists()).toBe(true);
+    expect(kpiGrid.findAll(".kpi-cell")).toHaveLength(6);
+    expect(kpiGrid.text()).toContain("30");
+    expect(kpiGrid.text()).toContain("连续打卡");
+
+    appWrap.unmount();
   });
 });

@@ -436,7 +436,7 @@ onMounted(async () => {
 
 .side {
   position: sticky;
-  top: calc(var(--subnav-height) + 16px);
+  top: calc(var(--nav-height) + var(--desktop-titlebar-h, 0px) + 12px);
 }
 
 .section-head {

@@ -56,6 +56,7 @@ async function finish() {
 <style scoped>
 /* 专注条：实底 + 顶部细线，没有磨砂。 */
 .focus-bar {
+  width: 100%;
   position: sticky;
   bottom: 0;
   z-index: 35;
@@ -64,13 +65,12 @@ async function finish() {
 }
 
 .focus-bar__inner {
-  max-width: var(--content-max);
-  margin: 0 auto;
-  height: 64px;
-  padding: 0 24px;
+  width: 100%;
+  height: 52px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .focus-bar__left {

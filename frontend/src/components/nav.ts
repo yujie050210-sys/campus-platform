@@ -28,7 +28,7 @@ export interface SubnavCluster {
 }
 
 /**
- * A 版左图标栏主导航（5 主项 + 底部设置）：
+ * R9 左侧分组侧栏主导航（5 主项，另在侧栏底部固定「设置」）：
  * 今日 · 知识库 · 助手 · 课表 · 记录
  */
 export const PRIMARY_RAIL_ITEMS: NavItem[] = [

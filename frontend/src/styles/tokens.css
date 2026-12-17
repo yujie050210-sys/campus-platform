@@ -1,29 +1,28 @@
-/* 设计令牌 · R7（Magpie 单色）
-   三层：primitive（字体 / 圆角 / 课程色）→ semantic（背景 / 墨色 / 线 / 主按钮，亮暗只换这一层）
-   → 兼容别名（--v4-* / --color-* / --v3-*，既有页面与组件不改名）。
-   颜色取自 tmp/_magpie_index.html 的 :root 与 [data-theme="dark"]；状态色只留给「重要状态」并配文字。
-   动效数值只在下方「时间表」定义一次，亮暗主题不重复；styles/motion.css 负责消费与降级。 */
+/* 设计令牌 · R9（Magpie 桌面应用主参考 + R7 单色/动效规范）
+   三层：primitive（字体 / 圆角 / 数据色）→ semantic（三档明度分层：底→卡→激活，亮暗只换这一层）
+   → 兼容别名（--v4-* / --color-* / --v3-*）。
+   - 壳层与按钮保持克制单色；新增 --accent-data / --ok / --cat-1..3 仅用于数据条、点与正向数值。
+   - 动效时间表（Golf R7：0/90/140/200ms、三条曲线）保持不动。 */
 
 :root,
 :root[data-theme="light"] {
-  /* ---- 排版（Magpie 系统栈；中文回退在栈尾） ---- */
+  /* ---- 排版（系统无衬线 + 等宽数字栈） ---- */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui,
     "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-text: var(--font);
   --font-display: var(--font);
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  /* 数字：等宽栈 + tabular-nums，时间 / 成绩 / 数量 / 倒计时同位换值 */
   --num: var(--font-mono);
 
-  /* ---- 圆角（Magpie：卡 14–16、代码块 12、按钮 8） ---- */
-  --r-shell: 16px;
-  --r-xl: 16px;
-  --r-lg: 16px;
-  --r-md: 14px;
+  /* ---- 圆角（Magpie 桌面应用：卡 10–12、控件/胶囊 8、条形全圆） ---- */
+  --r-shell: 12px;
+  --r-xl: 12px;
+  --r-lg: 12px;
+  --r-md: 10px;
   --r-sm: 8px;
   --r-pill: 999px;
 
-  /* 课程 / 分类 8 色：只用于「哪一门课」的识别（色条 + 浅底），不参与界面主色 */
+  /* 课程 / 分类 8 色：仅用于课表识别，不参与界面主色 */
   --c1: #8f8f96;
   --c2: #7d8a99;
   --c3: #8a86a8;
@@ -33,20 +32,29 @@
   --c7: #6f95a3;
   --c8: #9a8474;
 
-  /* ---- 浅色语义（Magpie L70–83） ---- */
-  --bg: #fafafa;
-  --bg2: #f1f1f2;
+  /* ---- 浅色三档明度分层（底 #f6f6f7 → 卡 #ffffff → 激活 #e6e7ec） ---- */
+  --bg: #f6f6f7;
+  --bg2: #ededef;
   --card: #ffffff;
-  --ink: #111112;
-  --ink2: #4a4a50;
-  --ink3: #85858c;
-  --line: #e4e4e7;
-  --btn: #111112;
+  --active: #e6e7ec;
+  --hover: #eceef1;
+  --ink: #111214;
+  --ink2: #4e5058;
+  --ink3: #62646c;
+  --line: #e2e3e8;
+  --line-2: #cfd1d8;
+  --btn: #141518;
   --btn-ink: #fafafa;
-  --code: #f4f4f5;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 40px -12px rgba(0, 0, 0, 0.18);
+  --code: #f1f2f5;
+  --track: #e6e7ec;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px -12px rgba(0, 0, 0, 0.14);
 
-  /* ---- 本项目语义（与上表同义，组件里不再写颜色表） ---- */
+  /* ---- 数据强调与语义色（仅用于数据条/点/正向指标，不给通用按钮与徽标上色） ---- */
+  --accent-data: #5b65c9;
+  --ok: #177043;
+  --cat-3: #b37432;
+
+  /* ---- 本项目语义 ---- */
   --well: var(--bg2);
   --well-line: var(--line);
   --card-solid: var(--card);
@@ -57,53 +65,49 @@
   --shell-solid: var(--card);
   --shell-line: var(--line);
   --shell-shadow: var(--shadow);
-  /* 较深线：表单控件与「强调边线」用（Magpie 悬停深化：ink 14% + line） */
-  --line-2: color-mix(in srgb, var(--ink) 14%, var(--line));
   --ink-2: var(--ink2);
   --ink-3: var(--ink3);
-  /* 弱标记（圆点 / 删除线 / 占位）：ink 30% + 背景 */
-  --ink-4: color-mix(in srgb, var(--ink) 30%, var(--bg));
-  --hover: #ececee;
-  --scrim: rgba(17, 17, 18, 0.4);
+  --ink-4: color-mix(in srgb, var(--ink) 28%, var(--bg));
+  --scrim: rgba(13, 14, 16, 0.42);
   --code-bg: var(--code);
 
-  /* 深色瓦片（专注页 / 沉浸页）：两套主题下都是深色，组件只引用、不写颜色表 */
-  --tile: #0b0b0c;
-  --tile-card: #161618;
-  --tile-well: #121214;
-  --tile-ink: #f2f2f3;
-  --tile-ink2: #b3b3ba;
-  --tile-ink3: #7a7a82;
-  --tile-line: #26262a;
-  --tile-btn: #f2f2f3;
-  --tile-btn-ink: #0b0b0c;
+  /* 深色瓦片（专注页 / 沉浸页）：两套主题下均保持深色 */
+  --tile: #0d0e10;
+  --tile-card: #151619;
+  --tile-well: #121316;
+  --tile-ink: #ececef;
+  --tile-ink2: #a0a1a8;
+  --tile-ink3: #6f7078;
+  --tile-line: #222327;
+  --tile-btn: #ececef;
+  --tile-btn-ink: #0d0e10;
   --on-dark: var(--tile-ink);
   --color-tile: var(--tile);
 
-  /* 强调色 = 主墨色：选中 / 当前 / 主按钮一律黑白反相 */
+  /* 通用主按钮仍为黑白反相 */
   --accent: var(--btn);
   --accent-deep: var(--ink);
   --accent-light: var(--ink2);
   --accent-ink: var(--btn-ink);
-  --accent-soft: var(--bg2);
-  --accent-line: var(--ink3);
+  --accent-soft: var(--active);
+  --accent-line: var(--line-2);
 
-  /* 状态色：只作辅助，重要状态配文字 */
-  --good: #1a7f4b;
-  --warn: #8a5a00;
-  --bad: #b3261e;
+  /* 状态色 */
+  --good: var(--ok);
+  --warn: #9a6408;
+  --bad: #c03028;
   --chart-grid: var(--line);
   --chart-mute: var(--line);
-  --bar: var(--ink3);
+  --bar: var(--accent-data);
   --seq0: var(--bg2);
-  --seq1: #d9d9dd;
-  --seq2: #b3b3ba;
-  --seq3: var(--ink2);
+  --seq1: #d4d6e8;
+  --seq2: #aab0df;
+  --seq3: var(--accent-data);
   --seq4: var(--ink);
   --focus-card-bg: var(--color-tile);
-  --color-control-border: var(--ink3);
+  --color-control-border: var(--line-2);
 
-  /* ---- 时间表（R7 §2；只在 :root 定义，亮暗共用） ---- */
+  /* ---- 时间表（Golf R7 §2；只在 :root 定义，亮暗共用） ---- */
   --dur-none: 0ms;
   --dur-instant: 90ms;
   --dur-fast: 140ms;
@@ -116,22 +120,23 @@
   --shift-sm: 4px;
   --press-scale-sm: 0.98;
 
-  /* ---- 间距 ---- */
+  /* ---- 间距与壳层尺寸（Magpie 桌面应用刻度） ---- */
   --space-xxs: 4px;
   --space-xs: 8px;
   --space-sm: 12px;
-  --space-md: 16px;
-  --space-lg: 20px;
-  --space-xl: 28px;
-  --space-xxl: 40px;
-  --space-section: 48px;
-  --nav-height: 60px;
-  --subnav-height: 44px;
-  --content-max: 1080px;
-  --reading-max: 768px;
+  --space-md: 14px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+  --space-xxl: 28px;
+  --space-section: 24px;
+  --sidebar-w: 208px;
+  --nav-height: 54px;
+  --subnav-height: 36px;
+  --content-max: 100%;
+  --reading-max: 780px;
   --desktop-titlebar-h: 0px;
 
-  /* ---- 兼容别名（既有 V4 / 管理 / 设置组件） ---- */
+  /* ---- 兼容别名 ---- */
   --v4-accent: var(--accent);
   --v4-accent-deep: var(--accent-deep);
   --v4-accent-light: var(--accent-light);
@@ -189,8 +194,8 @@
 
   --radius-xs: 4px;
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: var(--r-md);
+  --radius-md: 10px;
+  --radius-lg: 12px;
   --radius-pill: var(--r-pill);
 
   --nav-frost: var(--bg);
@@ -200,27 +205,34 @@
   color-scheme: light;
 }
 
-/* 深色语义（Magpie L84–97）：只覆盖视觉令牌，时间表不动 */
+/* 深色语义（Magpie 桌面应用三档明度：底 #0d0e10 → 卡 #151619 → 激活 #202126，边 #222327） */
 :root[data-theme="dark"] {
-  --bg: #0b0b0c;
-  --bg2: #121214;
-  --card: #161618;
-  --ink: #f2f2f3;
-  --ink2: #b3b3ba;
-  --ink3: #7a7a82;
-  --line: #26262a;
-  --btn: #f2f2f3;
-  --btn-ink: #0b0b0c;
-  --code: #151517;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 20px 60px -20px rgba(0, 0, 0, 0.8);
+  --bg: #0d0e10;
+  --bg2: #121316;
+  --card: #151619;
+  --active: #202126;
+  --hover: #1b1c20;
+  --ink: #ececef;
+  --ink2: #a0a1a8;
+  --ink3: #8a8b94;
+  --line: #222327;
+  --line-2: #2c2d33;
+  --btn: #ececef;
+  --btn-ink: #0d0e10;
+  --code: #121316;
+  --track: #22232a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 48px -18px rgba(0, 0, 0, 0.78);
 
-  --hover: #1e1e21;
-  --scrim: rgba(0, 0, 0, 0.6);
-  --good: #4cc38a;
+  --accent-data: #8f97e8;
+  --ok: #6fd08c;
+  --cat-3: #e09a56;
+
+  --scrim: rgba(0, 0, 0, 0.58);
+  --good: var(--ok);
   --warn: #e0b25c;
   --bad: #f08a80;
-  --seq1: #3a3a40;
-  --seq2: #5c5c64;
+  --seq1: #2a2c38;
+  --seq2: #4e537a;
   --c1: #a3a3aa;
   --c2: #93a0ae;
   --c3: #a09cc0;

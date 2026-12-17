@@ -257,42 +257,40 @@ onMounted(() => load(true));
   line-height: 1.55;
 }
 
-/* ---------- KPI：Magpie 细线网格 ---------- */
+/* ---------- KPI：Magpie 桌面发丝网格 ---------- */
 .stats-band {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1px;
-  margin-top: 16px;
+  margin-top: 14px;
   background: var(--line);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
 .stats-band > div {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
-  padding: 20px 20px 22px;
+  padding: 14px 16px;
   background: var(--card);
 }
 
 .stat-label {
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
-/* 「专注时长」可能出「12 小时 30 分钟」这种长值：窄列里允许折行，text-wrap: balance
-   让它断成「12 小时 / 30 分钟」而不是留一个孤字。 */
 .stat-value {
   font-family: var(--num);
   font-variant-numeric: tabular-nums;
-  font-size: 28px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: var(--ink);
   text-wrap: balance;
 }
@@ -308,7 +306,7 @@ onMounted(() => load(true));
 
 /* ---------- 柱状图：--chart-grid 网格线，--bar / --seq3 柱色 ---------- */
 .chart-card {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 /* 网格线画在 .bars 的背景里（0/25/50/75/100% 共五道），柱体盖在网格线之上。
@@ -350,17 +348,18 @@ onMounted(() => load(true));
 /* 高度由外层给（静态）；柱高直接到位，不做从零增长 */
 .bar {
   width: 100%;
-  background-color: var(--bar);
+  background-color: var(--accent-data);
+  opacity: 0.72;
   border-radius: 3px 3px 0 0;
 }
 
-/* 峰值柱与 hover 只换底色，不位移不缩放 */
 .bar.is-peak {
-  background-color: var(--seq3);
+  background-color: var(--accent-data);
+  opacity: 1;
 }
 @media (hover: hover) and (pointer: fine) {
 .bar:hover {
-  background-color: var(--seq3);
+  opacity: 1;
 }
 }
 

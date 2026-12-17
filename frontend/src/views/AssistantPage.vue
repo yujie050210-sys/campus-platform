@@ -2234,9 +2234,9 @@ onMounted(async () => {
 
 <style scoped>
 .assistant {
-  height: calc(100vh - 130px);
-  min-height: 540px;
-  padding: 24px 0 0;
+  height: calc(100vh - var(--desktop-titlebar-h, 0px) - var(--nav-height) - 44px);
+  min-height: 500px;
+  padding: 0;
 }
 
 .assistant__inner {
@@ -2244,21 +2244,21 @@ onMounted(async () => {
   margin: 0 auto;
   height: 100%;
   display: flex;
-  gap: 20px;
+  gap: 14px;
 }
 
-/* ---------- 会话侧栏：凹槽面（--well），选中项用强调浅底 + 强调内描边 ---------- */
+/* ---------- 会话侧栏：Magpie 桌面卡底 + 激活胶囊 ---------- */
 .conv-list {
-  width: 244px;
-  flex: 0 0 244px;
+  width: 224px;
+  flex: 0 0 224px;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 12px;
-  border-radius: var(--r-lg);
-  background: var(--well);
-  border: 1px solid var(--well-line);
+  gap: 8px;
+  padding: 12px 10px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 
 .new-btn {
@@ -2295,8 +2295,8 @@ onMounted(async () => {
 }
 
 .conv-item.active {
-  background: var(--card);
-  border: 1px solid var(--line);
+  background: var(--active);
+  border: 1px solid transparent;
 }
 
 .conv-main {

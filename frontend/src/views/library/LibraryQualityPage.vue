@@ -244,8 +244,8 @@ onMounted(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 16px 18px;
+  gap: 4px;
+  padding: 14px 16px;
   border-left: 1px solid var(--line);
 }
 
@@ -256,8 +256,8 @@ onMounted(() => {
 .qual-kpi__val {
   font-family: var(--num);
   font-size: 24px;
-  font-weight: 600;
-  line-height: 1.1;
+  font-weight: 700;
+  line-height: 1.15;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
@@ -265,7 +265,7 @@ onMounted(() => {
 .qual-alerts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .qual-mini-list {

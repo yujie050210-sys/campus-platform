@@ -412,7 +412,7 @@ onMounted(() => load(true));
             <p class="eyebrow">学习计划 · Learning plan</p>
             <div class="plan-title-row">
               <span class="plan-code">{{ planCode }}</span>
-              <h1 data-page-title>{{ plan.title }}</h1>
+              <h1 data-page-title tabindex="-1">{{ plan.title }}</h1>
             </div>
             <p v-if="plan.goal" class="goal">{{ plan.goal }}</p>
             <div class="meta-row">
@@ -536,51 +536,48 @@ onMounted(() => load(true));
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 24px;
-  padding: 20px 0 12px;
+  gap: 16px;
+  padding: 8px 0 10px;
   flex-wrap: wrap;
 }
 
 .eyebrow {
-  font-size: 13px;
+  font-size: 11px;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-3);
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 .plan-title-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .plan-code {
   flex: 0 0 auto;
-  min-width: 36px;
-  height: 26px;
-  padding: 0 8px;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  background: var(--bg2);
+  border-radius: 7px;
+  background: var(--active);
   border: 1px solid var(--line);
   color: var(--ink-2);
   font-family: var(--num);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 h1 {
   font-family: var(--font-display);
-  font-size: clamp(28px, 3.6vw, 38px);
-  font-weight: 680;
-  line-height: 1.1;
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 660;
+  line-height: 1.18;
   letter-spacing: -0.02em;
-  line-height: 1.25;
   color: var(--ink);
 }
 
@@ -608,11 +605,10 @@ h1 {
 
 /* 进度条：数据到达直接到位，不做从零增长 */
 .progress-bar {
-  height: 8px;
-  margin: 18px 0 18px;
-  border-radius: var(--r-pill);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  height: 6px;
+  margin: 12px 0 14px;
+  border-radius: 3px;
+  background: var(--track);
   overflow: hidden;
 }
 
@@ -620,9 +616,9 @@ h1 {
   display: block;
   height: 100%;
   width: 100%;
-  min-width: 8px;
-  border-radius: var(--r-pill);
-  background: var(--ink);
+  min-width: 6px;
+  border-radius: 3px;
+  background: var(--accent-data);
   transform-origin: left center;
   transform: scaleX(var(--p, 0));
 }

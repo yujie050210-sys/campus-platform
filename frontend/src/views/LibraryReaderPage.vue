@@ -599,7 +599,7 @@ watch(
 
 .reader__side {
   position: sticky;
-  top: 12px;
+  top: calc(var(--nav-height) + var(--desktop-titlebar-h, 0px) + 12px);
 }
 
 .reader__bar {
@@ -670,9 +670,9 @@ watch(
 
 .reader__head h1 {
   font-family: var(--font-display);
-  font-size: clamp(26px, 3.4vw, 36px);
-  font-weight: 680;
-  line-height: 1.15;
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 660;
+  line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--ink);
   outline: none;
@@ -802,15 +802,15 @@ watch(
 /* ---- 阅读区：目录侧栏 + 实底正文卡 ---- */
 .reader__toc {
   position: sticky;
-  top: 76px;
-  max-height: calc(100vh - var(--nav-height) - 48px);
+  top: calc(var(--nav-height) + var(--desktop-titlebar-h, 0px) + 14px);
+  max-height: calc(100vh - var(--nav-height) - var(--desktop-titlebar-h, 0px) - 36px);
   overflow-y: auto;
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 12px;
-  border-radius: 14px;
+  padding: 10px;
+  border-radius: var(--r-md);
   background: var(--card);
   border: 1px solid var(--line);
 }
@@ -845,8 +845,8 @@ watch(
 .reader__body {
   min-width: 0;
   max-width: var(--reading-max);
-  padding: 28px 34px 32px;
-  border-radius: 16px;
+  padding: 20px 26px 24px;
+  border-radius: var(--r-md);
   background: var(--card-solid);
   border: 1px solid var(--line);
 }

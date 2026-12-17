@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 今日学习 · R8（Magpie 版式）
- * 结构：页面头（日期 · 周次 / 今日 / 一句摘要 / 操作）
- * → 3 列细线概览网格（下节课或最近阅读或空库上传 / 专注计时与本周目标 / 资料更新）
- * → 今日任务与课表（细线列表）
- * → 近 7 天 DDL 与本周打卡（两栏 split）。
- * 后端契约不变：全部读写仍走 /today、/tasks、/checkins、/focus。
+ * 今日学习 · R9（Magpie 桌面应用主参考）
+ * 结构：压平页面头（唯一主按钮）
+ * → 3×2 hairline KPI 网格（24px 700 等宽数字，100% 真实数据，6px --accent-data 周专注进度条）
+ * → 今日安排（下一项提示 + 课程与任务密排列表）
+ * → 下节课/最近阅读/空库建库 + 资料更新（2 列紧凑卡）
+ * → 近 7 天 DDL + 本周打卡（2 列紧凑卡，6px --ok 打卡条）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -112,6 +112,12 @@ const todayCourses = computed<TimelineCourseBlock[]>(() => {
 });
 
 const deadlines = computed<Task[]>(() => data.value?.deadlines ?? []);
+const urgentDdlCount = computed(() =>
+  deadlines.value.filter((d) => {
+    const info = formatDeadlineCountdown(d.due_at);
+    return info.isOverdue || info.isUrgent;
+  }).length,
+);
 
 const draftConflicts = computed<TimelineCourseBlock[]>(() => {
   if (!preferences.prefs.conflict_alert_enabled) return [];
@@ -154,7 +160,7 @@ const scheduleBase = ref(0);
 const dateEyebrow = computed(() => {
   const d = clockNow.value;
   const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-  const datePart = `${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${weekdays[d.getDay()]}`;
+  const datePart = `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${weekdays[d.getDay()]}`;
   const weekPart = preferences.weekInfo.label;
   return weekPart ? `${datePart} · ${weekPart}` : datePart;
 });
@@ -164,6 +170,9 @@ const doneTasks = computed(() => (data.value?.tasks || []).filter((task) => task
 const allDone = computed(() => todoTasks.value.length === 0 && doneTasks.value.length > 0);
 const emptyDay = computed(() => !(data.value?.tasks?.length) && !(data.value?.unplanned?.length));
 const totalTasks = computed(() => doneTasks.value.length + todoTasks.value.length);
+const donePct = computed(() =>
+  totalTasks.value ? Math.round((doneTasks.value.length / totalTasks.value) * 100) : 0,
+);
 const summary = computed(() => data.value?.summary || null);
 
 const focusToday = computed(() => Math.round((summary.value?.totals.focus_seconds || 0) / 60));
@@ -172,6 +181,7 @@ const weekMinutes = computed(() =>
   Math.round((week.value?.days || []).reduce((sum, day) => sum + day.focus_seconds, 0) / 60),
 );
 const checkinDays = computed(() => (week.value?.days || []).filter((day) => day.checked_in).length);
+const checkinRatio = computed(() => Math.min(1, checkinDays.value / 7));
 const streak = computed(() => summary.value?.streak || 0);
 
 const weekTargetMin = computed(() => preferences.weeklyTargetMinutes);
@@ -194,11 +204,11 @@ const focusClockText = computed(() => {
 });
 
 const focusCaption = computed(() => {
-  if (!focus.isActive) return "开启一轮无打扰专注";
+  if (!focus.isActive) return `默认番茄 ${focusClockText.value}`;
   const base =
     focus.session?.task?.title ||
     (focus.session?.status === "paused" ? "已暂停" : "专注进行中");
-  return lastMinute.value ? `${base} · 最后一分钟` : base;
+  return lastMinute.value ? `${base} · 最后一分钟` : `${base} · ${focusClockText.value}`;
 });
 
 /* Golf R7 §07：周目标条，仅同周同目标且分钟数变化时补间（200ms）。 */
@@ -332,12 +342,12 @@ const nextSlot = computed(() => todoSlots.value[0] || null);
 
 const headerSubtitle = computed(() => {
   if (nextSlot.value) {
-    return `下一项：${nextSlot.value.task.title}（${fmtMin(nextSlot.value.start)}，预计 ${nextSlot.value.task.estimated_minutes} 分钟）。`;
+    return `下一项 ${nextSlot.value.task.title}（${fmtMin(nextSlot.value.start)} · ${nextSlot.value.task.estimated_minutes} 分钟）`;
   }
   if (allDone.value) {
-    return `今天的 ${totalTasks.value} 项任务已全部完成。`;
+    return `今日 ${totalTasks.value} 项任务已全部完成`;
   }
-  return "在一个视图里跟进今日任务、课程安排、专注计时与近期截止事项。";
+  return "按任务、课程、专注记录与近 7 天截止事项安排今天";
 });
 
 const checkinCells = computed(() =>
@@ -757,22 +767,23 @@ onMounted(() => {
 
 <template>
   <div class="page today">
+    <!-- 压平页面头：全屏仅保留 1 个主按钮 -->
     <PageHeader :eyebrow="dateEyebrow" title="今日" :subtitle="headerSubtitle">
       <template #actions>
         <template v-if="nextSlot">
           <button class="btn btn-primary" type="button" @click="startTask(nextSlot.task)">
-            <Play :size="14" /> 开始专注
+            <Play :size="13" /> 开始专注
           </button>
           <button class="btn btn-secondary" type="button" @click="openCreateDialog('task')">
-            <Plus :size="14" /> 新建任务
+            <Plus :size="13" /> 新建任务
           </button>
         </template>
         <template v-else>
           <button class="btn btn-primary" type="button" @click="openCreateDialog('task')">
-            <Plus :size="14" /> 新建任务
+            <Plus :size="13" /> 新建任务
           </button>
           <RouterLink class="btn btn-secondary" to="/focus">
-            <Timer :size="14" /> 进入专注
+            <Timer :size="13" /> 进入专注
           </RouterLink>
         </template>
       </template>
@@ -786,8 +797,8 @@ onMounted(() => {
 
     <Transition name="m-fade" mode="out-in">
       <div v-if="loading" key="skeleton" class="today-stack">
+        <div class="skeleton" style="height: 168px" />
         <div class="skeleton" style="height: 180px" />
-        <div class="skeleton" style="height: 220px" />
       </div>
 
       <div v-else-if="data" key="content" class="today-stack">
@@ -799,136 +810,100 @@ onMounted(() => {
           @skip="onOnboardingClosed"
         />
 
-        <!-- 1. 三列细线概览网格（下节课/最近阅读/建库 · 专注计时 · 资料更新） -->
-        <section class="hairline-grid hairline-grid--3" aria-label="今日概览">
-          <!-- 下节课 / 最近阅读 / 空库上传 -->
-          <div class="overview-cell" data-testid="rail-next-card">
-            <template v-if="nextTodayCourse">
-              <p class="eyebrow">下节课</p>
-              <h3>{{ nextTodayCourse.course_name }}</h3>
-              <p class="cell-meta">
-                {{
-                  nextTodayCourse.startTime && nextTodayCourse.endTime
-                    ? `${nextTodayCourse.startTime}–${nextTodayCourse.endTime}`
-                    : nextTodayCourse.sectionLabel
-                }}
-                <template v-if="nextTodayCourse.location"> · {{ nextTodayCourse.location }}</template>
-              </p>
-              <div class="cell-foot">
-                <RouterLink class="cell-link" to="/timetable">
-                  查看课表 <ArrowRight :size="13" />
-                </RouterLink>
-              </div>
-            </template>
-
-            <template v-else-if="latestRecentDoc">
-              <p class="eyebrow">最近阅读</p>
-              <h3>{{ latestRecentDoc.title }}</h3>
-              <p class="cell-meta">
-                {{ latestRecentDoc.category }} · {{ latestRecentDoc.scope === "campus" ? "校园资料" : "个人资料" }}
-              </p>
-              <div class="cell-foot">
-                <RouterLink class="cell-link" :to="`/library/${latestRecentDoc.id}`">
-                  继续阅读 <ArrowRight :size="13" />
-                </RouterLink>
-              </div>
-            </template>
-
-            <template v-else>
-              <p class="eyebrow">开始建库</p>
-              <h3>还没有课表与资料</h3>
-              <p class="cell-meta">上传第一份讲义或校规文档，立刻体验带原文引用的问答。</p>
-              <div class="cell-foot">
-                <RouterLink
-                  class="btn btn-primary btn-sm"
-                  to="/library"
-                  data-testid="rail-empty-upload-btn"
-                >
-                  <Upload :size="13" /> 上传资料
-                </RouterLink>
-              </div>
-            </template>
+        <!-- 1. 3×2 发丝线 KPI 指标网格（24px 700 等宽数字为主角，100% 真实数据） -->
+        <section class="kpi-grid kpi-grid--3" aria-label="今日关键指标" data-testid="today-kpi-grid">
+          <div class="kpi-cell">
+            <div class="kpi-cell__val">
+              {{ focusToday }}<span class="kpi-cell__unit">分钟</span>
+            </div>
+            <div class="kpi-cell__label">今日专注</div>
+            <div class="kpi-cell__sub">{{ focusCaption }}</div>
           </div>
 
-          <!-- 专注计时与本周目标 -->
-          <div class="overview-cell" data-testid="rail-focus-card">
-            <p class="eyebrow">{{ focus.isActive ? "正在专注" : "专注计时" }}</p>
-            <p class="focus-clock mono">{{ focusClockText }}</p>
-            <p class="cell-meta">{{ focusCaption }}</p>
-            <div class="focus-goal">
-              <div class="focus-goal__row">
-                <span>本周专注目标</span>
-                <span class="mono">{{ weekMinutes }} / {{ weekTargetMin }} 分钟</span>
-              </div>
-              <div class="focus-goal__track">
+          <div class="kpi-cell">
+            <div class="kpi-cell__val" :class="{ 'kpi-cell__val--ok': allDone }">
+              {{ doneTasks.length }}/{{ totalTasks }}
+            </div>
+            <div class="kpi-cell__label">今日任务</div>
+            <div class="kpi-cell__sub">完成率 {{ donePct }}% · 待办 {{ todoTasks.length }} 项</div>
+          </div>
+
+          <div class="kpi-cell" data-testid="rail-focus-card">
+            <div class="kpi-cell__val">
+              {{ weekMinutes }}<span class="kpi-cell__unit">/ {{ weekTargetMin }} 分钟</span>
+            </div>
+            <div class="kpi-cell__label">本周专注目标</div>
+            <div class="kpi-bar-row">
+              <div class="data-bar">
                 <span
-                  class="focus-goal__fill"
+                  class="data-bar__fill"
                   :class="{ 'is-tween': goalTween }"
                   :style="{ transform: `scaleX(${goalRatio})` }"
                 />
               </div>
-            </div>
-            <div class="cell-foot">
-              <RouterLink class="cell-link" to="/focus">
-                {{ focus.isActive ? "返回专注" : "进入专注" }} <ArrowRight :size="13" />
-              </RouterLink>
-              <RouterLink class="cell-link cell-link--muted" to="/settings/study">
+              <RouterLink class="kpi-cell__sub kpi-link" to="/settings/study">
                 目标 {{ weekTargetHours }} 小时
               </RouterLink>
             </div>
           </div>
 
-          <!-- 资料更新 -->
-          <div class="overview-cell" data-testid="rail-doc-updates">
-            <div class="cell-head">
-              <p class="eyebrow">资料更新</p>
-              <RouterLink class="cell-link" to="/library">全部 <ArrowRight :size="12" /></RouterLink>
+          <div class="kpi-cell">
+            <div class="kpi-cell__val" :class="{ 'kpi-cell__val--ok': streak > 0 }">
+              {{ streak }}<span class="kpi-cell__unit">天</span>
             </div>
-            <ul v-if="recentDocs.length" class="doc-mini-list">
-              <li v-for="doc in recentDocs.slice(0, 3)" :key="doc.id">
-                <RouterLink class="doc-mini-link" :to="`/library/${doc.id}`">
-                  <span class="doc-mini-link__title">{{ doc.title }}</span>
-                  <span class="doc-mini-link__meta mono">
-                    {{ doc.latest_version ? `v${doc.latest_version.version_no}` : "文档" }} ·
-                    {{ formatDate(doc.latest_version?.created_at || doc.created_at) }}
-                  </span>
-                </RouterLink>
-              </li>
-            </ul>
-            <p v-else class="cell-meta">暂无资料更新，可前往知识库上传个人资料或查看校园制度。</p>
+            <div class="kpi-cell__label">连续打卡</div>
+            <div class="kpi-cell__sub">本周已打卡 {{ checkinDays }} / 7 天</div>
+          </div>
+
+          <div class="kpi-cell">
+            <div class="kpi-cell__val">
+              {{ todayCourses.length }}<span class="kpi-cell__unit">节</span>
+            </div>
+            <div class="kpi-cell__label">今日课程</div>
+            <div class="kpi-cell__sub kpi-ellipsis">
+              {{
+                nextTodayCourse
+                  ? `${nextTodayCourse.course_name}${nextTodayCourse.startTime ? ` · ${nextTodayCourse.startTime}` : ""}`
+                  : "今日无排课"
+              }}
+            </div>
+          </div>
+
+          <div class="kpi-cell">
+            <div class="kpi-cell__val">
+              {{ deadlines.length }}<span class="kpi-cell__unit">项</span>
+            </div>
+            <div class="kpi-cell__label">近 7 天 DDL</div>
+            <div class="kpi-cell__sub">
+              {{ urgentDdlCount > 0 ? `${urgentDdlCount} 项临近或已逾期` : "暂无紧急截止" }}
+            </div>
           </div>
         </section>
 
-        <!-- 2. 今日任务与课表 -->
-        <section class="mp-section">
-          <header class="mp-section__head">
-            <div>
-              <p class="eyebrow">今日安排</p>
-              <h2>今日任务</h2>
-              <p class="mp-section__sub num">
-                今日专注 {{ focusToday }} 分钟 · 完成 {{ doneTasks.length }} / {{ totalTasks }} 项 · 连续 {{ streak }} 天
-              </p>
-            </div>
+        <!-- 2. 今日安排（任务与今日课程前置；卡内 12.5px 弱标题，去重主按钮） -->
+        <section class="card today-panel">
+          <header class="panel-head">
+            <span class="card-title">今日安排</span>
             <div class="row">
-              <button class="btn btn-secondary btn-sm" type="button" @click="openCreateDialog('task')">
-                <Plus :size="13" /> 新建任务
+              <button class="text-link" type="button" @click="openCreateDialog('task')">
+                <Plus :size="12" /> 新建任务
               </button>
-              <RouterLink class="v4-link" to="/schedule">
-                本周安排 <ArrowRight :size="13" />
+              <RouterLink class="text-link" to="/schedule">
+                本周安排 <ArrowRight :size="12" />
               </RouterLink>
             </div>
           </header>
 
-          <div v-if="emptyDay && !todayCourses.length" class="today-empty">
-            <strong>今天还没有安排任务</strong>
-            <p>先建立一条学习计划，或直接添加临时任务。系统不会预填虚假的学习时长。</p>
-            <div class="cta">
-              <button class="btn btn-primary btn-sm" type="button" @click="openCreateDialog('task')">添加任务</button>
-              <RouterLink class="btn btn-secondary btn-sm" to="/plans">建立计划</RouterLink>
+          <div v-if="emptyDay && !todayCourses.length" class="panel-empty">
+            <p class="panel-empty__title">今天还没有安排任务</p>
+            <p class="caption">点击顶部「新建任务」添加临时事项，或先建立一条学习计划。</p>
+            <div class="row">
+              <RouterLink class="btn btn-secondary btn-sm" to="/plans">建立学习计划</RouterLink>
+              <RouterLink class="text-link" to="/timetable">查看课表 <ArrowRight :size="12" /></RouterLink>
             </div>
           </div>
 
-          <div v-else class="task-sheet">
+          <div v-else class="task-list">
             <!-- 今日课程（只读） -->
             <div v-if="todayCourses.length" class="task-group" data-testid="today-courses-block">
               <div
@@ -937,6 +912,7 @@ onMounted(() => {
                 class="task-row task-row--course"
                 data-testid="today-course-row"
               >
+                <span class="task-row__dot task-row__dot--course" aria-hidden="true" />
                 <span class="task-row__time mono">{{ course.startTime || course.sectionLabel }}</span>
                 <div class="task-row__main">
                   <span class="task-row__title">{{ course.course_name }}</span>
@@ -960,6 +936,11 @@ onMounted(() => {
                 class="task-row"
                 :class="{ 'is-next': nextSlot?.task.id === slot.task.id }"
               >
+                <span
+                  class="task-row__dot"
+                  :class="nextSlot?.task.id === slot.task.id ? 'task-row__dot--next' : ''"
+                  aria-hidden="true"
+                />
                 <span class="task-row__time mono">{{ fmtMin(slot.start) }}</span>
                 <div class="task-row__main">
                   <span class="task-row__title">{{ slot.task.title }}</span>
@@ -972,7 +953,7 @@ onMounted(() => {
                     </span>
                   </span>
                 </div>
-                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }} 分钟</span>
+                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }}m</span>
                 <button
                   class="task-toggle"
                   :class="{
@@ -999,12 +980,12 @@ onMounted(() => {
                 <div class="task-row__act">
                   <button
                     v-if="nextSlot?.task.id === slot.task.id"
-                    class="btn btn-primary btn-xs"
+                    class="btn btn-secondary btn-xs"
                     type="button"
                     :aria-label="`开始 ${slot.task.title}`"
                     @click="startTask(slot.task)"
                   >
-                    <Play :size="11" /> 专注
+                    <Play :size="10" /> 专注
                   </button>
                   <button
                     v-else-if="slot.task.plan_id"
@@ -1013,7 +994,7 @@ onMounted(() => {
                     :aria-label="`查看 ${slot.task.title} 所属计划`"
                     @click="openTask(slot.task)"
                   >
-                    <ArrowRight :size="14" />
+                    <ArrowRight :size="13" />
                   </button>
                 </div>
               </div>
@@ -1021,14 +1002,15 @@ onMounted(() => {
 
             <!-- 已完成任务 -->
             <div v-if="doneSlots.length" class="task-group task-group--done">
-              <div class="task-group__label" data-done-label>已完成（{{ doneSlots.length }}）</div>
+              <div class="task-group__label" data-done-label>已完成 · {{ doneSlots.length }}</div>
               <div v-for="slot in doneSlots" :key="slot.task.id" class="task-row is-done">
+                <span class="task-row__dot task-row__dot--done" aria-hidden="true" />
                 <span class="task-row__time mono">{{ fmtMin(slot.start) }}</span>
                 <div class="task-row__main">
                   <span class="task-row__title">{{ slot.task.title }}</span>
                   <span class="task-row__sub">{{ slot.task.plan_title || "临时任务" }}</span>
                 </div>
-                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }} 分钟</span>
+                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }}m</span>
                 <button
                   class="task-toggle is-done"
                   type="button"
@@ -1050,7 +1032,7 @@ onMounted(() => {
                     :aria-label="`查看 ${slot.task.title} 所属计划`"
                     @click="openTask(slot.task)"
                   >
-                    <ArrowRight :size="14" />
+                    <ArrowRight :size="13" />
                   </button>
                 </div>
               </div>
@@ -1058,20 +1040,88 @@ onMounted(() => {
           </div>
         </section>
 
-        <!-- 3. 近 7 天 DDL 与本周打卡（Magpie 两栏 split） -->
-        <section class="mp-section mp-split">
-          <div class="split-col" data-testid="today-deadlines-rail">
-            <header class="split-col__head">
-              <div>
-                <p class="eyebrow">截止事项</p>
-                <h2>近 7 天 DDL</h2>
+        <!-- 3. 下一件事/建库入口 + 资料更新（2 列紧凑卡） -->
+        <section class="mp-split">
+          <div class="card today-panel" data-testid="rail-next-card">
+            <template v-if="nextTodayCourse">
+              <header class="panel-head">
+                <span class="card-title">下节课</span>
+                <RouterLink class="text-link" to="/timetable">
+                  课表 <ArrowRight :size="12" />
+                </RouterLink>
+              </header>
+              <strong class="next-title">{{ nextTodayCourse.course_name }}</strong>
+              <p class="caption">
+                {{
+                  nextTodayCourse.startTime && nextTodayCourse.endTime
+                    ? `${nextTodayCourse.startTime}–${nextTodayCourse.endTime}`
+                    : nextTodayCourse.sectionLabel
+                }}
+                <template v-if="nextTodayCourse.location"> · {{ nextTodayCourse.location }}</template>
+              </p>
+            </template>
+
+            <template v-else-if="latestRecentDoc">
+              <header class="panel-head">
+                <span class="card-title">最近阅读</span>
+                <RouterLink class="text-link" :to="`/library/${latestRecentDoc.id}`">
+                  继续阅读 <ArrowRight :size="12" />
+                </RouterLink>
+              </header>
+              <strong class="next-title">{{ latestRecentDoc.title }}</strong>
+              <p class="caption">
+                {{ latestRecentDoc.category }} · {{ latestRecentDoc.scope === "campus" ? "校园资料" : "个人资料" }}
+              </p>
+            </template>
+
+            <template v-else>
+              <header class="panel-head">
+                <span class="card-title">开始建库</span>
+              </header>
+              <strong class="next-title">还没有课表与资料</strong>
+              <p class="caption">上传第一份讲义或校规文档，即可体验带原文引用的问答。</p>
+              <div class="panel-foot">
+                <RouterLink
+                  class="btn btn-secondary btn-sm"
+                  to="/library"
+                  data-testid="rail-empty-upload-btn"
+                >
+                  <Upload :size="12" /> 上传资料
+                </RouterLink>
               </div>
-              <div class="row">
-                <span class="caption mono">{{ deadlines.length }} 项</span>
-                <button class="btn btn-secondary btn-xs" type="button" @click="openCreateDialog('deadline')">
-                  <Plus :size="12" /> 新增
-                </button>
-              </div>
+            </template>
+          </div>
+
+          <div class="card today-panel" data-testid="rail-doc-updates">
+            <header class="panel-head">
+              <span class="card-title">资料更新</span>
+              <RouterLink class="text-link" to="/library">
+                全部 <ArrowRight :size="12" />
+              </RouterLink>
+            </header>
+            <ul v-if="recentDocs.length" class="doc-mini-list">
+              <li v-for="doc in recentDocs.slice(0, 4)" :key="doc.id">
+                <RouterLink class="doc-mini-link" :to="`/library/${doc.id}`">
+                  <span class="doc-mini-link__title">{{ doc.title }}</span>
+                  <span class="doc-mini-link__meta mono">
+                    {{ doc.latest_version ? `v${doc.latest_version.version_no}` : "文档" }} ·
+                    {{ formatDate(doc.latest_version?.created_at || doc.created_at) }}
+                  </span>
+                </RouterLink>
+              </li>
+            </ul>
+            <p v-else class="caption">暂无资料更新，可前往知识库上传个人资料或查看校园制度。</p>
+          </div>
+        </section>
+
+        <!-- 4. 近 7 天 DDL + 本周打卡（2 列紧凑卡，6px 语义绿打卡条） -->
+        <section class="mp-split">
+          <div class="card today-panel" data-testid="today-deadlines-rail">
+            <header class="panel-head">
+              <span class="card-title">近 7 天 DDL · {{ deadlines.length }}</span>
+              <button class="text-link" type="button" @click="openCreateDialog('deadline')">
+                <Plus :size="12" /> 新增 DDL
+              </button>
             </header>
             <ul v-if="deadlines.length" class="mp-list ddl-list">
               <li
@@ -1080,6 +1130,14 @@ onMounted(() => {
                 class="ddl-item"
                 data-testid="today-deadline-item"
               >
+                <span
+                  class="ddl-dot"
+                  :class="{
+                    'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
+                    'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
+                  }"
+                  aria-hidden="true"
+                />
                 <span class="ddl-item__title">{{ ddl.title }}</span>
                 <span
                   class="ddl-item__badge mono"
@@ -1092,26 +1150,31 @@ onMounted(() => {
                 </span>
               </li>
             </ul>
-            <p v-else class="rail-note">近 7 天暂无待办截止事项。</p>
+            <p v-else class="caption">近 7 天暂无待办截止事项。</p>
           </div>
 
-          <div class="split-col">
-            <header class="split-col__head">
-              <div>
-                <p class="eyebrow">学习记录</p>
-                <h2>本周打卡</h2>
-              </div>
+          <div class="card today-panel">
+            <header class="panel-head">
+              <span class="card-title">本周打卡 · 连续 {{ streak }} 天</span>
               <button
-                class="btn btn-primary btn-sm"
+                class="btn btn-secondary btn-xs"
                 type="button"
                 :disabled="Boolean(data?.checkin)"
                 @click="data?.checkin ? null : (checkinOpen = true)"
               >
-                <CheckCircle2 :size="13" />
+                <CheckCircle2 :size="12" />
                 {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
               </button>
             </header>
-            <p class="rail-note num">连续 {{ streak }} 天 · 本周已打卡 {{ checkinDays }} 天</p>
+            <div class="checkin-bar-row">
+              <div class="data-bar">
+                <span
+                  class="data-bar__fill data-bar__fill--ok"
+                  :style="{ transform: `scaleX(${checkinRatio})` }"
+                />
+              </div>
+              <span class="fine-print mono">{{ checkinDays }}/7 天</span>
+            </div>
             <div class="checkin-days">
               <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
                 <span class="checkin-day__label">{{ cell.label }}</span>
@@ -1238,211 +1301,108 @@ onMounted(() => {
 .today-stack {
   display: flex;
   flex-direction: column;
+  gap: 14px;
 }
 
 .error-banner {
   border: 1px solid var(--bad);
   background: var(--card);
   color: var(--bad);
-  border-radius: 12px;
-  padding: 10px 14px;
-  font-size: 13.5px;
-  margin-bottom: 16px;
+  border-radius: var(--r-md);
+  padding: 9px 12px;
+  font-size: 13px;
+  margin-bottom: 12px;
 }
 
-/* ---------- 概览三列细线网格单元 ---------- */
-.overview-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cell-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.cell-head .eyebrow {
-  margin-bottom: 0;
-}
-
-.cell-meta {
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--ink-2);
-}
-
-.cell-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.cell-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13.5px;
-  font-weight: 560;
-  color: var(--ink);
-  transition: opacity var(--dur-fast) var(--ease-standard);
-}
-
-.cell-link--muted {
-  color: var(--ink-3);
-  font-weight: 450;
-}
-
-.focus-clock {
-  font-size: 28px;
-  font-weight: 660;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  margin: 2px 0 0;
-}
-
-.focus-goal {
+.kpi-bar-row {
   margin-top: 4px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
-.focus-goal__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--ink-3);
-}
-
-.focus-goal__track {
-  height: 4px;
-  border-radius: 99px;
-  background: var(--bg2);
-  overflow: hidden;
-}
-
-.focus-goal__fill {
-  display: block;
-  height: 100%;
-  background: var(--ink);
-  transform-origin: left center;
-}
-
-.focus-goal__fill.is-tween {
-  transition: transform var(--dur-base) var(--ease-standard);
-}
-
-.doc-mini-list {
-  list-style: none;
-  margin: 2px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.doc-mini-list li {
-  border-top: 1px solid var(--line);
-}
-
-.doc-mini-list li:first-child {
-  border-top: 0;
-}
-
-.doc-mini-link {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 0;
+.kpi-link {
   text-decoration: none;
-  transition: opacity var(--dur-fast) var(--ease-standard);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
-.doc-mini-link__title {
-  font-size: 14px;
-  font-weight: 560;
-  color: var(--ink);
+.kpi-ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.doc-mini-link__meta {
-  font-size: 12px;
-  color: var(--ink-3);
+/* ---------- 卡片内统一标题与布局 ---------- */
+.today-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-/* ---------- 今日任务细线列表 ---------- */
-.today-empty {
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.panel-foot {
+  margin-top: 2px;
+}
+
+.next-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.panel-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 28px 26px;
-  border-radius: 16px;
-  background: var(--card);
-  border: 1px solid var(--line);
+  gap: 6px;
+  padding: 6px 0 2px;
 }
 
-.today-empty strong {
-  font-size: 16px;
-  font-weight: 640;
+.panel-empty__title {
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--ink);
 }
 
-.today-empty p {
-  font-size: 14.5px;
-  color: var(--ink-2);
-  max-width: 36em;
-}
-
-.task-sheet {
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--card);
-  overflow: hidden;
+/* ---------- 今日安排密排列表（行高 ≥36px，保证舒适阅读） ---------- */
+.task-list {
+  display: flex;
+  flex-direction: column;
 }
 
 .task-group + .task-group {
   border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
 }
 
 .task-group__label {
-  padding: 10px 20px;
-  font-size: 12.5px;
-  font-weight: 560;
+  padding: 6px 0 4px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--ink-3);
-  background: var(--bg2);
-  border-bottom: 1px solid var(--line);
 }
 
 .task-row {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 82px 92px 72px;
+  grid-template-columns: 8px 54px minmax(0, 1fr) 52px 76px 64px;
   align-items: center;
-  gap: 12px;
-  padding: 13px 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 6px;
+  border-radius: 7px;
   transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
-.task-row:last-child {
-  border-bottom: 0;
-}
-
-.task-row--course {
-  background: var(--bg2);
-}
-
 .task-row.is-next {
-  background: color-mix(in srgb, var(--bg2) 65%, var(--card));
+  background: var(--active);
 }
 
 .task-row.is-done .task-row__title {
@@ -1451,27 +1411,46 @@ onMounted(() => {
   text-decoration-color: var(--ink-4);
 }
 
+.task-row__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.task-row__dot--next {
+  background: var(--accent-data);
+}
+
+.task-row__dot--course {
+  background: var(--cat-3);
+}
+
+.task-row__dot--done {
+  background: var(--ok);
+}
+
 .task-row__time {
-  font-size: 13.5px;
-  font-weight: 560;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ink-2);
 }
 
 .task-row.is-next .task-row__time {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .task-row__main {
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .task-row__title {
-  font-size: 15px;
-  font-weight: 560;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1479,7 +1458,7 @@ onMounted(() => {
 }
 
 .task-row__sub {
-  font-size: 13px;
+  font-size: 11.5px;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1487,7 +1466,7 @@ onMounted(() => {
 }
 
 .task-row__dur {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ink-3);
   text-align: right;
 }
@@ -1496,14 +1475,14 @@ onMounted(() => {
   justify-self: end;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
   transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
@@ -1512,17 +1491,17 @@ onMounted(() => {
 .task-toggle.is-next {
   border-color: var(--ink);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 560;
 }
 
 .task-toggle.is-done {
-  border-color: var(--line);
-  color: var(--ink-3);
+  color: var(--ink-2);
+  border-color: var(--line-2);
 }
 
 .task-toggle__check {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -1540,103 +1519,142 @@ onMounted(() => {
 .conflict-pill {
   display: inline-block;
   margin-left: 6px;
-  padding: 1px 7px;
+  padding: 0 6px;
   border-radius: var(--r-pill);
   border: 1px solid var(--warn);
   color: var(--warn);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .conflict-warn {
-  font-size: 13px;
-  padding: 9px 12px;
+  font-size: 12.5px;
+  padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--warn);
   background: var(--bg2);
   color: var(--warn);
 }
 
-/* ---------- Split 两栏：DDL 与打卡 ---------- */
-.split-col {
-  min-width: 0;
+/* ---------- 资料更新密排行 ---------- */
+.doc-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-.split-col__head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.split-col__head h2 {
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-}
-
-.ddl-item {
+.doc-mini-link {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.doc-mini-link__title {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.doc-mini-link__meta {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  flex: none;
+}
+
+/* ---------- DDL 与打卡 ---------- */
+.ddl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+}
+
+.ddl-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-data);
+  flex: none;
+}
+
+.ddl-dot.is-urgent {
+  background: var(--cat-3);
+}
+
+.ddl-dot.is-overdue {
+  background: var(--bad);
 }
 
 .ddl-item__title {
   flex: 1;
   min-width: 0;
+  font-size: 13px;
   color: var(--ink);
-  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ddl-item__badge {
-  font-size: 12.5px;
-  padding: 2px 9px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--line);
-  background: var(--bg2);
+  font-size: 11.5px;
   color: var(--ink-2);
-  flex-shrink: 0;
+  white-space: nowrap;
+  flex: none;
 }
 
 .ddl-item__badge.is-urgent {
-  border-color: var(--warn);
   color: var(--warn);
 }
 
 .ddl-item__badge.is-overdue {
-  border-color: var(--bad);
   color: var(--bad);
 }
 
+.checkin-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .cell-link:hover,
-  .doc-mini-link:hover {
-    opacity: 0.72;
+  .kpi-link:hover {
+    color: var(--ink);
   }
 
-  .task-row:not(.task-row--course):hover {
-    background: var(--bg2);
+  .task-row:not(.is-next):hover {
+    background: var(--hover);
+  }
+
+  .doc-mini-link:hover {
+    background: var(--hover);
   }
 
   .task-toggle:hover {
-    border-color: var(--ink-3);
+    border-color: var(--line-2);
     color: var(--ink);
   }
 }
 
 @media (max-width: 720px) {
   .task-row {
-    grid-template-columns: 56px minmax(0, 1fr) auto;
-    padding: 12px 14px;
+    grid-template-columns: 8px 48px minmax(0, 1fr) auto;
+  }
+
+  .task-row__main {
+    flex-direction: column;
+    gap: 1px;
   }
 
   .task-row__dur,
