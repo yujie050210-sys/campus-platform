@@ -199,7 +199,7 @@ describe("TodayPage quick status", () => {
     expect(wrapper.find('[data-testid="week-summary-unavailable"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="today-week-chart"]').exists()).toBe(false);
 
-    // Retry recovers weekly summary and renders soft SVG chart
+    // Retry recovers weekly summary and renders the seven-column chart
     summaryShouldFail = false;
     await wrapper.find('[data-testid="week-summary-retry-btn"]').trigger("click");
     await flushPromises();

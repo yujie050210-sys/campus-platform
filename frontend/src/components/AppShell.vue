@@ -3,7 +3,8 @@
  * R10 壳层（Golf 终裁：208px 分组文字侧栏 + 64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列 + 边缘静态 mesh）：
  * - 边缘 mesh 挂载在 .shell-mesh 可见层（fixed，位于内容下方）
  * - 默认页面内容与顶栏对齐 1120px，宽页（课表/阅读/助手/治理/质量）按可用宽度展开
- * - 动效遵循 Golf 终裁：m-page 140ms 淡入，自动循环 = 0，顶栏玻璃仅一层并在关闭透明效果时自动退化为实底
+ * - 动效遵循 Golf 裁决：m-page 140ms 淡入；唯一自动循环是 Today 主卡的 Aurora 光带（可暂停）；
+ *   顶栏玻璃在关闭透明效果时自动退化为实底
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -68,6 +69,8 @@ const pageTransition = computed(() => (FLAT_ROUTES.has(String(route.name)) ? "m-
 const pageLeaving = ref(false);
 
 const isImmersive = computed(() => Boolean(route.meta.immersive));
+/** 今日页把二级导航放进页面头同行右端（Golf §3.1），壳层不再重复渲染。 */
+const isTodayRoute = computed(() => route.name === "today");
 const isWideRoute = computed(() => WIDE_ROUTES.has(String(route.name || "")));
 const canRenderWorkspaceView = computed(
   () => Boolean(auth.user) || Boolean(route.meta.public) || Boolean(route.meta.systemOffline),
@@ -471,7 +474,7 @@ onMounted(async () => {
             <button
               v-if="auth.canDemoReset"
               type="button"
-              class="btn btn-secondary btn-sm nav-demo-reset"
+              class="btn btn-quiet btn-sm nav-demo-reset"
               :disabled="resettingDemo"
               data-testid="demo-reset-btn"
               @click="handleResetDemo"
@@ -495,6 +498,7 @@ onMounted(async () => {
               <kbd class="topbar-search-pill__kbd">⌘K</kbd>
             </button>
 
+            <div class="topbar-icon-group">
             <NotificationBell />
 
             <button
@@ -520,6 +524,7 @@ onMounted(async () => {
             >
               <span class="mini-av">{{ userInitial }}</span>
             </button>
+            </div>
           </div>
         </div>
       </header>
@@ -546,7 +551,7 @@ onMounted(async () => {
           </div>
 
           <template v-if="canRenderWorkspaceView">
-            <WorkspaceSubnav />
+            <WorkspaceSubnav v-if="!isTodayRoute" />
             <RouterView v-slot="{ Component }">
               <Transition
                 :name="pageTransition"

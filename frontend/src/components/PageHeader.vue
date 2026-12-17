@@ -32,8 +32,11 @@ const isEmbedded = computed(() =>
 <template>
   <header class="page-head" :class="{ 'page-head--embedded': isEmbedded }">
     <div class="page-head__body">
-      <h2 v-if="isEmbedded" class="page-head__section-title">{{ title }}</h2>
-      <h1 v-else class="page-head__title" data-page-title tabindex="-1">{{ title }}</h1>
+      <div class="page-head__title-row">
+        <h2 v-if="isEmbedded" class="page-head__section-title">{{ title }}</h2>
+        <h1 v-else class="page-head__title" data-page-title tabindex="-1">{{ title }}</h1>
+        <slot name="title-extra" />
+      </div>
       <p v-if="eyebrow || subtitle" class="page-head__meta">
         <span v-if="eyebrow" class="page-head__eyebrow">{{ eyebrow }}</span>
         <span v-if="eyebrow && subtitle" class="page-head__sep" aria-hidden="true">·</span>

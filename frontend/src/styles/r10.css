@@ -1,0 +1,411 @@
+/* R10 质感层 · Golf 2026-12-17 裁决（tmp/redo/golf-r10-quality.md §5.1 / §5.2 / §7.2）
+   - 液态玻璃面板：.r10-scene > .r10-light（底景弧带）+ .r10-glass > .r10-grain + .r10-content
+   - 计时玻璃片 + 刻度环：.r10-timer > .r10-ring--back / .r10-glass.r10-timer__piece / .r10-ring--front
+   - 今日主卡局部 Aurora：.today-hero-tile > .r10-aurora（唯一自动循环，14s 往返）
+   - 主卡亮色面与前景：.today-hero-tile.r10-bright（Golf §6，--feature-ink #082c27，去掉整面压暗层）
+   - 打卡成功 BorderBeam：.r10-beam > .r10-beam__spin（650ms 一次）；CardSpotlight：.r10-spotlight（≤ .22）
+   - 颜色全部取自 tokens.css 的 --pane-*；data-transparency="off" → 实底 + 清楚边界；
+     data-motion="off" / prefers-reduced-motion → 循环与过渡全停（motion.css 的 !important 兜底） */
+
+/* ================= 1. 液态玻璃面板（Golf §5.2） ================= */
+.r10-scene {
+  position: relative;
+  isolation: isolate;
+}
+
+.r10-scene > .r10-glass {
+  height: 100%;
+}
+
+.r10-light {
+  position: absolute;
+  inset: -8px -10px 0 -8px;
+  pointer-events: none;
+  border-radius: 32px;
+  background:
+    /* 右下弧带：从卡右侧露出一小段 */
+    radial-gradient(ellipse 64% 88% at 93% 88%,
+      transparent 56%, #5e8effaa 57%, #56e6e799 69%, transparent 70%),
+    /* 左上弧带：边缘清楚，从卡外 8px 穿入卡内 */
+    radial-gradient(ellipse 30% 34% at 6% 4%,
+      transparent 60%, #56e6e7cc 61%, #5e8eff99 70%, transparent 71%),
+    /* 左上柔光 */
+    radial-gradient(ellipse 48% 75% at 14% 9%,
+      #70f1ddaa, #88bcff66 52%, transparent 74%);
+}
+
+.r10-glass {
+  position: relative;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  color: var(--pane-ink);
+  background: var(--pane-solid);
+  box-shadow: 0 3px 6px -3px var(--pane-shade),
+              0 18px 42px -20px var(--pane-shade);
+}
+
+.r10-content {
+  position: relative;
+  z-index: 1;
+}
+
+.r10-readable {
+  color: var(--pane-ink);
+  background: var(--pane-safe);
+  border-radius: 12px;
+  padding: 4px 8px;
+}
+
+.r10-grain,
+.r10-glass::before,
+.r10-glass::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root:not([data-transparency="off"]) .r10-glass {
+    border-color: var(--pane-glint);
+    background:
+      linear-gradient(147deg, var(--pane-glint), transparent 32%),
+      var(--pane-base);
+    -webkit-backdrop-filter: blur(var(--pane-blur)) saturate(165%);
+    backdrop-filter: blur(var(--pane-blur)) saturate(165%);
+    box-shadow:
+      inset 0 1px 1px var(--pane-glint),
+      inset 0 -2px 4px var(--pane-shade),
+      0 3px 6px -3px var(--pane-shade),
+      0 18px 42px -20px var(--pane-shade);
+  }
+
+  @supports (mask-composite: exclude) {
+    /* 1px 渐变描边：左上亮、右下青蓝 */
+    :root:not([data-transparency="off"]) .r10-glass::before {
+      content: "";
+      padding: 1px;
+      background: linear-gradient(142deg,
+        rgb(255 255 255 / var(--pane-rim)), #ffffff16 43%,
+        #ffffff09 64%, #b5f8ff9c);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+    }
+
+    /* 内圈 6px 错位亮线：把底景弧线错开约 3px，模拟截面弯折 */
+    :root:not([data-transparency="off"]) .r10-glass::after {
+      content: "";
+      inset: 2px;
+      padding: 6px;
+      background: radial-gradient(ellipse 64% 88% at 93% 88%,
+        transparent 54%, #cbffffa6 57%, #4d9dff44 66%, transparent 70%);
+      background-position: -3px -2px;
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+    }
+  }
+
+  :root:not([data-transparency="off"]) .r10-grain {
+    opacity: var(--grain-alpha);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
+
+:root[data-transparency="off"] .r10-light,
+:root[data-transparency="off"] .r10-grain {
+  display: none;
+}
+
+:root[data-transparency="off"] .r10-readable {
+  background: var(--pane-solid);
+}
+
+/* ================= 2. 计时玻璃片 + 刻度环（Golf §5.1） ================= */
+/* 环：倾斜约 -16° 的椭圆，外径 200px，厚约 20px，顶边浅黄、右下青绿收暗，底部 4px 接触阴影。
+   环心比计时片中心偏右 37px、偏上 6px：后半圈（--back）在片后，从片的右上方露出；
+   前半圈（--front）在片前，只压住片右下底角约 6px。文字在片内保持水平。
+   容器比片宽，让环的右端落在主卡内边距里而不被裁掉。 */
+.r10-timer {
+  --r10-ring-size: 200px;
+  --r10-ring-w: 20px;
+  --r10-ring-x: 37px;
+  --r10-ring-y: -6px;
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 212px;
+  min-height: 132px;
+  color: var(--pane-ink);
+}
+
+.r10-timer__piece {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 156px;
+  min-height: 100px;
+  padding: 10px 14px;
+  border-radius: 20px;
+}
+
+.r10-timer__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.r10-ring {
+  position: absolute;
+  left: calc(50% + var(--r10-ring-x));
+  top: calc(50% + var(--r10-ring-y));
+  width: var(--r10-ring-size);
+  height: var(--r10-ring-size);
+  margin: calc(var(--r10-ring-size) / -2) 0 0 calc(var(--r10-ring-size) / -2);
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    /* 装饰刻度：每 6° 一格，只落在环体内 */
+    repeating-conic-gradient(from 0deg, rgb(8 44 39 / 0.5) 0 1.2deg, transparent 1.2deg 6deg),
+    /* 环体：顶边浅黄 → 右下青绿收暗 */
+    conic-gradient(from -20deg,
+      #fff7a8 0deg, #c8f642 60deg, #28da97 120deg, #0b8f78 150deg,
+      #19bf92 200deg, #c8f642 300deg, #fff7a8 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--r10-ring-w)), #000 calc(100% - var(--r10-ring-w) + 1px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--r10-ring-w)), #000 calc(100% - var(--r10-ring-w) + 1px));
+  filter: drop-shadow(0 4px 0 rgb(4 60 52 / 0.35));
+  transform: rotate(-16deg) scaleY(0.62);
+}
+
+/* 环体内外缘各 1.5px 深色边：亮卡底上也能看清环的轮廓 */
+.r10-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgb(4 60 52 / 0.55);
+  -webkit-mask: radial-gradient(farthest-side,
+    transparent calc(100% - var(--r10-ring-w) + 1px), #000 calc(100% - var(--r10-ring-w) + 1px),
+    #000 calc(100% - var(--r10-ring-w) + 2.5px), transparent calc(100% - var(--r10-ring-w) + 2.5px)),
+    radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2.5px), #000 calc(100% - 0.5px), transparent calc(100% - 0.5px));
+  mask: radial-gradient(farthest-side,
+    transparent calc(100% - var(--r10-ring-w) + 1px), #000 calc(100% - var(--r10-ring-w) + 1px),
+    #000 calc(100% - var(--r10-ring-w) + 2.5px), transparent calc(100% - var(--r10-ring-w) + 2.5px)),
+    radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2.5px), #000 calc(100% - 0.5px), transparent calc(100% - 0.5px));
+}
+
+.r10-ring--back {
+  z-index: 0;
+  clip-path: inset(0 0 50% 0);
+}
+
+.r10-ring--front {
+  z-index: 2;
+  clip-path: inset(50% 0 0 0);
+}
+
+.r10-timer__label {
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--pane-ink) 74%, transparent);
+}
+
+.r10-timer__clock {
+  font-family: var(--font-num);
+  font-size: 30px;
+  font-weight: var(--fw-bold);
+  line-height: 1.1;
+  letter-spacing: var(--track-tight);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: var(--num-features);
+}
+
+.r10-timer__state {
+  font-size: 12px;
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+
+/* 真实剩余进度（与装饰刻度分层）：只在有会话时出现 */
+.r10-timer__progress {
+  position: relative;
+  display: block;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--pane-ink) 14%, transparent);
+  overflow: hidden;
+}
+
+.r10-timer__progress > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  transform-origin: left center;
+}
+
+@media (max-width: 640px) {
+  .r10-timer {
+    --r10-ring-size: 112px;
+    --r10-ring-w: 11px;
+    --r10-ring-x: 20px;
+    --r10-ring-y: 2px;
+    width: 118px;
+    min-height: 76px;
+  }
+
+  .r10-timer__piece {
+    width: 96px;
+    min-height: 64px;
+    padding: 6px 8px;
+    border-radius: 14px;
+  }
+
+  .r10-timer__label,
+  .r10-timer__state {
+    font-size: 11px;
+  }
+
+  .r10-timer__clock {
+    font-size: 20px;
+  }
+}
+
+/* ================= 3. 今日主卡局部 Aurora（Golf §7.2） ================= */
+/* 停掉旧的 26 / 32s 全局光团循环与 72px 实时滤镜，只保留主卡右半侧一条光带。 */
+.shell-mesh::before,
+.shell-mesh::after {
+  content: none;
+}
+
+.today-hero-tile > .r10-aurora {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  right: 3%;
+  top: 5%;
+  width: min(45%, 320px);
+  height: 84%;
+  background:
+    radial-gradient(ellipse 40% 64% at 58% 48%,
+      #ffffccf2, #edff788f 52%, transparent 80%),
+    radial-gradient(ellipse 52% 42% at 33% 68%,
+      #5bffdb99, transparent 80%);
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .today-hero-tile > .r10-aurora {
+    animation: r10-aurora 14s linear infinite alternate;
+    animation-play-state: var(--aurora-state, running);
+  }
+}
+
+@keyframes r10-aurora {
+  from {
+    transform: translate3d(-36px, 12px, 0);
+  }
+  to {
+    transform: translate3d(36px, -12px, 0);
+  }
+}
+
+/* ================= 4. 主卡亮色面（Golf §6） ================= */
+.feature-tile.r10-bright {
+  --feature-ink: #101322;
+  --feature-scrim: none;
+  color: var(--feature-ink);
+}
+
+.today-hero-tile.r10-bright {
+  --feature-ink: #082c27;
+  background:
+    radial-gradient(ellipse 42% 77% at 79% 18%, var(--lime-bloom), transparent 86%),
+    radial-gradient(ellipse 42% 68% at 98% 93%, #0dcdaab3, transparent 78%),
+    var(--grad-lime);
+  box-shadow: inset 0 1px 0 #ffffff99, 0 15px 34px -20px #04896980;
+}
+
+.r10-bright .hero-bar {
+  background: rgb(8 44 39 / 0.16);
+}
+
+.r10-bright .hero-bar__fill {
+  background: currentColor;
+}
+
+/* ================= 5. CardSpotlight（Golf §7.1） ================= */
+/* 144px 独立小层，透明度上限 .22；位置由 TodayPage 用 rAF 写 transform。 */
+.today-hero-tile > .r10-spotlight {
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  top: 0;
+  width: 144px;
+  height: 144px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle closest-side, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 100%);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.today-hero-tile > .r10-spotlight.is-on {
+  opacity: 0.22;
+}
+
+/* ================= 6. BorderBeam（Golf §7.1） ================= */
+/* 外层把旋转的 conic 光束裁成 2px 圆角描边；只在真实成功后挂载一次。
+   不支持 mask-composite 的浏览器直接不显示，避免整块渐变盖住按钮。 */
+.r10-beam {
+  display: none;
+}
+
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .r10-beam {
+    display: block;
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+
+  .r10-beam__spin {
+    position: absolute;
+    inset: -60%;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg 250deg,
+      var(--beam-2) 300deg,
+      var(--beam-1) 335deg,
+      #ffffff 350deg,
+      transparent 360deg
+    );
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .r10-beam__spin {
+    animation: r10-beam 650ms linear 1 both;
+  }
+}
+
+@keyframes r10-beam {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

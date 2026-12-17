@@ -238,7 +238,10 @@ describe("preferences store, dynamic week calculation & 150-min weekly target", 
       expect(todayComp.text()).toContain("目标 2.5 小时");
     });
 
-    expect(hostWrap.text()).toContain("未设周次");
+    // 「未设周次」只出现在顶栏一次；本周目标在主卡内（原 rail-focus-card），150 分钟目标不变
+    expect(hostWrap.find(".topbar-week").text()).toBe("未设周次");
+    expect(hostWrap.findAll(".topbar-week")).toHaveLength(1);
+    expect(hostWrap.findComponent(TodayPage).find(".topbar-week").exists()).toBe(false);
     expect(hostWrap.text()).toContain("本周专注目标");
     expect(hostWrap.text()).toContain("/ 150 分钟");
     expect(hostWrap.findComponent(TodayPage).text()).not.toContain("目标 9 小时");

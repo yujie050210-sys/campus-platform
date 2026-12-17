@@ -1,7 +1,8 @@
-/* 壳层与共享组件 · R10（Golf 终裁：208px 分组文字侧栏 + 64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列 + 边缘静态 mesh）
+/* 壳层与共享组件 · R10（Golf 2026-12-17 裁决：208px 分组文字侧栏 + 64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列 + 边缘静态 mesh）
    - 边缘 mesh 落在 .shell-mesh 可见层（fixed，位于内容下方，不被 .shell 实底遮住）
-   - 玻璃仅用于顶栏（--glass-bg-strong，data-transparency="off" 自动退化为实底）
-   - 自动循环 = 0，动效时长严格 0 / 90 / 140 / 200ms */
+   - 玻璃：顶栏 + Today 的计时片与周趋势面板（r10.css），data-transparency="off" 自动退化为实底；
+     桌面实时滤镜 ≤3、窄屏 ≤2（窄屏顶栏转实底，优先计时片和周趋势）
+   - 唯一自动循环是 Today 主卡的 Aurora 光带（r10.css，可暂停）；交互时长严格 0 / 90 / 140 / 200ms */
 
 /* ================= 双栏应用壳 + 边缘静态 mesh ================= */
 .shell {
@@ -20,49 +21,6 @@
   overflow: hidden;
   background-image: var(--mesh-image);
   opacity: var(--mesh-opacity);
-}
-
-/* 缓慢漂移的彩色光雾（液态玻璃底） */
-.shell-mesh::before,
-.shell-mesh::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(72px);
-  opacity: var(--blob-opacity);
-  animation: aurora-drift 26s ease-in-out infinite alternate;
-}
-.shell-mesh::before {
-  width: 520px;
-  height: 520px;
-  left: -8%;
-  top: -14%;
-  background: radial-gradient(circle at 40% 40%, var(--blob-1), transparent 70%);
-}
-.shell-mesh::after {
-  width: 480px;
-  height: 480px;
-  right: -8%;
-  top: 26%;
-  background: radial-gradient(circle at 50% 50%, var(--blob-2), transparent 70%);
-  animation-duration: 32s;
-  animation-direction: alternate-reverse;
-}
-@keyframes aurora-drift {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(46px, 34px, 0) scale(1.08); }
-  100% { transform: translate3d(-22px, 12px, 0) scale(1.04); }
-}
-html[data-motion="off"] .shell-mesh::before,
-html[data-motion="off"] .shell-mesh::after {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shell-mesh::before,
-  .shell-mesh::after {
-    animation: none;
-  }
 }
 
 .shell--immersive {
@@ -343,11 +301,13 @@ html[data-motion="off"] .shell-mesh::after {
   flex: none;
 }
 
-/* 顶栏搜索 pill */
+/* 顶栏搜索 pill（桌面宽 232px，在 200–260px 内） */
 .topbar-search-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  width: 232px;
   height: var(--control-h);
   padding: 0 10px 0 12px;
   border-radius: var(--r-pill);
@@ -396,10 +356,46 @@ html[data-motion="off"] .shell-mesh::after {
     border-color var(--dur-fast) var(--ease-standard);
 }
 
+/* 桌面隐藏侧栏抽屉的两个开关（通用 .nav-icon-btn 的 inline-grid 在后面，必须在这里之后覆盖） */
+.nav-icon-btn:is(.sidebar-open-btn, .sidebar-close-btn) {
+  display: none;
+}
+
+/* 图标组：通知 / 主题 / 画像聚成一块浅底，组内按钮不再各画深边圆圈 */
+.topbar-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--control-h);
+  padding: 0 2px;
+  border-radius: var(--r-pill);
+  background: var(--card-2);
+  border: 1px solid var(--line);
+}
+
+.topbar-icon-group .icon-pill,
+.topbar-icon-group .nav-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.topbar-icon-group .notif-bell__badge {
+  box-shadow: 0 0 0 2px var(--card-2);
+}
+
 .nav-profile-btn {
   background: var(--btn);
   border-color: var(--btn);
   color: var(--btn-ink);
+}
+
+.topbar-icon-group .nav-profile-btn {
+  background: var(--btn);
+  border-color: var(--btn);
 }
 
 .nav-demo-reset {
@@ -514,6 +510,18 @@ html[data-motion="off"] .shell-mesh::after {
 .page-head__body {
   min-width: 0;
   flex: 1 1 280px;
+}
+
+.page-head__title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* 页面头里的二级导航与标题同行，不再另占一行 */
+.page-head__actions .workspace-subnav {
+  margin-bottom: 0;
 }
 
 .page-head__title {
@@ -1002,6 +1010,11 @@ html[data-motion="off"] .shell-mesh::after {
     color: var(--ink);
   }
 
+  .topbar-icon-group .icon-pill:hover,
+  .topbar-icon-group .nav-icon-btn:hover:not(.nav-profile-btn) {
+    border-color: transparent;
+  }
+
   .nav-profile-btn:hover {
     opacity: 0.88;
   }
@@ -1036,9 +1049,15 @@ html[data-motion="off"] .shell-mesh::after {
 
 /* ================= 响应式（≤860px 侧栏折叠为抽屉；≤640px 紧凑顶栏） ================= */
 @media (max-width: 860px) {
-  .sidebar-open-btn,
-  .sidebar-close-btn {
+  .nav-icon-btn:is(.sidebar-open-btn, .sidebar-close-btn) {
     display: inline-grid;
+  }
+
+  /* 窄屏实时滤镜上限 2：顶栏转实底，优先计时片和周趋势 */
+  .app-topbar {
+    background: var(--card);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   .app-sidebar {
@@ -1080,6 +1099,7 @@ html[data-motion="off"] .shell-mesh::after {
 
   .topbar-search-pill {
     width: var(--control-h);
+    flex: none;
     padding: 0;
     justify-content: center;
   }

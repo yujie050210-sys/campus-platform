@@ -8,6 +8,7 @@ import "./styles/base.css";
 import "./styles/v4.css";
 import "./styles/v3.css";
 import "./styles/motion.css";
+import "./styles/r10.css";
 import "./styles/element.css";
 import App from "./App.vue";
 import { router } from "./router";
@@ -47,7 +48,8 @@ if (localStorage.getItem("motion") === "off") {
   document.documentElement.dataset.motion = "off";
 }
 
-// 「关闭透明效果」：R10 顶栏为全站唯一 backdrop-filter 玻璃层；置为 off 后关闭磨砂并退化为实底（tokens.css / v4.css）。
+// 「关闭透明效果」：置为 off 后顶栏与 Today 的玻璃面板（计时片、周趋势）关闭 backdrop-filter 并退化为实底
+// （tokens.css / v4.css / r10.css）。主卡亮色与静态立体几何不受影响。
 if (localStorage.getItem("transparency") === "off") {
   document.documentElement.dataset.transparency = "off";
 }

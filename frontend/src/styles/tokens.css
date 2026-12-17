@@ -1,8 +1,8 @@
-/* 设计令牌 · R10（按 Golf 终裁修正 Charlie §3.1）
+/* 设计令牌 · R10（Golf 2026-12-17 质感裁决：tmp/redo/golf-r10-quality.md §5–§7）
    - 公共值与亮色默认只放 :root；暗色由 :root[data-theme="dark"] 覆盖颜色/玻璃/投影
    - 移动断点（≤640px）、紧凑密度与桌面标题栏规则置后，避免被亮色选择器压住
    - 保留 R9 全部旧变量名兼容；删除 --ink-4 自环；修正 --line-strong / --tile-ink3 / --feature-*
-   - 动效时间表沿用 Golf R7：0 / 90 / 140 / 200ms + 三条曲线，无自动循环 */
+   - 动效时间表沿用 Golf R7：0 / 90 / 140 / 200ms + 三条曲线；唯一循环是 Today 主卡局部 Aurora 光带（r10.css） */
 
 :root {
   /* ---------- 1. 排版 ---------- */
@@ -110,23 +110,43 @@
   --blob-blur: 96px;
   --grain-opacity: 0.03;
 
-  /* 玻璃（仅顶栏 / 浮层 / 最多 1 个悬浮信息片；同时可见滤镜层 ≤ 3） */
+  /* 玻璃：顶栏 14px blur / 140% saturate / 白 .78（Golf §5.1）；面板玻璃用 --pane-* */
   --glass-bg: rgba(255, 255, 255, 0.74);
-  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-bg-strong: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(255, 255, 255, 0.7);
   --glass-edge: rgba(16, 24, 40, 0.07);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --glass-blur: 18px;
+  --glass-blur: 14px;
+  --glass-saturate: 140%;
+
+  /* 液态玻璃面板（计时片 / 周趋势，Golf §5.2） */
+  --pane-solid: #f8fbff;
+  --pane-base: rgb(255 255 255 / 0.42);
+  --pane-ink: #101322;
+  --pane-safe: rgb(255 255 255 / 0.6);
+  --pane-blur: 18px;
+  --pane-rim: 0.92;
+  --pane-shade: rgb(37 59 102 / 0.18);
+  --pane-glint: rgb(255 255 255 / 0.5);
+  --grain-alpha: 0.028;
+  --beam-1: #26bdff;
+  --beam-2: #4f63e0;
 
   /* ---------- 5. 渐变、饱和卡与高亮 ---------- */
-  --grad-lime: linear-gradient(135deg, #6ee7a0 0%, #22c55e 46%, #0e9f5b 100%);
-  --grad-sunset: linear-gradient(135deg, #ffb65c 0%, #ff7a4d 50%, #f43f7f 100%);
-  --grad-violet: linear-gradient(135deg, #b38bfa 0%, #8b5cf6 48%, #d946ef 100%);
-  --grad-aqua: linear-gradient(135deg, #5ad7f0 0%, #2dd4bf 50%, #3b82f6 100%);
+  /* 四组亮色渐变（Golf §6：色标位置固定，深色前景 #082c27 / #101322） */
+  --grad-lime: linear-gradient(58deg, #28da97 0%, #7ded55 38%, #c8f642 72%, #fff48d 100%);
+  --grad-sunset: linear-gradient(147deg, #ffe48a 0%, #ff9b4d 32%, #ff627e 67%, #ff48bc 100%);
+  --grad-violet: linear-gradient(124deg, #e6b6ff 0%, #aa82ff 33%, #847bff 66%, #4ea5ff 100%);
+  --grad-aqua: linear-gradient(112deg, #a0fff1 0%, #22dfdd 36%, #26bdff 68%, #4583ff 100%);
+  --lime-bloom: rgb(253 255 167 / 0.76);
+  --sunset-bloom: rgb(255 231 107 / 0.5);
+  --violet-bloom: rgb(237 218 255 / 0.53);
+  --aqua-bloom: rgb(178 255 244 / 0.67);
   --lime-glow: #d7f45a;
   --sunset-glow: #ffb35c;
   --violet-glow: #e879f9;
   --aqua-glow: #5ad7f0;
+  --r10-lime-shadow: 0 15px 34px -20px rgb(4 137 105 / 0.5);
 
   /* 粉彩渐变（浅底深字） */
   --grad-soft-lime: linear-gradient(135deg, #eaf9d4 0%, #cff3e0 100%);
@@ -223,6 +243,7 @@
   --shadow: var(--shadow-sm);
   --shadow-hover: var(--shadow-md);
   --shadow-tile-lime: 0 18px 40px -18px rgba(12, 122, 69, 0.55);
+  --r10-lime-shadow: 0 15px 34px -20px rgb(4 137 105 / 0.5);
   --shadow-tile-sunset: 0 18px 40px -18px rgba(196, 70, 31, 0.5);
   --shadow-tile-violet: 0 18px 40px -18px rgba(107, 69, 216, 0.5);
   --shadow-tile-aqua: 0 18px 40px -18px rgba(14, 120, 181, 0.5);
@@ -382,18 +403,40 @@
   --blob-blur: 110px;
   --grain-opacity: 0.045;
 
-  --glass-bg: rgba(20, 24, 39, 0.68);
-  --glass-bg-strong: rgba(20, 24, 39, 0.86);
+  --glass-bg: rgba(17, 26, 49, 0.7);
+  --glass-bg-strong: rgba(17, 26, 49, 0.8);
   --glass-border: rgba(255, 255, 255, 0.1);
   --glass-edge: rgba(255, 255, 255, 0.07);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --glass-blur: 20px;
+  --glass-blur: 14px;
+
+  --pane-solid: #141c30;
+  --pane-base: rgb(17 26 49 / 0.5);
+  --pane-ink: #f7faff;
+  --pane-safe: rgb(17 26 49 / 0.7);
+  --pane-blur: 20px;
+  --pane-rim: 0.52;
+  --pane-shade: rgb(0 6 24 / 0.44);
+  --pane-glint: rgb(224 245 255 / 0.19);
+  --grain-alpha: 0.038;
+  --beam-1: #a0fff1;
+  --beam-2: #60a5fa;
 
   --grad-soft-lime: linear-gradient(135deg, #16261f 0%, #1b3a2c 100%);
   --grad-soft-violet: linear-gradient(135deg, #1e1b35 0%, #2a1b2e 100%);
   --grad-soft-sunset: linear-gradient(135deg, #2e2118 0%, #2f1a24 100%);
   --grad-soft-aqua: linear-gradient(135deg, #152438 0%, #1b2540 100%);
   --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.18) 100%);
+
+  --grad-lime: linear-gradient(58deg, #19bf92 0%, #6cde4e 38%, #b4ec39 72%, #e7f879 100%);
+  --grad-sunset: linear-gradient(147deg, #ffd778 0%, #ff903d 32%, #ff5874 67%, #f845ae 100%);
+  --grad-violet: linear-gradient(124deg, #ce9cff 0%, #a883ff 33%, #827aff 66%, #4095ff 100%);
+  --grad-aqua: linear-gradient(112deg, #75ede6 0%, #1ad5d8 36%, #1fb3ed 68%, #4282fa 100%);
+  --lime-bloom: rgb(246 255 145 / 0.54);
+  --sunset-bloom: rgb(255 215 120 / 0.4);
+  --violet-bloom: rgb(237 218 255 / 0.42);
+  --aqua-bloom: rgb(178 255 244 / 0.5);
+  --r10-lime-shadow: 0 15px 34px -20px rgb(4 137 105 / 0.3);
 
   --hi: #e3f548;
   --hi-deep: #d2e636;
@@ -471,7 +514,7 @@
     --fs-display: 32px;
     --fs-kpi-xl: 30px;
     --fs-kpi: 26px;
-    --fs-h1: 22px;
+    --fs-h1: 24px;
     --space-section: 24px;
   }
 }

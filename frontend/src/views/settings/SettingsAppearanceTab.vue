@@ -227,7 +227,7 @@ async function persistAppearance(patch: {
       </label>
       <label class="checkline">
         <input type="checkbox" :checked="transparencyOff" @change="toggleTransparency" />
-        关闭透明效果（当前界面全部为实底，此开关仅保留兼容，不改变外观；写入本机偏好）
+        关闭透明效果，顶栏和玻璃面板改用实色背景（写入本机偏好）
       </label>
     </section>
 
