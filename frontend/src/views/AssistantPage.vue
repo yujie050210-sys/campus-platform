@@ -1673,6 +1673,9 @@ onMounted(async () => {
           </div>
 
           <div v-else class="messages">
+            <h1 v-if="messages.length || loading" class="sr-only" data-page-title tabindex="-1">
+              {{ currentConversation?.title || "助手" }}
+            </h1>
             <div v-if="!messages.length && !loading" class="welcome">
               <p class="eyebrow">{{ scope === "campus" ? "校园公开知识" : "我的学习资料" }}</p>
               <h1 class="display-md" data-page-title>
@@ -2231,17 +2234,17 @@ onMounted(async () => {
 
 <style scoped>
 .assistant {
-  height: 100%;
-  min-height: 0;
-  padding: 0 20px 16px;
+  height: calc(100vh - 130px);
+  min-height: 540px;
+  padding: 24px 0 0;
 }
 
 .assistant__inner {
-  max-width: 1440px;
+  width: 100%;
   margin: 0 auto;
   height: 100%;
   display: flex;
-  gap: 16px;
+  gap: 20px;
 }
 
 /* ---------- 会话侧栏：凹槽面（--well），选中项用强调浅底 + 强调内描边 ---------- */
@@ -2292,8 +2295,8 @@ onMounted(async () => {
 }
 
 .conv-item.active {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 
 .conv-main {

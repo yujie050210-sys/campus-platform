@@ -1050,10 +1050,10 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px;
-  border-radius: var(--r-lg);
+  padding: 18px;
+  border-radius: 16px;
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--line);
 }
 
 .wiki-ws__toolbar {

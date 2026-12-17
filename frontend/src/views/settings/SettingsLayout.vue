@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, provide, watch } from "vue";
 import type { Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -12,7 +12,7 @@ import {
   Target,
   UserCircle2,
 } from "lucide-vue-next";
-import PageHeader from "../../components/PageHeader.vue";
+import PageHeader, { PAGE_HEADER_EMBEDDED } from "../../components/PageHeader.vue";
 import SettingsProfileTab from "./SettingsProfileTab.vue";
 import SettingsTermTab from "./SettingsTermTab.vue";
 import SettingsStudyTab from "./SettingsStudyTab.vue";
@@ -53,6 +53,7 @@ const ALL_TABS: SettingsTabDef[] = [
 
 const route = useRoute();
 const router = useRouter();
+provide(PAGE_HEADER_EMBEDDED, true);
 
 const visibleTabs = computed(() => ALL_TABS);
 
@@ -82,8 +83,10 @@ watch(
   <div class="page">
     <div class="container">
       <PageHeader
+        eyebrow="工作区偏好"
         title="设置"
         subtitle="管理本地画像、学期与学习偏好、模型接入、同步缓存及隐私数据。"
+        :embedded="false"
       />
 
       <div class="settings-shell">

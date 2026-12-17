@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, provide, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Upload,
 } from "lucide-vue-next";
-import PageHeader from "../../components/PageHeader.vue";
+import PageHeader, { PAGE_HEADER_EMBEDDED } from "../../components/PageHeader.vue";
 import EmptyState from "../../components/EmptyState.vue";
 import StatusTag from "../../components/StatusTag.vue";
 import TasksPage from "../admin/TasksPage.vue";
@@ -26,6 +26,7 @@ const VALID_SECTIONS = new Set<GovernSection>(["documents", "tasks", "rules", "m
 
 const route = useRoute();
 const router = useRouter();
+provide(PAGE_HEADER_EMBEDDED, true);
 
 function resolveSection(): GovernSection {
   const raw = Array.isArray(route.query.section) ? route.query.section[0] : route.query.section;
@@ -436,8 +437,10 @@ onMounted(async () => {
   <div class="page" data-testid="library-govern-page">
     <div class="container">
       <PageHeader
+        eyebrow="知识库"
         title="知识库 · 治理"
         subtitle="在同一工作区完成文档上传、构建、版本审核、发布/替代/撤回/重试，以及构建任务、学业规则与问答排障。"
+        :embedded="false"
       >
         <template #actions>
           <button

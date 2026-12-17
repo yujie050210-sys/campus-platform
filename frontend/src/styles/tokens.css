@@ -15,12 +15,12 @@
   /* 数字：等宽栈 + tabular-nums，时间 / 成绩 / 数量 / 倒计时同位换值 */
   --num: var(--font-mono);
 
-  /* ---- 圆角（Magpie：卡 14–16、代码块 12、小按钮 8） ---- */
+  /* ---- 圆角（Magpie：卡 14–16、代码块 12、按钮 8） ---- */
   --r-shell: 16px;
   --r-xl: 16px;
   --r-lg: 16px;
   --r-md: 14px;
-  --r-sm: 10px;
+  --r-sm: 8px;
   --r-pill: 999px;
 
   /* 课程 / 分类 8 色：只用于「哪一门课」的识别（色条 + 浅底），不参与界面主色 */
@@ -124,10 +124,10 @@
   --space-lg: 20px;
   --space-xl: 28px;
   --space-xxl: 40px;
-  --space-section: 56px;
-  --nav-height: 44px;
-  --subnav-height: 52px;
-  --content-max: 1280px;
+  --space-section: 48px;
+  --nav-height: 60px;
+  --subnav-height: 44px;
+  --content-max: 1080px;
   --reading-max: 768px;
   --desktop-titlebar-h: 0px;
 

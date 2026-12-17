@@ -391,7 +391,7 @@ watch(
 
       <template v-else-if="doc">
         <header class="reader__head">
-          <h1>{{ doc.title }}</h1>
+          <h1 data-page-title tabindex="-1">{{ doc.title }}</h1>
           <div class="reader__meta">
             <CiteChip :text="versionLabel" />
             <span class="reader__category">{{ doc.category }}</span>
@@ -670,11 +670,12 @@ watch(
 
 .reader__head h1 {
   font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
+  font-size: clamp(26px, 3.4vw, 36px);
+  font-weight: 680;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   color: var(--ink);
+  outline: none;
 }
 
 .reader__meta {
@@ -739,7 +740,7 @@ watch(
   background: var(--card-solid);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+  border: 1px solid var(--line);
 }
 
 .reader__tab:disabled {
@@ -801,17 +802,17 @@ watch(
 /* ---- 阅读区：目录侧栏 + 实底正文卡 ---- */
 .reader__toc {
   position: sticky;
-  top: 0;
-  max-height: calc(100vh - var(--nav-height) - var(--subnav-height) - 96px);
+  top: 76px;
+  max-height: calc(100vh - var(--nav-height) - 48px);
   overflow-y: auto;
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px;
-  border-radius: var(--r-md);
+  padding: 12px;
+  border-radius: 14px;
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--line);
 }
 
 .reader__toc-title {
@@ -844,10 +845,10 @@ watch(
 .reader__body {
   min-width: 0;
   max-width: var(--reading-max);
-  padding: 26px 34px 30px;
-  border-radius: var(--r-lg);
+  padding: 28px 34px 32px;
+  border-radius: 16px;
   background: var(--card-solid);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--line);
 }
 
 .reader__section {

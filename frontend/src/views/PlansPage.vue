@@ -285,6 +285,7 @@ onMounted(load);
   <div class="page">
     <div class="container">
       <PageHeader
+        eyebrow="学习规划"
         title="学习计划"
         subtitle="一个计划包含多条任务，任务落在具体日期上。今日任务就是这张表的当天视图。"
       >
@@ -315,7 +316,7 @@ onMounted(load);
           <article
             v-for="(plan, index) in plans"
             :key="plan.id"
-            class="plan-card ticket"
+            class="plan-card"
             @click="router.push(planRouteTarget(plan))"
           >
             <header class="row-between">
@@ -436,17 +437,18 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 18px 20px;
-  border-radius: var(--r-lg);
+  padding: 22px 24px;
+  border-radius: 16px;
   background: var(--card);
-  border: 1px solid var(--card-edge);
+  border: 1px solid var(--line);
   cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
 
 .plan-card:hover {
-  box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--card-line);
+  border-color: var(--ink-3);
 }
 }
 

@@ -535,23 +535,24 @@ onMounted(() => load(true));
 .plan-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 24px;
+  padding: 20px 0 12px;
   flex-wrap: wrap;
 }
 
 .eyebrow {
-  font-size: 11.5px;
-  letter-spacing: 0.1em;
+  font-size: 13px;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink-3);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .plan-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -564,20 +565,21 @@ onMounted(() => load(true));
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-  color: var(--accent-deep);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
   font-family: var(--num);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 
 h1 {
   font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: clamp(28px, 3.6vw, 38px);
+  font-weight: 680;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--ink);
 }

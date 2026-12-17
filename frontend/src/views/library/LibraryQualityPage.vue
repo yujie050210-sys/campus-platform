@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onMounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ArrowRight, FileBarChart2 } from "lucide-vue-next";
-import PageHeader from "../../components/PageHeader.vue";
+import PageHeader, { PAGE_HEADER_EMBEDDED } from "../../components/PageHeader.vue";
 import RagMetricsPanel from "../admin/RagMetricsPanel.vue";
 import KnowledgeGapsPage from "../admin/KnowledgeGapsPage.vue";
 import FeedbackPage from "../admin/FeedbackPage.vue";
@@ -17,6 +17,7 @@ const VALID_SECTIONS = new Set<QualitySection>(["overview", "gaps", "feedback", 
 
 const route = useRoute();
 const router = useRouter();
+provide(PAGE_HEADER_EMBEDDED, true);
 
 function resolveSection(): QualitySection {
   const raw = Array.isArray(route.query.section) ? route.query.section[0] : route.query.section;
@@ -73,8 +74,10 @@ onMounted(() => {
   <div class="page" data-testid="library-quality-page">
     <div class="container">
       <PageHeader
+        eyebrow="知识库"
         title="知识库 · 质量"
         subtitle="观测检索指标、处理知识缺口与用户反馈、维护评测候选集，并只读查看离线 36 题评测报告。"
+        :embedded="false"
       >
         <template #actions>
           <RouterLink class="btn btn-secondary btn-sm" to="/library/quality/eval-report">

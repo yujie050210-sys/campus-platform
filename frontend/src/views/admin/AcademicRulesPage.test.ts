@@ -1,6 +1,8 @@
+import { defineComponent, h } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { RouterView } from "vue-router";
 
 vi.mock("../../api/client", () => {
   class ApiError extends Error {
@@ -36,7 +38,6 @@ vi.mock("../../api/client", () => {
 
 import { api, ApiError } from "../../api/client";
 import type { LibraryDocument, RuleSaveResponse } from "../../api/types";
-import AppShell from "../../components/AppShell.vue";
 import { router } from "../../router";
 import { useAuth } from "../../stores/auth";
 import AcademicRulesPage from "./AcademicRulesPage.vue";
@@ -381,8 +382,13 @@ describe("AcademicRulesPage", () => {
     expect(router.currentRoute.value.path).toBe("/library/govern");
     expect(router.currentRoute.value.query.section).toBe("rules");
 
+    const RouterHost = defineComponent({
+      name: "TestRouterHost",
+      render: () => h(RouterView),
+    });
+
     const shell = track(
-      mount(AppShell, {
+      mount(RouterHost, {
         global: {
           plugins: [pinia, router],
           stubs: {
@@ -391,7 +397,9 @@ describe("AcademicRulesPage", () => {
             NotificationBell: true,
             NotificationDrawer: true,
             SyncConflictDrawer: true,
-            RouterView: true,
+            TasksPage: true,
+            AcademicRulesPage: true,
+            AdminMessagesPage: true,
           },
         },
       }),
@@ -402,6 +410,7 @@ describe("AcademicRulesPage", () => {
     expect(libraryNav.exists()).toBe(true);
     expect(libraryNav.classes()).toContain("is-active");
     expect(shell.find('[data-testid="workspace-subnav"]').text()).toContain("治理");
+    expect(shell.findAll("h1[data-page-title]")).toHaveLength(1);
     expect(shell.find("h1[data-page-title]").text()).toBe("知识库 · 治理");
   });
 });

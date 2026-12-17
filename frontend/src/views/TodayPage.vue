@@ -1,27 +1,28 @@
 <script setup lang="ts">
 /**
- * 今日学习 · 时刻表 V4
- * 结构：出发看板 → 今日指标带 → 今日时刻表 → 最近打开；右栏：站台时钟 / 专注票 / 本周专注 / 打卡 / 换乘提示。
+ * 今日学习 · R8（Magpie 版式）
+ * 结构：页面头（日期 · 周次 / 今日 / 一句摘要 / 操作）
+ * → 3 列细线概览网格（下节课或最近阅读或空库上传 / 专注计时与本周目标 / 资料更新）
+ * → 今日任务与课表（细线列表）
+ * → 近 7 天 DDL 与本周打卡（两栏 split）。
  * 后端契约不变：全部读写仍走 /today、/tasks、/checkins、/focus。
- * 时刻为「按预计时长排布」的展示值（任务暂无开始时间字段），不写入数据库。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
   ArrowRight,
-  BookOpen,
-  CalendarClock,
   Check,
   CheckCircle2,
-  FileText,
   Play,
   Plus,
+  Timer,
   Upload,
 } from "lucide-vue-next";
 import OnboardingWizard from "../components/OnboardingWizard.vue";
+import PageHeader from "../components/PageHeader.vue";
 import { useAuth } from "../stores/auth";
-import { api, ApiError, newIdempotencyKey, todayISO } from "../api/client";
+import { api, ApiError, formatDate, newIdempotencyKey, todayISO } from "../api/client";
 import { fetchAcademicTimetable } from "../api/academics";
 import type {
   AcademicTimetableResponse,
@@ -66,6 +67,7 @@ import {
   toBizDateISO,
   type TimelineCourseBlock,
 } from "../utils/timeline";
+
 const router = useRouter();
 const auth = useAuth();
 const focus = useFocus();
@@ -81,9 +83,7 @@ const loading = ref(true);
 const error = ref("");
 const busyId = ref<number | null>(null);
 
-/** 勾选完成 / 撤销的一次性播报 */
 const announce = ref("");
-/** 勾选乐观态：先画勾号，等回执与数据回来再重排（无人工等待） */
 const pendingDone = ref<Set<number>>(new Set());
 const isChecked = (task: Task) => task.status === "done" || pendingDone.value.has(task.id);
 
@@ -151,34 +151,70 @@ const recentDocs = ref<LibraryDocument[]>([]);
 const clockNow = ref(new Date());
 const scheduleBase = ref(0);
 
+const dateEyebrow = computed(() => {
+  const d = clockNow.value;
+  const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const datePart = `${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${weekdays[d.getDay()]}`;
+  const weekPart = preferences.weekInfo.label;
+  return weekPart ? `${datePart} · ${weekPart}` : datePart;
+});
+
 const todoTasks = computed(() => (data.value?.tasks || []).filter((task) => task.status === "todo"));
 const doneTasks = computed(() => (data.value?.tasks || []).filter((task) => task.status === "done"));
 const allDone = computed(() => todoTasks.value.length === 0 && doneTasks.value.length > 0);
-const emptyDay = computed(() => !data.value?.tasks.length && !data.value?.unplanned.length);
+const emptyDay = computed(() => !(data.value?.tasks?.length) && !(data.value?.unplanned?.length));
 const totalTasks = computed(() => doneTasks.value.length + todoTasks.value.length);
 const summary = computed(() => data.value?.summary || null);
 
 const focusToday = computed(() => Math.round((summary.value?.totals.focus_seconds || 0) / 60));
-/** /today 只回当天，周视图另取 /study/summary（start=周一, end=周日） */
 const week = computed(() => weekSummary.value || summary.value);
 const weekMinutes = computed(() =>
   Math.round((week.value?.days || []).reduce((sum, day) => sum + day.focus_seconds, 0) / 60),
 );
-const weekHours = computed(() => (weekMinutes.value / 60).toFixed(1));
 const checkinDays = computed(() => (week.value?.days || []).filter((day) => day.checked_in).length);
 const streak = computed(() => summary.value?.streak || 0);
-const donePct = computed(() =>
-  totalTasks.value ? Math.round((doneTasks.value.length / totalTasks.value) * 100) : 0,
+
+const weekTargetMin = computed(() => preferences.weeklyTargetMinutes);
+const weekTargetHours = computed(() => Number((weekTargetMin.value / 60).toFixed(1)));
+const weekPct = computed(() =>
+  Math.min(100, Math.round((weekMinutes.value / Math.max(1, weekTargetMin.value)) * 100)),
 );
 
-const yesterdayFocus = computed(() => {
-  const days = summary.value?.days || [];
-  return Math.round((days[days.length - 2]?.focus_seconds || 0) / 60);
+const lastMinute = computed(
+  () =>
+    focus.session?.status === "running" &&
+    focus.remainingSeconds > 0 &&
+    focus.remainingSeconds <= 60,
+);
+
+const focusClockText = computed(() => {
+  if (focus.isActive) return focus.remainingLabel;
+  const mins = preferences.prefs.pomodoro_minutes || 25;
+  return `${String(mins).padStart(2, "0")}:00`;
 });
-const focusDelta = computed(() => {
-  if (!yesterdayFocus.value) return null;
-  return Math.round(((focusToday.value - yesterdayFocus.value) / yesterdayFocus.value) * 100);
+
+const focusCaption = computed(() => {
+  if (!focus.isActive) return "开启一轮无打扰专注";
+  const base =
+    focus.session?.task?.title ||
+    (focus.session?.status === "paused" ? "已暂停" : "专注进行中");
+  return lastMinute.value ? `${base} · 最后一分钟` : base;
 });
+
+/* Golf R7 §07：周目标条，仅同周同目标且分钟数变化时补间（200ms）。 */
+const goalRatio = ref(0);
+const goalTween = ref(false);
+let goalKey: string | null = null;
+watch(
+  [weekPct, weekTargetMin, () => preferences.weekInfo.label] as const,
+  ([pct, target, weekLbl]) => {
+    const key = `${weekLbl}|${target}`;
+    goalTween.value = goalKey !== null && key === goalKey;
+    goalKey = key;
+    goalRatio.value = pct / 100;
+  },
+  { immediate: true },
+);
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -190,9 +226,6 @@ function fmtMin(total: number): string {
 }
 
 const nowMinutes = computed(() => clockNow.value.getHours() * 60 + clockNow.value.getMinutes());
-const nowLabel = computed(() => fmtMin(nowMinutes.value));
-
-const weekTargetHours = computed(() => Number((preferences.weeklyTargetMinutes / 60).toFixed(1)));
 
 interface Slot {
   task: Task;
@@ -231,7 +264,7 @@ const slots = computed<Slot[]>(() => {
     if (explicitStart == null) cursor += task.estimated_minutes + 5;
   }
 
-  const todoSlots: Slot[] = [];
+  const todoSlotsList: Slot[] = [];
   const occupied = [...courseOccupied];
   const timedTodo: Task[] = [];
   const untimedTodo: Task[] = [];
@@ -251,7 +284,7 @@ const slots = computed<Slot[]>(() => {
     const conflicts = preferences.prefs.conflict_alert_enabled
       ? detectTaskCourseConflicts(task, todayCourses.value)
       : [];
-    todoSlots.push({
+    todoSlotsList.push({
       task,
       start: s,
       end: s + task.estimated_minutes,
@@ -278,7 +311,7 @@ const slots = computed<Slot[]>(() => {
     }
     occupied.push({ start: candidate, end: candidate + dur });
     occupied.sort((a, b) => a.start - b.start || a.end - b.end);
-    todoSlots.push({
+    todoSlotsList.push({
       task,
       start: candidate,
       end: candidate + dur,
@@ -289,30 +322,23 @@ const slots = computed<Slot[]>(() => {
     start = candidate + dur + 10;
   }
 
-  todoSlots.sort((a, b) => a.start - b.start || a.task.id - b.task.id);
-  return [...doneSlots, ...todoSlots];
+  todoSlotsList.sort((a, b) => a.start - b.start || a.task.id - b.task.id);
+  return [...doneSlots, ...todoSlotsList];
 });
 
 const doneSlots = computed(() => slots.value.filter((slot) => slot.isDone));
 const todoSlots = computed(() => slots.value.filter((slot) => !slot.isDone));
 const nextSlot = computed(() => todoSlots.value[0] || null);
-const upcomingRows = computed(() => todoSlots.value.slice(1, 4));
-const countdown = computed(() => (nextSlot.value ? Math.max(1, nextSlot.value.start - nowMinutes.value) : 0));
 
-type StatusKey = "done" | "next" | "ontime" | "scheduled";
-
-function statusOf(slot: Slot): StatusKey {
-  if (slot.isDone) return "done";
-  if (nextSlot.value?.task.id === slot.task.id) return "next";
-  return slot.start - nowMinutes.value <= 30 ? "ontime" : "scheduled";
-}
-
-const statusText: Record<StatusKey, string> = {
-  done: "已完成",
-  next: "即将出发",
-  ontime: "准时",
-  scheduled: "已排定",
-};
+const headerSubtitle = computed(() => {
+  if (nextSlot.value) {
+    return `下一项：${nextSlot.value.task.title}（${fmtMin(nextSlot.value.start)}，预计 ${nextSlot.value.task.estimated_minutes} 分钟）。`;
+  }
+  if (allDone.value) {
+    return `今天的 ${totalTasks.value} 项任务已全部完成。`;
+  }
+  return "在一个视图里跟进今日任务、课程安排、专注计时与近期截止事项。";
+});
 
 const checkinCells = computed(() =>
   (week.value?.days || []).map((day) => ({
@@ -435,11 +461,11 @@ async function loadRecent() {
   const db = getActiveLocalDb();
   if (!isBrowserOnline()) {
     if (db) {
-      const docs = await db.cached_documents.where("scope").equals("campus").toArray();
+      const docs = await db.cached_documents.toArray();
       recentDocs.value = docs
         .map((d) => d.meta)
         .filter((m): m is LibraryDocument => Boolean(m))
-        .slice(0, 2);
+        .slice(0, 4);
     } else {
       recentDocs.value = [];
     }
@@ -448,7 +474,10 @@ async function loadRecent() {
   const capturedUid = getActiveOfflineUserId();
   const capturedEpoch = getRuntimeAuthEpoch();
   try {
-    const result = await api<{ items: LibraryDocument[] }>("/library?scope=campus");
+    const [campusRes, personalRes] = await Promise.all([
+      api<{ items?: LibraryDocument[] }>("/library?scope=campus").catch(() => ({ items: [] })),
+      api<{ items?: LibraryDocument[] }>("/library?scope=personal").catch(() => ({ items: [] })),
+    ]);
     if (
       db != null &&
       (getActiveLocalDb() !== db ||
@@ -457,17 +486,24 @@ async function loadRecent() {
     ) {
       return;
     }
-    recentDocs.value = result.items.slice(0, 2);
-    if (db && capturedUid != null) {
-      void cacheDocumentCatalog(db, result.items, capturedUid, capturedEpoch).catch(() => {});
+    const campusItems = Array.isArray(campusRes?.items) ? campusRes.items : [];
+    const personalItems = Array.isArray(personalRes?.items) ? personalRes.items : [];
+    const merged = [...personalItems, ...campusItems].sort((a, b) =>
+      String(b.latest_version?.created_at || b.created_at).localeCompare(
+        String(a.latest_version?.created_at || a.created_at),
+      ),
+    );
+    recentDocs.value = merged.slice(0, 4);
+    if (db && capturedUid != null && campusItems.length) {
+      void cacheDocumentCatalog(db, campusItems, capturedUid, capturedEpoch).catch(() => {});
     }
   } catch (err) {
     if (isNetworkError(err) && db) {
-      const docs = await db.cached_documents.where("scope").equals("campus").toArray();
+      const docs = await db.cached_documents.toArray();
       recentDocs.value = docs
         .map((d) => d.meta)
         .filter((m): m is LibraryDocument => Boolean(m))
-        .slice(0, 2);
+        .slice(0, 4);
     } else {
       recentDocs.value = [];
     }
@@ -535,6 +571,11 @@ async function toggle(task: Task) {
   } finally {
     busyId.value = null;
   }
+}
+
+function openCreateDialog(kind: "task" | "deadline" = "task") {
+  draftKind.value = kind;
+  dialogOpen.value = true;
 }
 
 async function createTask() {
@@ -677,20 +718,6 @@ function openTask(task: Task) {
   if (task.plan_id) router.push(`/plans/${task.plan_id}`);
 }
 
-function relativeTime(iso: string): string {
-  const time = new Date(iso).getTime();
-  if (Number.isNaN(time)) return "知识库";
-  const diff = Date.now() - time;
-  if (diff < 3600000) return `${Math.max(1, Math.round(diff / 60000))} 分钟前`;
-  if (diff < 86400000) return `${Math.round(diff / 3600000)} 小时前`;
-  if (diff < 172800000) return "昨天";
-  return new Date(iso).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
-}
-
-function docType(doc: LibraryDocument): string {
-  return (doc.latest_version?.file_type || "pdf").replace(".", "").toUpperCase();
-}
-
 const showOnboarding = computed(
   () =>
     !auth.isDemo &&
@@ -730,6 +757,27 @@ onMounted(() => {
 
 <template>
   <div class="page today">
+    <PageHeader :eyebrow="dateEyebrow" title="今日" :subtitle="headerSubtitle">
+      <template #actions>
+        <template v-if="nextSlot">
+          <button class="btn btn-primary" type="button" @click="startTask(nextSlot.task)">
+            <Play :size="14" /> 开始专注
+          </button>
+          <button class="btn btn-secondary" type="button" @click="openCreateDialog('task')">
+            <Plus :size="14" /> 新建任务
+          </button>
+        </template>
+        <template v-else>
+          <button class="btn btn-primary" type="button" @click="openCreateDialog('task')">
+            <Plus :size="14" /> 新建任务
+          </button>
+          <RouterLink class="btn btn-secondary" to="/focus">
+            <Timer :size="14" /> 进入专注
+          </RouterLink>
+        </template>
+      </template>
+    </PageHeader>
+
     <p v-if="error" class="error-banner">
       {{ error }} <button class="text-link" type="button" @click="load(true)">重试</button>
     </p>
@@ -738,9 +786,8 @@ onMounted(() => {
 
     <Transition name="m-fade" mode="out-in">
       <div v-if="loading" key="skeleton" class="today-stack">
-        <div class="skeleton" style="height: 236px" />
-        <div class="skeleton" style="height: 44px" />
-        <div class="skeleton" style="height: 240px" />
+        <div class="skeleton" style="height: 180px" />
+        <div class="skeleton" style="height: 220px" />
       </div>
 
       <div v-else-if="data" key="content" class="today-stack">
@@ -752,313 +799,307 @@ onMounted(() => {
           @skip="onOnboardingClosed"
         />
 
-        <!-- 出发看板 -->
-        <section class="board" :class="{ 'board--short': !upcomingRows.length }">
-          <div class="board__main">
-            <header class="board__head">
-              <div class="board__title">
-                <span class="board__micro">今日出发</span>
-                <span class="board__en">departures</span>
-                <i class="board__live" />
-              </div>
-              <RouterLink class="board__all" to="/schedule">
-                共 {{ totalTasks }} 班 · 全部 <ArrowRight :size="11" />
-              </RouterLink>
-            </header>
-
-            <div class="board__gap" />
-
-            <div v-if="nextSlot" class="board__next">
-              <div class="board__time">
-                <span class="board__time-num">{{ fmtMin(nextSlot.start) }}</span>
-                <span class="board__time-label">NEXT</span>
-              </div>
-              <div class="board__info">
-                <span class="board__name">{{ nextSlot.task.title }}</span>
-                <div class="board__meta">
-                  <span>{{ nextSlot.task.plan_title || "临时任务" }}</span>
-                  <i class="board__meta-dot" />
-                  <span>{{ nextSlot.task.estimated_minutes }} 分钟</span>
-                  <i v-if="nextSlot.task.priority === 'high'" class="board__meta-dot" />
-                  <span v-if="nextSlot.task.priority === 'high'">优先</span>
-                </div>
-              </div>
-              <span class="board__count"><i class="board__count-dot" />{{ countdown }} 分钟后</span>
-              <button class="btn btn-primary board__cta" type="button" @click="startTask(nextSlot.task)">
-                <Play :size="11" /> 开始这一节
-              </button>
-            </div>
-
-            <div v-else class="board__next board__next--empty">
-              <div class="board__time">
-                <span class="board__time-num">--:--</span>
-                <span class="board__time-label">IDLE</span>
-              </div>
-              <div class="board__info">
-                <span class="board__name">{{ allDone ? "今天的班次都发车了。" : "今天还没有安排。" }}</span>
-                <div class="board__meta">
-                  <span>{{ allDone ? "可以复盘，或者留一点空白" : "新建一条任务，时刻表会自动排班" }}</span>
-                </div>
-              </div>
-              <button class="btn btn-quiet board__cta" type="button" @click="dialogOpen = true">
-                <Plus :size="11" /> 新建任务
-              </button>
-            </div>
-
-            <div v-if="nextSlot && !upcomingRows.length" class="board__hint">
-              <span>今天只有这一班。留一点空白，或者再加一节。</span>
-              <button type="button" @click="dialogOpen = true">新建任务 <Plus :size="10" /></button>
-            </div>
-
-            <div v-if="upcomingRows.length" class="board__rows">
-              <button
-                v-for="slot in upcomingRows"
-                :key="slot.task.id"
-                class="board-row"
-                type="button"
-                @click="openTask(slot.task)"
-              >
-                <span class="board-row__time">{{ fmtMin(slot.start) }}</span>
-                <span class="board-row__main">
-                  <span class="board-row__name">{{ slot.task.title }}</span>
-                  <span class="board-row__course">{{ slot.task.plan_title || "临时任务" }}</span>
-                </span>
-                <span class="board-row__dur">{{ slot.task.estimated_minutes }} 分钟</span>
-                <span class="board-row__status">{{ statusOf(slot) === "ontime" ? "准时" : "已排定" }}</span>
-                <ArrowRight class="board-row__arrow" :size="12" />
-              </button>
-            </div>
-          </div>
-
-          <div class="board__aside today-hero-aside" data-testid="today-hero-aside">
+        <!-- 1. 三列细线概览网格（下节课/最近阅读/建库 · 专注计时 · 资料更新） -->
+        <section class="hairline-grid hairline-grid--3" aria-label="今日概览">
+          <!-- 下节课 / 最近阅读 / 空库上传 -->
+          <div class="overview-cell" data-testid="rail-next-card">
             <template v-if="nextTodayCourse">
-              <span class="hero-aside__tag"><CalendarClock :size="12" /> 下节课</span>
-              <strong class="hero-aside__title">{{ nextTodayCourse.course_name }}</strong>
-              <p class="hero-aside__meta">
-                {{ nextTodayCourse.startTime && nextTodayCourse.endTime ? `${nextTodayCourse.startTime}–${nextTodayCourse.endTime}` : nextTodayCourse.sectionLabel }}
+              <p class="eyebrow">下节课</p>
+              <h3>{{ nextTodayCourse.course_name }}</h3>
+              <p class="cell-meta">
+                {{
+                  nextTodayCourse.startTime && nextTodayCourse.endTime
+                    ? `${nextTodayCourse.startTime}–${nextTodayCourse.endTime}`
+                    : nextTodayCourse.sectionLabel
+                }}
                 <template v-if="nextTodayCourse.location"> · {{ nextTodayCourse.location }}</template>
               </p>
-              <RouterLink class="hero-aside__link" to="/timetable">
-                前往课表 <ArrowRight :size="12" />
-              </RouterLink>
-              <div class="hero-aside__overflow" aria-hidden="true">
-                <span class="num">{{ nextTodayCourse.startTime || nextTodayCourse.sectionLabel }}</span>
+              <div class="cell-foot">
+                <RouterLink class="cell-link" to="/timetable">
+                  查看课表 <ArrowRight :size="13" />
+                </RouterLink>
               </div>
             </template>
+
             <template v-else-if="latestRecentDoc">
-              <span class="hero-aside__tag"><BookOpen :size="12" /> 最近阅读</span>
-              <strong class="hero-aside__title">{{ latestRecentDoc.title }}</strong>
-              <p class="hero-aside__meta">
+              <p class="eyebrow">最近阅读</p>
+              <h3>{{ latestRecentDoc.title }}</h3>
+              <p class="cell-meta">
                 {{ latestRecentDoc.category }} · {{ latestRecentDoc.scope === "campus" ? "校园资料" : "个人资料" }}
               </p>
-              <RouterLink class="hero-aside__link" :to="`/library/${latestRecentDoc.id}`">
-                继续阅读 <ArrowRight :size="12" />
-              </RouterLink>
-              <div class="hero-aside__overflow" aria-hidden="true">
-                <FileText :size="18" />
+              <div class="cell-foot">
+                <RouterLink class="cell-link" :to="`/library/${latestRecentDoc.id}`">
+                  继续阅读 <ArrowRight :size="13" />
+                </RouterLink>
               </div>
             </template>
+
             <template v-else>
-              <span class="hero-aside__tag"><Upload :size="12" /> 知识库空库</span>
-              <strong class="hero-aside__title">上传第一份学习资料</strong>
-              <p class="hero-aside__meta">支持 PDF / DOCX / Markdown / TXT，上传后即可带引用提问。</p>
-              <RouterLink class="btn btn-primary btn-sm hero-aside__cta" to="/library" data-testid="today-empty-upload-btn">
-                <Upload :size="12" /> 去上传资料
-              </RouterLink>
-              <div class="hero-aside__overflow" aria-hidden="true">
-                <Upload :size="18" />
+              <p class="eyebrow">开始建库</p>
+              <h3>还没有课表与资料</h3>
+              <p class="cell-meta">上传第一份讲义或校规文档，立刻体验带原文引用的问答。</p>
+              <div class="cell-foot">
+                <RouterLink
+                  class="btn btn-primary btn-sm"
+                  to="/library"
+                  data-testid="rail-empty-upload-btn"
+                >
+                  <Upload :size="13" /> 上传资料
+                </RouterLink>
               </div>
             </template>
           </div>
+
+          <!-- 专注计时与本周目标 -->
+          <div class="overview-cell" data-testid="rail-focus-card">
+            <p class="eyebrow">{{ focus.isActive ? "正在专注" : "专注计时" }}</p>
+            <p class="focus-clock mono">{{ focusClockText }}</p>
+            <p class="cell-meta">{{ focusCaption }}</p>
+            <div class="focus-goal">
+              <div class="focus-goal__row">
+                <span>本周专注目标</span>
+                <span class="mono">{{ weekMinutes }} / {{ weekTargetMin }} 分钟</span>
+              </div>
+              <div class="focus-goal__track">
+                <span
+                  class="focus-goal__fill"
+                  :class="{ 'is-tween': goalTween }"
+                  :style="{ transform: `scaleX(${goalRatio})` }"
+                />
+              </div>
+            </div>
+            <div class="cell-foot">
+              <RouterLink class="cell-link" to="/focus">
+                {{ focus.isActive ? "返回专注" : "进入专注" }} <ArrowRight :size="13" />
+              </RouterLink>
+              <RouterLink class="cell-link cell-link--muted" to="/settings/study">
+                目标 {{ weekTargetHours }} 小时
+              </RouterLink>
+            </div>
+          </div>
+
+          <!-- 资料更新 -->
+          <div class="overview-cell" data-testid="rail-doc-updates">
+            <div class="cell-head">
+              <p class="eyebrow">资料更新</p>
+              <RouterLink class="cell-link" to="/library">全部 <ArrowRight :size="12" /></RouterLink>
+            </div>
+            <ul v-if="recentDocs.length" class="doc-mini-list">
+              <li v-for="doc in recentDocs.slice(0, 3)" :key="doc.id">
+                <RouterLink class="doc-mini-link" :to="`/library/${doc.id}`">
+                  <span class="doc-mini-link__title">{{ doc.title }}</span>
+                  <span class="doc-mini-link__meta mono">
+                    {{ doc.latest_version ? `v${doc.latest_version.version_no}` : "文档" }} ·
+                    {{ formatDate(doc.latest_version?.created_at || doc.created_at) }}
+                  </span>
+                </RouterLink>
+              </li>
+            </ul>
+            <p v-else class="cell-meta">暂无资料更新，可前往知识库上传个人资料或查看校园制度。</p>
+          </div>
         </section>
 
-        <!-- 今日指标带 -->
-        <section class="metric-band" aria-label="今日指标">
-          <div class="metric">
-            <div class="metric__main">
-              <span class="metric__label">今日专注</span>
-              <span class="metric__value"><span class="metric__num">{{ focusToday }}</span><span class="metric__unit">分钟</span></span>
+        <!-- 2. 今日任务与课表 -->
+        <section class="mp-section">
+          <header class="mp-section__head">
+            <div>
+              <p class="eyebrow">今日安排</p>
+              <h2>今日任务</h2>
+              <p class="mp-section__sub num">
+                今日专注 {{ focusToday }} 分钟 · 完成 {{ doneTasks.length }} / {{ totalTasks }} 项 · 连续 {{ streak }} 天
+              </p>
             </div>
-            <span v-if="focusDelta !== null" class="metric__delta" :class="{ 'is-up': focusDelta >= 0 }">
-              {{ focusDelta >= 0 ? "+" : "" }}{{ focusDelta }}% 较昨日
-            </span>
-            <span v-else class="metric__delta">今天刚开始</span>
-          </div>
-          <div class="metric">
-            <div class="metric__main">
-              <span class="metric__label">完成进度</span>
-              <span class="metric__value">
-                <span class="metric__num">{{ doneTasks.length }} / {{ totalTasks }}</span><span class="metric__unit">项</span>
-              </span>
+            <div class="row">
+              <button class="btn btn-secondary btn-sm" type="button" @click="openCreateDialog('task')">
+                <Plus :size="13" /> 新建任务
+              </button>
+              <RouterLink class="v4-link" to="/schedule">
+                本周安排 <ArrowRight :size="13" />
+              </RouterLink>
             </div>
-            <span class="metric__delta">{{ donePct }}% 完成率</span>
-          </div>
-          <div class="metric">
-            <div class="metric__main">
-              <span class="metric__label">连续学习</span>
-              <span class="metric__value"><span class="metric__num">{{ streak }}</span><span class="metric__unit">天</span></span>
-            </div>
-            <span class="metric__delta">本周 {{ checkinDays }} 天</span>
-          </div>
-          <div class="metric">
-            <div class="metric__main">
-              <span class="metric__label">本周里程</span>
-              <span class="metric__value"><span class="metric__num">{{ weekHours }}</span><span class="metric__unit">小时</span></span>
-            </div>
-            <span class="metric__delta">目标 {{ weekTargetHours }} 小时</span>
-          </div>
-        </section>
-
-        <!-- 今日时刻表 -->
-        <section class="v4-section">
-          <header class="v4-section__head">
-            <div class="v4-section__title">
-              <h2>今日时刻表</h2>
-              <span class="v4-section__en">timetable</span>
-            </div>
-            <RouterLink class="v4-link" to="/schedule">全部安排 <ArrowRight :size="11" /></RouterLink>
           </header>
 
-          <div v-if="emptyDay && !todayCourses.length" class="v4-empty">
+          <div v-if="emptyDay && !todayCourses.length" class="today-empty">
             <strong>今天还没有安排任务</strong>
             <p>先建立一条学习计划，或直接添加临时任务。系统不会预填虚假的学习时长。</p>
-            <div class="row">
-              <button class="btn btn-primary btn-sm" type="button" @click="dialogOpen = true">添加任务</button>
-              <RouterLink class="btn btn-quiet btn-sm" to="/plans">建立计划</RouterLink>
+            <div class="cta">
+              <button class="btn btn-primary btn-sm" type="button" @click="openCreateDialog('task')">添加任务</button>
+              <RouterLink class="btn btn-secondary btn-sm" to="/plans">建立计划</RouterLink>
             </div>
           </div>
 
-          <div v-else class="timetable">
-            <div v-if="todayCourses.length" class="course-block" data-testid="today-courses-block">
+          <div v-else class="task-sheet">
+            <!-- 今日课程（只读） -->
+            <div v-if="todayCourses.length" class="task-group" data-testid="today-courses-block">
               <div
                 v-for="course in todayCourses"
                 :key="course.key"
-                class="t-row is-course"
+                class="task-row task-row--course"
                 data-testid="today-course-row"
               >
-                <span class="t-time">{{ course.startTime || course.sectionLabel }}</span>
-                <span class="t-station"><i class="t-station__line" /><i class="t-station__dot" /></span>
-                <span class="t-main">
-                  <span class="t-name">{{ course.course_name }}</span>
-                  <span class="t-sub">
+                <span class="task-row__time mono">{{ course.startTime || course.sectionLabel }}</span>
+                <div class="task-row__main">
+                  <span class="task-row__title">{{ course.course_name }}</span>
+                  <span class="task-row__sub">
                     {{ course.sectionLabel }}
-                    <template v-if="course.startTime && course.endTime"> · {{ course.startTime }}-{{ course.endTime }}</template>
+                    <template v-if="course.startTime && course.endTime"> · {{ course.startTime }}–{{ course.endTime }}</template>
                     <template v-if="course.location"> · {{ course.location }}</template>
                   </span>
-                </span>
-                <span class="t-dur">课程</span>
-                <span class="t-status t-status--course">只读课表</span>
-                <span class="t-arrow" />
+                </div>
+                <span class="task-row__dur">课程</span>
+                <span class="tag">只读课表</span>
+                <span class="task-row__act" />
               </div>
             </div>
 
-            <div v-if="doneSlots.length" class="done-block">
-            <div v-for="slot in doneSlots" :key="slot.task.id" class="t-row is-done">
-              <span class="t-time">{{ fmtMin(slot.start) }}</span>
-              <span class="t-station"><i class="t-station__line" /><i class="t-station__dot" /></span>
-              <span class="t-main">
-                <span class="t-name">{{ slot.task.title }}</span>
-                <span class="t-sub">{{ slot.task.plan_title || "临时任务" }}</span>
-              </span>
-              <span class="t-dur">{{ slot.task.estimated_minutes }} 分钟</span>
-              <button
-                class="t-status check"
-                :class="isChecked(slot.task) ? 't-status--done' : `t-status--${statusOf(slot)}`"
-                type="button"
-                :data-task-id="slot.task.id"
-                :aria-label="`${isChecked(slot.task) ? '撤销' : '完成'} ${slot.task.title}`"
-                :aria-pressed="isChecked(slot.task)"
-                :aria-disabled="busyId === slot.task.id ? 'true' : undefined"
-                :title="isChecked(slot.task) ? '撤销完成' : '标记完成'"
-                @click="toggle(slot.task)"
+            <!-- 待办任务 -->
+            <div v-if="todoSlots.length" class="task-group">
+              <div
+                v-for="slot in todoSlots"
+                :key="slot.task.id"
+                class="task-row"
+                :class="{ 'is-next': nextSlot?.task.id === slot.task.id }"
               >
-                <span v-if="isChecked(slot.task)" class="t-status__check"><Check :size="7" /></span>
-                {{ isChecked(slot.task) ? "已完成" : statusText[statusOf(slot)] }}
-              </button>
-              <button
-                v-if="slot.task.plan_id"
-                class="t-arrow"
-                type="button"
-                :aria-label="`查看 ${slot.task.title} 所属计划`"
-                @click="openTask(slot.task)"
-              >
-                <ArrowRight :size="12" />
-              </button>
-              <span v-else class="t-arrow" />
-            </div>
-            </div>
-
-            <div class="now-row">
-              <span class="now-row__label">现在</span>
-              <span class="now-row__station"><i class="now-row__dot" /></span>
-              <span class="now-row__line" />
-              <span class="now-row__time">{{ nowLabel }}</span>
-            </div>
-
-            <div
-              v-for="slot in todoSlots"
-              :key="slot.task.id"
-              class="t-row"
-              :class="{ 'is-todo': true, 'is-next': nextSlot?.task.id === slot.task.id }"
-            >
-              <span class="t-time">{{ fmtMin(slot.start) }}</span>
-              <span class="t-station"><i class="t-station__line" /><i class="t-station__dot" /></span>
-              <span class="t-main">
-                <span class="t-name">{{ slot.task.title }}</span>
-                <span class="t-sub">
-                  {{ slot.task.plan_title || "临时任务" }}
-                  <template v-if="slot.isSuggested"> · 建议时段</template>
-                  <template v-if="slot.task.is_overdue"> · 已逾期</template>
-                  <span v-if="slot.conflicts.length" class="conflict-pill" data-testid="task-conflict-pill">
-                    与「{{ slot.conflicts[0].course_name }}」时间重叠
+                <span class="task-row__time mono">{{ fmtMin(slot.start) }}</span>
+                <div class="task-row__main">
+                  <span class="task-row__title">{{ slot.task.title }}</span>
+                  <span class="task-row__sub">
+                    {{ slot.task.plan_title || "临时任务" }}
+                    <template v-if="slot.isSuggested"> · 建议时段</template>
+                    <template v-if="slot.task.is_overdue"> · 已逾期</template>
+                    <span v-if="slot.conflicts.length" class="conflict-pill" data-testid="task-conflict-pill">
+                      与「{{ slot.conflicts[0].course_name }}」时间重叠
+                    </span>
                   </span>
-                </span>
-              </span>
-              <span class="t-dur">{{ slot.task.estimated_minutes }} 分钟</span>
-              <button
-                class="t-status check"
-                :class="isChecked(slot.task) ? 't-status--done' : `t-status--${statusOf(slot)}`"
-                type="button"
-                :data-task-id="slot.task.id"
-                :aria-label="`${isChecked(slot.task) ? '撤销' : '完成'} ${slot.task.title}`"
-                :aria-pressed="isChecked(slot.task)"
-                :aria-disabled="busyId === slot.task.id ? 'true' : undefined"
-                :title="isChecked(slot.task) ? '撤销完成' : '标记完成'"
-                @click="toggle(slot.task)"
-              >
-                <span v-if="isChecked(slot.task)" class="t-status__check"><Check :size="7" /></span>
-                {{ isChecked(slot.task) ? "已完成" : statusText[statusOf(slot)] }}
-              </button>
-              <button
-                v-if="nextSlot?.task.id === slot.task.id"
-                class="t-start"
-                type="button"
-                :aria-label="`开始 ${slot.task.title}`"
-                @click="startTask(slot.task)"
-              >
-                <Play :size="10" />
-              </button>
-              <button
-                v-else-if="slot.task.plan_id"
-                class="t-arrow"
-                type="button"
-                :aria-label="`查看 ${slot.task.title} 所属计划`"
-                @click="openTask(slot.task)"
-              >
-                <ArrowRight :size="12" />
-              </button>
-              <span v-else class="t-arrow" />
+                </div>
+                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }} 分钟</span>
+                <button
+                  class="task-toggle"
+                  :class="{
+                    'is-done': isChecked(slot.task),
+                    'is-next': !isChecked(slot.task) && nextSlot?.task.id === slot.task.id,
+                  }"
+                  type="button"
+                  :data-task-id="slot.task.id"
+                  :aria-label="`${isChecked(slot.task) ? '撤销' : '完成'} ${slot.task.title}`"
+                  :aria-pressed="isChecked(slot.task)"
+                  :aria-disabled="busyId === slot.task.id ? 'true' : undefined"
+                  :title="isChecked(slot.task) ? '撤销完成' : '标记完成'"
+                  @click="toggle(slot.task)"
+                >
+                  <span v-if="isChecked(slot.task)" class="task-toggle__check"><Check :size="9" /></span>
+                  {{
+                    isChecked(slot.task)
+                      ? "已完成"
+                      : nextSlot?.task.id === slot.task.id
+                        ? "下一项"
+                        : "待完成"
+                  }}
+                </button>
+                <div class="task-row__act">
+                  <button
+                    v-if="nextSlot?.task.id === slot.task.id"
+                    class="btn btn-primary btn-xs"
+                    type="button"
+                    :aria-label="`开始 ${slot.task.title}`"
+                    @click="startTask(slot.task)"
+                  >
+                    <Play :size="11" /> 专注
+                  </button>
+                  <button
+                    v-else-if="slot.task.plan_id"
+                    class="icon-btn"
+                    type="button"
+                    :aria-label="`查看 ${slot.task.title} 所属计划`"
+                    @click="openTask(slot.task)"
+                  >
+                    <ArrowRight :size="14" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 已完成任务 -->
+            <div v-if="doneSlots.length" class="task-group task-group--done">
+              <div class="task-group__label" data-done-label>已完成（{{ doneSlots.length }}）</div>
+              <div v-for="slot in doneSlots" :key="slot.task.id" class="task-row is-done">
+                <span class="task-row__time mono">{{ fmtMin(slot.start) }}</span>
+                <div class="task-row__main">
+                  <span class="task-row__title">{{ slot.task.title }}</span>
+                  <span class="task-row__sub">{{ slot.task.plan_title || "临时任务" }}</span>
+                </div>
+                <span class="task-row__dur mono">{{ slot.task.estimated_minutes }} 分钟</span>
+                <button
+                  class="task-toggle is-done"
+                  type="button"
+                  :data-task-id="slot.task.id"
+                  :aria-label="`${isChecked(slot.task) ? '撤销' : '完成'} ${slot.task.title}`"
+                  :aria-pressed="isChecked(slot.task)"
+                  :aria-disabled="busyId === slot.task.id ? 'true' : undefined"
+                  :title="isChecked(slot.task) ? '撤销完成' : '标记完成'"
+                  @click="toggle(slot.task)"
+                >
+                  <span v-if="isChecked(slot.task)" class="task-toggle__check"><Check :size="9" /></span>
+                  {{ isChecked(slot.task) ? "已完成" : "待完成" }}
+                </button>
+                <div class="task-row__act">
+                  <button
+                    v-if="slot.task.plan_id"
+                    class="icon-btn"
+                    type="button"
+                    :aria-label="`查看 ${slot.task.title} 所属计划`"
+                    @click="openTask(slot.task)"
+                  >
+                    <ArrowRight :size="14" />
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- 打卡与近 7 天 DDL -->
-        <section class="today-extra-grid">
-          <div class="card today-checkin-card">
-            <div class="row-between">
+        <!-- 3. 近 7 天 DDL 与本周打卡（Magpie 两栏 split） -->
+        <section class="mp-section mp-split">
+          <div class="split-col" data-testid="today-deadlines-rail">
+            <header class="split-col__head">
               <div>
-                <h3 class="tagline">本周打卡</h3>
-                <p class="caption">连续 {{ streak }} 天 · 本周 {{ checkinDays }} 天</p>
+                <p class="eyebrow">截止事项</p>
+                <h2>近 7 天 DDL</h2>
+              </div>
+              <div class="row">
+                <span class="caption mono">{{ deadlines.length }} 项</span>
+                <button class="btn btn-secondary btn-xs" type="button" @click="openCreateDialog('deadline')">
+                  <Plus :size="12" /> 新增
+                </button>
+              </div>
+            </header>
+            <ul v-if="deadlines.length" class="mp-list ddl-list">
+              <li
+                v-for="ddl in deadlines"
+                :key="`ddl-${ddl.id}`"
+                class="ddl-item"
+                data-testid="today-deadline-item"
+              >
+                <span class="ddl-item__title">{{ ddl.title }}</span>
+                <span
+                  class="ddl-item__badge mono"
+                  :class="{
+                    'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
+                    'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
+                  }"
+                >
+                  {{ formatDeadlineCountdown(ddl.due_at).label }}
+                </span>
+              </li>
+            </ul>
+            <p v-else class="rail-note">近 7 天暂无待办截止事项。</p>
+          </div>
+
+          <div class="split-col">
+            <header class="split-col__head">
+              <div>
+                <p class="eyebrow">学习记录</p>
+                <h2>本周打卡</h2>
               </div>
               <button
                 class="btn btn-primary btn-sm"
@@ -1066,10 +1107,11 @@ onMounted(() => {
                 :disabled="Boolean(data?.checkin)"
                 @click="data?.checkin ? null : (checkinOpen = true)"
               >
-                <CheckCircle2 :size="12" />
+                <CheckCircle2 :size="13" />
                 {{ data?.checkin ? "今日已打卡" : "完成今日打卡" }}
               </button>
-            </div>
+            </header>
+            <p class="rail-note num">连续 {{ streak }} 天 · 本周已打卡 {{ checkinDays }} 天</p>
             <div class="checkin-days">
               <div v-for="cell in checkinCells" :key="cell.date" class="checkin-day">
                 <span class="checkin-day__label">{{ cell.label }}</span>
@@ -1080,57 +1122,6 @@ onMounted(() => {
               </div>
             </div>
           </div>
-
-          <div class="card ddl-rail" data-testid="today-deadlines-rail">
-            <div class="row-between">
-              <h3 class="tagline">近 7 天 DDL</h3>
-              <span class="caption num">{{ deadlines.length }} 项</span>
-            </div>
-            <div v-if="deadlines.length" class="ddl-list">
-              <div v-for="ddl in deadlines" :key="`ddl-${ddl.id}`" class="ddl-item" data-testid="today-deadline-item">
-                <span class="ddl-item__title">{{ ddl.title }}</span>
-                <span
-                  class="ddl-item__badge"
-                  :class="{
-                    'is-overdue': formatDeadlineCountdown(ddl.due_at).isOverdue,
-                    'is-urgent': formatDeadlineCountdown(ddl.due_at).isUrgent,
-                  }"
-                >
-                  {{ formatDeadlineCountdown(ddl.due_at).label }}
-                </span>
-              </div>
-            </div>
-            <p v-else class="caption">近 7 天暂无待办截止事项。</p>
-          </div>
-        </section>
-
-        <!-- 最近打开 -->
-        <section class="v4-section">
-          <header class="v4-section__head">
-            <div class="v4-section__title">
-              <h2>最近打开</h2>
-              <span class="v4-section__en">recent</span>
-            </div>
-            <RouterLink class="v4-link" to="/library">进入知识库 <ArrowRight :size="11" /></RouterLink>
-          </header>
-          <div v-if="recentDocs.length" class="doc-grid">
-            <RouterLink
-              v-for="doc in recentDocs"
-              :key="doc.id"
-              class="doc-ticket"
-              :to="`/library/${doc.id}`"
-            >
-              <span class="doc-ticket__icon"><FileText :size="12" /></span>
-              <span class="doc-ticket__text">
-                <span class="doc-ticket__title">{{ doc.title }}</span>
-                <span class="doc-ticket__meta">
-                  NO.{{ String(doc.id).padStart(3, "0") }} · 知识库 · {{ relativeTime(doc.created_at) }}
-                </span>
-              </span>
-              <span class="doc-ticket__type">{{ docType(doc) }}</span>
-            </RouterLink>
-          </div>
-          <p v-else class="rail-note">知识库暂时没有可展示的文档。</p>
         </section>
       </div>
     </Transition>
@@ -1141,7 +1132,7 @@ onMounted(() => {
         <div class="row">
           <button
             class="btn btn-sm"
-            :class="draftKind === 'task' ? 'btn-primary' : 'btn-quiet'"
+            :class="draftKind === 'task' ? 'btn-primary' : 'btn-secondary'"
             type="button"
             @click="draftKind = 'task'"
           >
@@ -1149,7 +1140,7 @@ onMounted(() => {
           </button>
           <button
             class="btn btn-sm"
-            :class="draftKind === 'deadline' ? 'btn-primary' : 'btn-quiet'"
+            :class="draftKind === 'deadline' ? 'btn-primary' : 'btn-secondary'"
             type="button"
             data-testid="draft-kind-deadline"
             @click="draftKind = 'deadline'"
@@ -1247,188 +1238,410 @@ onMounted(() => {
 .today-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
 }
 
-/* 票根：深炭渐变由 v4.css 的 .board__aside 提供，这里不覆盖底色，只留排版。 */
-.today-hero-aside {
-  position: relative;
-  overflow: hidden;
-  padding: 20px 20px 18px;
+.error-banner {
+  border: 1px solid var(--bad);
+  background: var(--card);
+  color: var(--bad);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  margin-bottom: 16px;
+}
+
+/* ---------- 概览三列细线网格单元 ---------- */
+.overview-cell {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.hero-aside__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--accent-light);
-}
-
-.hero-aside__title {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--on-dark);
-  line-height: 1.35;
-  padding-right: 44px;
-}
-
-.hero-aside__meta {
-  font-size: 12px;
-  color: color-mix(in srgb, var(--on-dark) 72%, transparent);
-  line-height: 1.5;
-  padding-right: 48px;
-}
-
-.hero-aside__link {
-  margin-top: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--accent-light);
-}
-
-.hero-aside__cta {
-  margin-top: auto;
-  align-self: flex-start;
-}
-
-.hero-aside__overflow {
-  position: absolute;
-  right: -12px;
-  bottom: -12px;
-  min-width: 74px;
-  height: 58px;
-  padding: 8px 18px 12px 14px;
-  border-radius: var(--r-lg) 0 0 0;
-  background: var(--btn);
-  color: var(--accent-ink);
-  display: grid;
-  place-items: center;
-  font-size: 12.5px;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-.today-extra-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.today-checkin-card {
+.cell-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cell-head .eyebrow {
+  margin-bottom: 0;
+}
+
+.cell-meta {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.cell-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
 }
 
-@media (max-width: 820px) {
-  .today-extra-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.error-banner {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  border-radius: var(--radius-md);
-  padding: 9px 12px;
-  font-size: 11.5px;
-  margin-bottom: 12px;
-}
-
-.board__next--empty {
+.cell-link {
+  display: inline-flex;
   align-items: center;
+  gap: 4px;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--ink);
+  transition: opacity var(--dur-fast) var(--ease-standard);
 }
 
-.metric-band {
-  position: relative;
+.cell-link--muted {
+  color: var(--ink-3);
+  font-weight: 450;
+}
+
+.focus-clock {
+  font-size: 28px;
+  font-weight: 660;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin: 2px 0 0;
+}
+
+.focus-goal {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-goal__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.focus-goal__track {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--bg2);
   overflow: hidden;
 }
 
-.metric-band > .metric {
-  position: relative;
-  z-index: 1;
+.focus-goal__fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transform-origin: left center;
 }
 
-.t-row.is-course {
-  background: var(--well);
+.focus-goal__fill.is-tween {
+  transition: transform var(--dur-base) var(--ease-standard);
 }
 
-.t-status--course {
-  background: var(--card-solid);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+.doc-mini-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-mini-list li {
+  border-top: 1px solid var(--line);
+}
+
+.doc-mini-list li:first-child {
+  border-top: 0;
+}
+
+.doc-mini-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  text-decoration: none;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.doc-mini-link__title {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-mini-link__meta {
+  font-size: 12px;
   color: var(--ink-3);
+}
+
+/* ---------- 今日任务细线列表 ---------- */
+.today-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 28px 26px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.today-empty strong {
+  font-size: 16px;
+  font-weight: 640;
+  color: var(--ink);
+}
+
+.today-empty p {
+  font-size: 14.5px;
+  color: var(--ink-2);
+  max-width: 36em;
+}
+
+.task-sheet {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.task-group + .task-group {
+  border-top: 1px solid var(--line);
+}
+
+.task-group__label {
+  padding: 10px 20px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink-3);
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+
+.task-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 82px 92px 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.task-row:last-child {
+  border-bottom: 0;
+}
+
+.task-row--course {
+  background: var(--bg2);
+}
+
+.task-row.is-next {
+  background: color-mix(in srgb, var(--bg2) 65%, var(--card));
+}
+
+.task-row.is-done .task-row__title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-4);
+}
+
+.task-row__time {
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--ink-2);
+}
+
+.task-row.is-next .task-row__time {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.task-row__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-row__title {
+  font-size: 15px;
+  font-weight: 560;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row__sub {
+  font-size: 13px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row__dur {
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.task-toggle {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.task-toggle.is-next {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.task-toggle.is-done {
+  border-color: var(--line);
+  color: var(--ink-3);
+}
+
+.task-toggle__check {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn);
+  color: var(--btn-ink);
+  animation: m-mark var(--dur-instant) var(--ease-standard);
+}
+
+.task-row__act {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .conflict-pill {
   display: inline-block;
   margin-left: 6px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--r-pill);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  font-size: 11px;
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  font-size: 11.5px;
 }
 
 .conflict-warn {
-  font-size: 12px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
+  font-size: 13px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--warn);
+  background: var(--bg2);
+  color: var(--warn);
 }
 
-.ddl-rail {
+/* ---------- Split 两栏：DDL 与打卡 ---------- */
+.split-col {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
-.ddl-list {
+.split-col__head {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.split-col__head h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--ink);
 }
 
 .ddl-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
+  gap: 12px;
 }
 
 .ddl-item__title {
   flex: 1;
   min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ddl-item__badge {
-  font-size: 11px;
-  padding: 1px 6px;
+  font-size: 12.5px;
+  padding: 2px 9px;
   border-radius: var(--r-pill);
-  background: var(--well);
-  color: var(--ink-3);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--ink-2);
   flex-shrink: 0;
 }
 
 .ddl-item__badge.is-urgent {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 .ddl-item__badge.is-overdue {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cell-link:hover,
+  .doc-mini-link:hover {
+    opacity: 0.72;
+  }
+
+  .task-row:not(.task-row--course):hover {
+    background: var(--bg2);
+  }
+
+  .task-toggle:hover {
+    border-color: var(--ink-3);
+    color: var(--ink);
+  }
+}
+
+@media (max-width: 720px) {
+  .task-row {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    padding: 12px 14px;
+  }
+
+  .task-row__dur,
+  .task-row__act {
+    display: none;
+  }
 }
 </style>

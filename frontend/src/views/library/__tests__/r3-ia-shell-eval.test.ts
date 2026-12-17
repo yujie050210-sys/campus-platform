@@ -231,6 +231,35 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
+      if (url.endsWith("/api/v1/today")) {
+        return new Response(
+          JSON.stringify({
+            date: "2026-12-17",
+            weekday: "周四",
+            tasks: [],
+            unplanned: [],
+            plans: [],
+            deadlines: [],
+            focus: null,
+            checkin: null,
+            summary: {
+              start: "2026-12-14",
+              end: "2026-12-20",
+              days: [],
+              totals: {
+                focus_seconds: 0,
+                tasks_done: 0,
+                full_pomodoros: 0,
+                checkin_days: 0,
+                todo_tasks: 0,
+                active_plans: 0,
+              },
+              streak: 0,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (url.includes("/api/v1/library")) {
         return new Response(JSON.stringify({ items: [] }), {
           status: 200,
@@ -250,12 +279,12 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
       attachTo: document.body,
       global: {
         plugins: [router, ElementPlus],
-        stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true, RouterView: true },
+        stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
     await flushPromises();
 
-    // Left icon rail has 5 primary items + Settings
+    // Top sticky nav has 5 primary items + Settings
     const rail = wrapper.find('[data-testid="primary-icon-rail"]');
     expect(rail.exists()).toBe(true);
     expect(rail.text()).toContain("今日");
@@ -270,7 +299,7 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(wrapper.find('[data-testid="rail-demo-badge"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="demo-reset-btn"]').exists()).toBe(false);
 
-    // Empty library shows upload CTA in right rail
+    // Empty library shows upload CTA in TodayPage overview hairline grid (folded from right rail)
     expect(wrapper.find('[data-testid="rail-empty-upload-btn"]').exists()).toBe(true);
 
     // Theme toggle switches to dark

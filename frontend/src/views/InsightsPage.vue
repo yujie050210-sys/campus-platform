@@ -105,7 +105,11 @@ onMounted(() => load(true));
 <template>
   <div class="page">
     <div class="container">
-      <PageHeader title="学习记录" subtitle="三类事实分开统计：任务完成事件、专注区间、打卡记录。预计时长不计入实测。" />
+      <PageHeader
+        eyebrow="学习统计"
+        title="学习记录"
+        subtitle="三类事实分开统计：任务完成事件、专注区间、打卡记录。预计时长不计入实测。"
+      />
 
       <div class="filters card">
         <div class="row wrap">
@@ -253,12 +257,16 @@ onMounted(() => load(true));
   line-height: 1.55;
 }
 
-/* ---------- KPI：五张凹槽卡 + 大号等宽数字 ---------- */
+/* ---------- KPI：Magpie 细线网格 ---------- */
 .stats-band {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
+  gap: 1px;
   margin-top: 16px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
 }
 
 .stats-band > div {
@@ -266,17 +274,8 @@ onMounted(() => load(true));
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 16px 18px;
-  border-radius: var(--r-lg);
+  padding: 20px 20px 22px;
   background: var(--card);
-  border: 1px solid var(--card-edge);
-}
-
-@media (hover: hover) and (pointer: fine) {
-
-.stats-band > div:hover {
-  box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--card-line);
-}
 }
 
 .stat-label {

@@ -614,13 +614,13 @@ onMounted(load);
 }
 
 .col.is-today {
-  background: var(--accent-soft);
-  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent-line);
+  background: var(--bg2);
+  border-color: var(--ink);
 }
 
 .col.is-drag {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent);
+  background: var(--bg2);
+  border-color: var(--ink);
 }
 
 .col__head {
@@ -871,15 +871,16 @@ onMounted(load);
 /* ---------- 待排池 ---------- */
 .backlog-panel {
   margin-bottom: 14px;
-  padding: 14px 16px;
-  border-radius: var(--r-md);
+  padding: 16px 18px;
+  border-radius: 14px;
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
-  transition: background-color var(--dur-fast) var(--ease);}
+  border: 1px solid var(--line);
+  transition: background-color var(--dur-fast) var(--ease);
+}
 
 .backlog-panel.is-drag {
-  background: var(--accent-soft);
-  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent);
+  background: var(--bg2);
+  border-color: var(--ink);
 }
 
 .backlog-panel__head {

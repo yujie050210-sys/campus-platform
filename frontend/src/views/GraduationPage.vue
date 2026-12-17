@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
 import { RefreshCw, Upload } from "lucide-vue-next";
+import PageHeader from "../components/PageHeader.vue";
 import GpaSimulator from "../components/academics/GpaSimulator.vue";
 import { fetchGrades, fetchGraduation } from "../api/academics";
 
@@ -160,14 +161,8 @@ onMounted(load);
 <template>
   <div class="page">
     <div class="container grad-wrap">
-      <header class="grad-head">
-        <div>
-          <h2 class="grad-title" data-page-title>毕业自查</h2>
-          <p v-if="graduationData" class="grad-profile" data-testid="student-profile">
-            {{ studentProfileText }}
-          </p>
-        </div>
-        <div class="row">
+      <PageHeader eyebrow="学业自查" title="毕业自查">
+        <template #actions>
           <button
             type="button"
             class="btn btn-primary btn-sm"
@@ -176,11 +171,14 @@ onMounted(load);
           >
             <Upload :size="13" /> 导入成绩单
           </button>
-          <button type="button" class="btn btn-sm" :disabled="loading" @click="load">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load">
             <RefreshCw :size="13" /> {{ loading ? "刷新中…" : "刷新" }}
           </button>
-        </div>
-      </header>
+        </template>
+      </PageHeader>
+      <p v-if="graduationData" class="grad-profile" data-testid="student-profile">
+        {{ studentProfileText }}
+      </p>
 
       <div v-if="loading" class="stack" data-testid="loading-state" aria-busy="true">
         <p class="grad-loading">加载中…</p>
@@ -395,26 +393,10 @@ onMounted(load);
   gap: 18px;
 }
 
-.grad-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.grad-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-
 .grad-profile {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--ink-3);
+  margin: -14px 0 0;
+  font-size: 14px;
+  color: var(--ink-2);
 }
 
 .grad-loading {

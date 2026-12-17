@@ -1182,13 +1182,13 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
 
   .tt-mobile-group {
     padding: 14px;
-    border-radius: var(--r-lg);
+    border-radius: 14px;
     background: var(--card);
-    box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+    border: 1px solid var(--line);
   }
 
   .tt-mobile-group.is-today {
-    box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+    border-color: var(--ink);
   }
 
   .tt-mobile-group__head {

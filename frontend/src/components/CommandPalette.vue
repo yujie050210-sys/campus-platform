@@ -291,7 +291,7 @@ function restoreFocus() {
     target.focus({ preventScroll: true });
     return;
   }
-  document.querySelector<HTMLElement>(".topbar h1[data-page-title]")?.focus({ preventScroll: true });
+  document.querySelector<HTMLElement>("h1[data-page-title]")?.focus({ preventScroll: true });
 }
 
 /** 面板内 Tab / Shift+Tab 循环（3 行逻辑，不引依赖；只取 DOM 更新后的可见节点） */

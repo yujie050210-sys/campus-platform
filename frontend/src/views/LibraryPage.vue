@@ -558,6 +558,7 @@ onBeforeUnmount(() => {
   <div class="page">
     <div class="container">
       <PageHeader
+        eyebrow="知识库"
         title="学习资料"
         subtitle="个人资料、校园资料与个人 Wiki 严格隔离：仅个人资料可编译为个人 Wiki，支持离线编辑与原件 PDF 高亮。"
       >

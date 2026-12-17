@@ -349,7 +349,7 @@ onBeforeUnmount(() => {
     <RouterLink class="focus-exit" to="/today">
       <ArrowLeft :size="13" /> 返回今日学习
     </RouterLink>
-    <span class="focus-station">站台 03 · STATION 03</span>
+    <span class="focus-station">专注计时</span>
     <div class="focus-inner">
       <p class="focus-eyebrow">专注模式</p>
 
