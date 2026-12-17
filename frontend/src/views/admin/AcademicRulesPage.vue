@@ -547,13 +547,13 @@ onMounted(loadInitial);
 .rules-banner--ok {
   background: color-mix(in srgb, var(--good) 14%, transparent);
   color: var(--good);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .rules-banner--err {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .rules-banner__hint {
@@ -571,7 +571,7 @@ onMounted(loadInitial);
   padding: 16px;
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .req-row.is-invalid {

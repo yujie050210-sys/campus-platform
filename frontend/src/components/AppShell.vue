@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * A 版暖屿悬浮壳：左图标栏（今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置）
+ * R7 壳层：左图标栏（今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置）
  * + 中部主工作区 + 右栏（本地画像 / 下节课或最近阅读 / 专注环 / 资料更新，窄屏收进抽屉）。
- * 液态玻璃只放在壳层（磨砂板 + 指针描边 + 边缘折射带 + 指针光斑），正文与课表保持实底。
+ * 全部实底 + 1px 细线：没有磨砂、渐变、光斑；选中项就地画实底。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -43,7 +43,6 @@ import WorkspaceSubnav from "./WorkspaceSubnav.vue";
 import RightRailPanel from "./RightRailPanel.vue";
 import ProfileDrawer from "./ProfileDrawer.vue";
 import { isNavItemActive, PRIMARY_RAIL_ITEMS, type NavItem } from "./nav";
-import { usePointerGlow } from "../composables/usePointerGlow";
 
 const auth = useAuth();
 const focus = useFocus();
@@ -63,22 +62,17 @@ const timetable = ref<AcademicTimetableResponse | null>(null);
 const scroller = ref<HTMLElement | null>(null);
 const profileOpen = ref(false);
 const railDrawerOpen = ref(false);
-const windowEl = ref<HTMLElement | null>(null);
-const rimEl = ref<HTMLElement | null>(null);
-const glowEl = ref<HTMLElement | null>(null);
-const railNavEl = ref<HTMLElement | null>(null);
-const railLensEl = ref<HTMLElement | null>(null);
 /**
- * /focus 是 100vh 的暗色页（6px 位移会在底边露出页面底色），阅读页窄屏有 position: fixed 的底部面板
- * （页面根做 transform 时它会以页面为参照定位）：这两页只做 opacity。
+ * R7 §01：换页只淡入内容根（m-page，140ms）；旧页直接卸下，没有退场时长。
+ * /focus、阅读页与错误页静切（m-page-flat）：专注页整页与壳同帧切换，错误路由跳过淡入。
  */
-const pageTransition = computed(() =>
-  route.name === "focus" || route.name === "library-doc" ? "m-page-flat" : "m-page",
-);
-/** 旧页是否正在淡出：淡出期间不回顶（否则旧页会先跳到顶部再消失），等新页进场再回顶。 */
+const FLAT_ROUTES = new Set(["focus", "library-doc", "forbidden", "not-found"]);
+const pageTransition = computed(() => (FLAT_ROUTES.has(String(route.name)) ? "m-page-flat" : "m-page"));
+/** 旧页是否正在退场：退场期间不定位滚动条（否则旧页会先跳到顶部再消失），等新页进场再处理。 */
 const pageLeaving = ref(false);
-
-usePointerGlow(windowEl, rimEl, glowEl);
+const railToggleEl = ref<HTMLButtonElement | null>(null);
+const railSheetEl = ref<HTMLElement | null>(null);
+const railCloseEl = ref<HTMLButtonElement | null>(null);
 
 const isImmersive = computed(() => Boolean(route.meta.immersive));
 const showRightRail = computed(() => Boolean(auth.user) && !isImmersive.value);
@@ -156,37 +150,123 @@ function isRailActive(item: NavItem): boolean {
 }
 
 /**
- * 左栏滑块：位置取自当前激活项（只过渡 translate，200ms --ease-standard）。
- * 设置项在底部，不在主导航里：主导航无激活项时滑块隐藏。
- * 尺寸不参与过渡，只在数值变化时直接写一次。
+ * R7 §02 / §5.1.4：`.main__scroll` 的滚动按历史条目处理——
+ * 新路由回顶；后退 / 前进恢复该条目的位置；锚点立即定位；同页 query 不动。
+ * 窗口本身不滚动（壳层占满视口），router 的 scrollBehavior 管不到这里，由壳层负责。
  */
-let lensW = 0;
-let lensH = 0;
-function placeRailLens() {
-  const nav = railNavEl.value;
-  const lens = railLensEl.value;
-  if (!nav || !lens) return;
-  const active = nav.querySelector<HTMLElement>(".icon-rail__item.is-active");
-  if (!active) {
-    lens.style.opacity = "0";
-    return;
-  }
-  const navRect = nav.getBoundingClientRect();
-  const rect = active.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  lens.style.opacity = "1";
-  if (rect.width !== lensW || rect.height !== lensH) {
-    lensW = rect.width;
-    lensH = rect.height;
-    lens.style.width = `${lensW}px`;
-    lens.style.height = `${lensH}px`;
-  }
-  lens.style.transform = `translate(${Math.round(rect.left - navRect.left)}px, ${Math.round(rect.top - navRect.top)}px)`;
+type ScrollMode = "top" | "restore" | "anchor" | "keep";
+/** 恢复位置 / 锚点的最长等待：内容到位后补上，超时即放弃。 */
+const SETTLE_WINDOW_MS = 3000;
+const MAX_SAVED_ENTRIES = 60;
+const scrollOffsets = new Map<string, number>();
+let shownPath = route.path;
+let entryKey = "";
+let popEntryKey: string | null = null;
+let scrollMode: ScrollMode = "keep";
+let enterHandled = false;
+/** 尚未到位的定位：恢复偏移或锚点 id；null 表示没有待办。 */
+let pending: { offset: number } | { anchor: string } | null = null;
+let appliedTop = 0;
+let settleTimer = 0;
+let settleObserver: ResizeObserver | null = null;
+let stopHistoryListener: (() => void) | null = null;
+
+/** 历史条目的键 = vue-router 写入 history.state 的 position + fullPath。 */
+function historyKey(fullPath: string): string {
+  const state = window.history.state as { position?: number } | null;
+  return `${typeof state?.position === "number" ? state.position : -1}${fullPath}`;
 }
 
-/** 新页进场：先把滚动条回顶，再把焦点交给新页标题。 */
+function saveScrollOffset() {
+  const box = scroller.value;
+  if (!box || !entryKey) return;
+  // 重新写入即移到末尾；超过上限时丢掉最久没用到的条目。
+  scrollOffsets.delete(entryKey);
+  scrollOffsets.set(entryKey, box.scrollTop);
+  if (scrollOffsets.size > MAX_SAVED_ENTRIES) {
+    const oldest = scrollOffsets.keys().next().value;
+    if (oldest !== undefined) scrollOffsets.delete(oldest);
+  }
+}
+
+function endSettle() {
+  pending = null;
+  settleObserver?.disconnect();
+  settleObserver = null;
+  window.clearTimeout(settleTimer);
+}
+
+/** 把待办的定位贴一次：恢复位置被内容高度夹住、或锚点还没出现时，等下一次内容变化。 */
+function trySettle() {
+  const box = scroller.value;
+  if (!box || !pending) return;
+  let top: number | null = null;
+  if ("anchor" in pending) {
+    let id = pending.anchor;
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      /* 保留原值 */
+    }
+    const target = document.getElementById(id);
+    if (target && box.contains(target)) {
+      top = box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    }
+  } else {
+    top = pending.offset;
+  }
+  if (top == null) return;
+  box.scrollTop = top;
+  appliedTop = box.scrollTop;
+  // 恢复位置被夹住说明内容还没长够，继续等；锚点已出现即完成。
+  if ("anchor" in pending || appliedTop === top) endSettle();
+}
+
+function startSettle(next: { offset: number } | { anchor: string }) {
+  const box = scroller.value;
+  endSettle();
+  if (!box) return;
+  pending = next;
+  trySettle();
+  if (!pending) return;
+  if (typeof ResizeObserver !== "function") {
+    endSettle();
+    return;
+  }
+  // 新页进场时多半只有骨架：内容长高时由 ResizeObserver 补一次。
+  settleObserver = new ResizeObserver(() => trySettle());
+  for (const child of Array.from(box.children)) settleObserver.observe(child);
+  settleTimer = window.setTimeout(endSettle, SETTLE_WINDOW_MS);
+}
+
+/** 用户或页面自己把滚动条挪走了：不再补位置。 */
+function onScrollerScroll() {
+  const box = scroller.value;
+  if (!box || !pending) return;
+  if (box.scrollTop !== appliedTop) endSettle();
+}
+
+function applyScrollMode() {
+  const box = scroller.value;
+  if (!box) return;
+  endSettle();
+  if (scrollMode === "top") {
+    box.scrollTop = 0;
+  } else if (scrollMode === "anchor") {
+    box.scrollTop = 0;
+    const anchor = route.hash.slice(1);
+    if (anchor) startSettle({ anchor });
+  } else if (scrollMode === "restore") {
+    const saved = scrollOffsets.get(entryKey);
+    if (saved == null || saved <= 0) box.scrollTop = 0;
+    else startSettle({ offset: saved });
+  }
+}
+
+/** 新页进场：先按模式定位滚动条，再把焦点交给新页标题。 */
 function onPageEnter() {
-  if (scroller.value) scroller.value.scrollTop = 0;
+  enterHandled = true;
+  applyScrollMode();
   if (document.querySelector(".el-overlay")) return;
   const main = document.querySelector<HTMLElement>(".main");
   if (!main) return;
@@ -196,8 +276,40 @@ function onPageEnter() {
 }
 
 function go(path: string) {
-  railDrawerOpen.value = false;
+  dismissRailDrawer();
   void router.push(path);
+}
+
+/** 窄屏右栏抽屉：打开后焦点入栏；关闭时归还给打开它的控件（已移除则落回页面标题）。 */
+let railTrigger: HTMLElement | null = null;
+
+function openRailDrawer() {
+  railTrigger =
+    document.activeElement instanceof HTMLElement ? document.activeElement : railToggleEl.value;
+  railDrawerOpen.value = true;
+  void nextTick(() => railCloseEl.value?.focus({ preventScroll: true }));
+}
+
+/** 不归还焦点的收起：换页、转画像、跨断点时由新目标接管焦点。 */
+function dismissRailDrawer() {
+  railTrigger = null;
+  railDrawerOpen.value = false;
+}
+
+function closeRailDrawer() {
+  if (!railDrawerOpen.value) return;
+  const active = document.activeElement;
+  // 用户已把焦点移到别处时尊重当前焦点；焦点在抽屉里或丢了才归还。
+  const shouldReturn =
+    !active || active === document.body || railSheetEl.value?.contains(active) === true;
+  const trigger = railTrigger;
+  railTrigger = null;
+  railDrawerOpen.value = false;
+  if (!shouldReturn) return;
+  void nextTick(() => {
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else document.querySelector<HTMLElement>(".topbar h1[data-page-title]")?.focus({ preventScroll: true });
+  });
 }
 
 async function loadSideData() {
@@ -300,23 +412,31 @@ async function reconnectWorkspace() {
 }
 
 watch(
-  () => route.path,
+  () => route.fullPath,
   () => {
-    railDrawerOpen.value = false;
-    // 换页时旧页正在淡出，等新页进场再回顶；同组件换参数（没有转场）时直接回顶。
+    const pathChanged = route.path !== shownPath;
+    shownPath = route.path;
+    if (pathChanged) dismissRailDrawer();
+    // 旧条目（此刻仍在前台）的位置先存下来，之后后退 / 前进可以恢复。
+    saveScrollOffset();
+    const landed = historyKey(route.fullPath);
+    scrollMode =
+      popEntryKey !== null && popEntryKey === landed
+        ? "restore"
+        : route.hash
+          ? "anchor"
+          : pathChanged
+            ? "top"
+            : "keep";
+    popEntryKey = null;
+    entryKey = landed;
+    enterHandled = false;
+    // 同组件换参没有转场：等 DOM 更新后直接处理；换组件由 onPageEnter 处理。
     void nextTick(() => {
-      if (!pageLeaving.value && scroller.value) scroller.value.scrollTop = 0;
+      if (!enterHandled && !pageLeaving.value) applyScrollMode();
     });
-    if (auth.user && !isImmersive.value) void loadSideData();
+    if (pathChanged && auth.user && !isImmersive.value) void loadSideData();
   },
-);
-
-watch(
-  () => [route.path, isImmersive.value] as const,
-  () => {
-    void nextTick(placeRailLens);
-  },
-  { immediate: true },
 );
 
 watch(
@@ -335,20 +455,37 @@ watch(
   { immediate: true },
 );
 
+/** 04：跨 1240px 断点时侧栏回到常驻，抽屉直接收起。 */
+let railQuery: MediaQueryList | null = null;
+function onRailBreakpoint(event: MediaQueryListEvent) {
+  if (!event.matches) dismissRailDrawer();
+}
+
 onBeforeUnmount(() => {
   window.clearInterval(clockTimer);
   notifications.stopPolling();
+  stopHistoryListener?.();
+  stopHistoryListener = null;
+  endSettle();
+  railQuery?.removeEventListener?.("change", onRailBreakpoint);
+  railQuery = null;
 });
 
 onMounted(async () => {
   clockTimer = window.setInterval(() => (now.value = new Date()), 20000);
-  // 首次定位不滑：先关掉过渡，放到位置后再打开。
-  const lens = railLensEl.value;
-  if (lens) lens.style.transition = "none";
-  placeRailLens();
-  void nextTick(() => {
-    if (lens) lens.style.transition = "";
+  shownPath = route.path;
+  entryKey = historyKey(route.fullPath);
+  // history.listen 只在 popstate（后退 / 前进）时触发：存下离开条目的位置，记下目标条目。
+  stopHistoryListener = router.options.history.listen((to) => {
+    saveScrollOffset();
+    popEntryKey = historyKey(to);
   });
+  railQuery = window.matchMedia?.("(max-width: 1240px)") ?? null;
+  railQuery?.addEventListener?.("change", onRailBreakpoint);
+  if (route.hash) {
+    scrollMode = "anchor";
+    applyScrollMode();
+  }
   await loadSideData();
   if (auth.user) {
     await focus.refresh();
@@ -359,24 +496,14 @@ onMounted(async () => {
 
 <template>
   <div class="shell" :class="{ 'shell--immersive': isImmersive }">
-    <div
-      ref="windowEl"
-      class="app-window"
-      :class="{ 'app-window--no-rail': !showRightRail }"
-    >
-      <!-- 液态玻璃的三个无子节点叶子：指针描边 / 边缘折射带 / 指针光斑（样式在 v4.css） -->
-      <div v-if="!isImmersive" ref="rimEl" class="app-window__rim" aria-hidden="true" />
-      <div v-if="!isImmersive" class="app-window__edge" aria-hidden="true" />
-      <div v-if="!isImmersive" ref="glowEl" class="app-window__glow" aria-hidden="true" />
-
+    <div class="app-window" :class="{ 'app-window--no-rail': !showRightRail }">
       <!-- 左图标栏：今日 / 知识库 / 助手 / 课表 / 记录 + 底部设置 -->
       <aside v-if="!isImmersive" class="icon-rail" aria-label="主导航" data-testid="primary-icon-rail">
         <RouterLink class="icon-rail__logo" to="/today" aria-label="返回今日">
           <GraduationCap :size="22" />
         </RouterLink>
 
-        <nav ref="railNavEl" class="icon-rail__nav">
-          <span ref="railLensEl" class="icon-rail__lens" aria-hidden="true" />
+        <nav class="icon-rail__nav">
           <RouterLink
             v-for="item in PRIMARY_RAIL_ITEMS"
             :key="item.to"
@@ -394,7 +521,7 @@ onMounted(async () => {
         <div class="icon-rail__foot">
           <button
             type="button"
-            class="icon-rail__focus"
+            class="icon-rail__focus m-press-sm"
             aria-label="进入专注模式"
             title="专注模式"
             @click="go('/focus')"
@@ -478,11 +605,12 @@ onMounted(async () => {
 
               <button
                 v-if="showRightRail"
+                ref="railToggleEl"
                 class="icon-pill rail-drawer-toggle"
                 type="button"
                 aria-label="打开右侧工作栏"
                 data-testid="mobile-rail-toggle"
-                @click="railDrawerOpen = true"
+                @click="openRailDrawer"
               >
                 <PanelRight :size="15" />
               </button>
@@ -527,7 +655,7 @@ onMounted(async () => {
             </button>
           </div>
 
-          <div ref="scroller" class="main__scroll">
+          <div ref="scroller" class="main__scroll" @scroll="onScrollerScroll">
             <template v-if="canRenderWorkspaceView">
               <WorkspaceSubnav />
               <RouterView v-slot="{ Component }">
@@ -563,23 +691,24 @@ onMounted(async () => {
       </aside>
     </div>
 
-    <!-- 窄屏右栏抽屉：遮罩自带一层磨砂（无子节点的 ::before），面板实底 -->
+    <!-- 窄屏右栏抽屉：纯色遮罩 + 实底面板；面板从右靠近 4px（200ms 入，140ms 出只淡出） -->
     <Teleport to="body">
       <Transition name="rail-veil">
         <div
           v-if="railDrawerOpen && showRightRail"
-          class="rail-drawer-backdrop glass-overlay"
+          class="rail-drawer-backdrop"
           data-testid="right-rail-drawer"
-          @click.self="railDrawerOpen = false"
+          @click.self="closeRailDrawer"
         >
-          <div class="rail-drawer-sheet" role="dialog" aria-modal="true" aria-label="侧栏抽屉">
+          <div ref="railSheetEl" class="rail-drawer-sheet" role="dialog" aria-modal="true" aria-label="侧栏抽屉">
           <div class="rail-drawer-sheet__head">
             <strong>工作台侧栏</strong>
             <button
+              ref="railCloseEl"
               type="button"
               class="rail-drawer-sheet__close"
               aria-label="关闭侧栏抽屉"
-              @click="railDrawerOpen = false"
+              @click="closeRailDrawer"
             >
               <X :size="16" />
             </button>
@@ -590,10 +719,10 @@ onMounted(async () => {
             :week-minutes="weekMinutes"
             in-drawer
             @open-profile="
-              railDrawerOpen = false;
+              dismissRailDrawer();
               profileOpen = true;
             "
-            @navigate="railDrawerOpen = false"
+            @navigate="dismissRailDrawer"
           />
           </div>
         </div>
@@ -619,7 +748,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* 左图标栏（A 版 84px 暖色凹槽） */
+/* 左图标栏：实底凹槽 + 右侧细线；选中项就地画实底 */
 .icon-rail {
   position: relative;
   z-index: 2;
@@ -628,26 +757,23 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   padding: 14px 0 12px;
-  border-radius: 32px;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border-right: 1px solid var(--line);
   min-height: 0;
 }
 
 .icon-rail__logo {
   width: 48px;
   height: 48px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
   display: grid;
   place-items: center;
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 22px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  background: var(--btn);
+  color: var(--btn-ink);
   flex: none;
 }
 
 .icon-rail__nav {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -657,10 +783,10 @@ onMounted(async () => {
 
 .icon-rail__item {
   position: relative;
-  z-index: 1;
   width: 60px;
   height: 56px;
-  border-radius: 20px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -669,48 +795,22 @@ onMounted(async () => {
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 500;
-  transition: color var(--dur-base) var(--ease);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
-.icon-rail__item:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .icon-rail__item:hover {
+    color: var(--ink);
+  }
 }
 
+/* 03：新主项的底 90ms；旧项失去 .is-active 时没有 transition，直接换回。
+   字重不变：选中只换底与墨色，文字坐标不动。 */
 .icon-rail__item.is-active {
-  color: var(--accent-deep);
-  font-weight: 650;
-}
-
-/* 滑块：只过渡 transform（200ms --ease-standard）与 opacity。
-   尺寸不做过渡（附录 B：transition width/height 直接打回）：主导航各项等尺寸，直接赋值即可。 */
-.icon-rail__lens {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 0;
-  width: 60px;
-  height: 56px;
-  border-radius: 20px;
-  background: var(--lens);
-  box-shadow: inset 0 1px 0 var(--card-line), inset 0 0 0 1px var(--card-edge), var(--shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform var(--dur-base) var(--ease-standard),
-    opacity var(--dur-fast) var(--ease);
-}
-
-.icon-rail__lens::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -5px;
-  width: 18px;
-  height: 3px;
-  margin-left: -9px;
-  border-radius: 3px;
-  background: var(--accent);
-  box-shadow: 0 0 12px var(--accent-glow);
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--ink);
+  transition: background-color var(--dur-instant) var(--ease-standard);
 }
 
 .icon-rail__label {
@@ -728,13 +828,22 @@ onMounted(async () => {
 .icon-rail__focus {
   width: 52px;
   height: 52px;
-  border-radius: 18px;
+  border-radius: var(--r-md);
   display: grid;
   place-items: center;
-  border: 0;
-  color: var(--accent-ink);
-  background: var(--accent-grad);
-  box-shadow: 0 12px 24px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  /* 悬停只过渡边线，按下只过渡缩放（.m-press-sm 提供 :active 与粗指针归零）。 */
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    transform var(--dur-instant) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-rail__focus:hover {
+    border-color: var(--ink-3);
+  }
 }
 
 .icon-rail__settings {
@@ -750,9 +859,9 @@ onMounted(async () => {
 .demo-chip {
   padding: 2px 9px;
   border-radius: var(--r-pill);
-  border: 1px solid var(--accent-line);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--ink-2);
   font-size: 11px;
   font-weight: 650;
 }
@@ -770,12 +879,10 @@ onMounted(async () => {
 .mini-av {
   font-size: 12px;
   font-weight: 700;
-  color: var(--accent-deep);
+  color: var(--ink);
 }
 
-/* 遮罩的磨砂在无子节点的 ::before 上（v4.css 的 .glass-overlay::before）。
-   实测：祖先 opacity < 1 时后代的磨砂整块消失，所以根节点只过渡 background-color，
-   淡入淡出写在 ::before（磨砂板）和面板上。 */
+/* 04：遮罩随根淡入（200ms），面板从右靠近 4px；出只淡出（140ms），不做位移。 */
 .rail-drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -783,67 +890,42 @@ onMounted(async () => {
   background: var(--scrim);
   display: flex;
   justify-content: flex-end;
-  transition: background-color var(--dur-veil) var(--ease);
-}
-
-.rail-drawer-backdrop::before {
-  transition: opacity var(--dur-veil) var(--ease);
 }
 
 .rail-drawer-sheet {
   position: relative;
   width: min(320px, 90vw);
   height: 100%;
-  background: var(--shell-solid);
-  border-left: 1px solid var(--line-2);
-  box-shadow: var(--shell-shadow);
+  background: var(--card);
+  border-left: 1px solid var(--line);
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition:
-    opacity var(--dur-slow) var(--ease-enter),
-    transform var(--dur-slow) var(--ease-enter);
+}
+
+.rail-veil-enter-active {
+  transition: opacity var(--dur-base) var(--ease-enter);
+}
+
+.rail-veil-enter-active .rail-drawer-sheet {
+  transition: transform var(--dur-base) var(--ease-enter);
 }
 
 .rail-veil-enter-from {
-  background-color: transparent;
-}
-
-.rail-veil-enter-from::before {
   opacity: 0;
 }
 
 .rail-veil-enter-from .rail-drawer-sheet {
-  opacity: 0;
-  transform: translateX(var(--shift-ceiling));
+  transform: translateX(var(--shift-sm));
 }
 
 .rail-veil-leave-active {
-  transition: background-color var(--dur-page) var(--ease-exit);
-}
-
-.rail-veil-leave-active::before {
-  transition: opacity var(--dur-page) var(--ease-exit);
-}
-
-.rail-veil-leave-active .rail-drawer-sheet {
-  transition:
-    opacity var(--dur-page) var(--ease-exit),
-    transform var(--dur-page) var(--ease-exit);
+  transition: opacity var(--dur-fast) var(--ease-exit);
 }
 
 .rail-veil-leave-to {
-  background-color: transparent;
-}
-
-.rail-veil-leave-to::before {
   opacity: 0;
-}
-
-.rail-veil-leave-to .rail-drawer-sheet {
-  opacity: 0;
-  transform: translateX(var(--shift-ceiling));
 }
 
 .rail-drawer-sheet__head {
@@ -857,19 +939,26 @@ onMounted(async () => {
 .rail-drawer-sheet__close {
   width: 30px;
   height: 30px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--line);
-  background: var(--card-solid);
+  background: var(--card);
   color: var(--ink-2);
   display: grid;
   place-items: center;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail-drawer-sheet__close:hover {
+    border-color: var(--ink-3);
+  }
 }
 
 .session-expired-banner {
   margin: 0 20px 10px;
   padding: 10px 14px;
-  border-radius: 14px;
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
   background: var(--color-warning-bg);
   color: var(--ink);
   font-size: 12.5px;
@@ -884,8 +973,8 @@ onMounted(async () => {
   max-width: 480px;
   padding: 24px 20px;
   border-radius: var(--r-lg);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  background: var(--card-solid);
+  border: 1px solid var(--line);
+  background: var(--card);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -906,13 +995,13 @@ onMounted(async () => {
   background: var(--good);
 }
 
+.sync-dot--syncing {
+  background: var(--ink-3);
+}
+
 .sync-dot--offline,
 .sync-dot--paused_auth {
   background: var(--warn);
-}
-
-.sync-dot--syncing {
-  background: var(--c3);
 }
 
 .sync-dot--error {
@@ -926,31 +1015,12 @@ onMounted(async () => {
   padding: 0 4px;
   border-radius: var(--r-pill);
   background: var(--bad);
-  color: #fff;
+  color: var(--btn-ink);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.shell--immersive {
-  padding: 0;
-}
-
-.shell--immersive .app-window {
-  display: flex;
-  height: calc(100vh - var(--desktop-titlebar-h, 0px));
-  min-height: calc(100vh - var(--desktop-titlebar-h, 0px));
-  padding: 0;
-  gap: 0;
-  border-radius: 0;
-  border: 0;
-  background: var(--color-tile);
-  box-shadow: none;
-}
-
-.shell--immersive .app-window::before {
-  display: none;
 }
 
 @media (max-width: 1240px) {
@@ -967,13 +1037,14 @@ onMounted(async () => {
   .icon-rail {
     flex-direction: row;
     padding: 6px 8px;
-    border-radius: 18px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
     overflow-x: auto;
   }
   .icon-rail__logo {
     width: 36px;
     height: 36px;
-    border-radius: 12px;
+    border-radius: 8px;
   }
   .icon-rail__nav {
     flex-direction: row;
@@ -982,7 +1053,6 @@ onMounted(async () => {
   .icon-rail__item {
     width: 54px;
     height: 44px;
-    border-radius: 12px;
     flex: none;
   }
   .icon-rail__foot {
@@ -993,7 +1063,7 @@ onMounted(async () => {
   .icon-rail__focus {
     width: 38px;
     height: 38px;
-    border-radius: 12px;
+    border-radius: 8px;
   }
   .icon-rail__settings {
     height: 44px;

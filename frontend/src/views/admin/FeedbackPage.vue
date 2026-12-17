@@ -374,7 +374,7 @@ onMounted(load);
   font-size: 13px;
   color: var(--ink);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   border-radius: var(--r-sm);
   padding: 10px 12px;
 }
@@ -421,13 +421,13 @@ onMounted(load);
 .banner-ok {
   background: color-mix(in srgb, var(--good) 14%, transparent);
   color: var(--good);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .pager {

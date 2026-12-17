@@ -439,13 +439,15 @@ onMounted(load);
   padding: 18px 20px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
   cursor: pointer;
-  transition: box-shadow var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .plan-card:hover {
   box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--card-line);
+}
 }
 
 .plan-head {

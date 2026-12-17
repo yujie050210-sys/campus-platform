@@ -43,19 +43,8 @@ function back() {
   gap: 12px;
   padding: 36px 32px 32px;
   border-radius: var(--v4-radius-panel);
-  border: 1px solid var(--v4-glass-stroke);
-  background:
-    radial-gradient(180% 140% at 0% 0%, var(--error-sheen) 0%, var(--error-mid) 55%, var(--error-end) 100%);
-  box-shadow: var(--v4-shadow-panel);
-  --error-sheen: rgba(255, 255, 255, 0.74);
-  --error-mid: rgba(255, 255, 255, 0.28);
-  --error-end: rgba(255, 255, 255, 0.16);
-}
-
-:root[data-theme="dark"] .error-card {
-  --error-sheen: rgba(255, 255, 255, 0.10);
-  --error-mid: rgba(255, 255, 255, 0.04);
-  --error-end: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--line);
+  background: var(--card);
 }
 
 .code {

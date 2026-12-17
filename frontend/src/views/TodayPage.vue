@@ -83,12 +83,7 @@ const busyId = ref<number | null>(null);
 
 /** 勾选完成 / 撤销的一次性播报 */
 const announce = ref("");
-/** Completion Bloom 的一次性信号：只在勾完最后一个任务那一次为 true */
-const bloom = ref(false);
-let bloomTimer = 0;
-
-/** Check Draw 的乐观态：先在原节点画出勾号，140ms 后再拉真实数据重排 */
-const CHECK_DRAW_MS = 140;
+/** 勾选乐观态：先画勾号，等回执与数据回来再重排（无人工等待） */
 const pendingDone = ref<Set<number>>(new Set());
 const isChecked = (task: Task) => task.status === "done" || pendingDone.value.has(task.id);
 
@@ -482,7 +477,6 @@ async function loadRecent() {
 async function finishToggleUi(task: Task, willDone: boolean) {
   if (willDone) pendingDone.value.add(task.id);
   else pendingDone.value.delete(task.id);
-  await new Promise((resolve) => window.setTimeout(resolve, CHECK_DRAW_MS));
   await load(false);
   pendingDone.value.delete(task.id);
   busyId.value = null;
@@ -500,11 +494,6 @@ async function finishToggleUi(task: Task, willDone: boolean) {
   announce.value = willDone
     ? `已把「${task.title}」标记完成，已移入已完成区`
     : `已撤销「${task.title}」的完成状态`;
-  if (willDone && allDone.value) {
-    bloom.value = true;
-    window.clearTimeout(bloomTimer);
-    bloomTimer = window.setTimeout(() => (bloom.value = false), 600);
-  }
 }
 
 async function toggle(task: Task) {
@@ -729,7 +718,6 @@ let clockTimer = 0;
 
 onBeforeUnmount(() => {
   window.clearInterval(clockTimer);
-  window.clearTimeout(bloomTimer);
 });
 
 onMounted(() => {
@@ -885,7 +873,7 @@ onMounted(() => {
         </section>
 
         <!-- 今日指标带 -->
-        <section class="metric-band" :class="{ 'is-bloom': bloom }" aria-label="今日指标">
+        <section class="metric-band" aria-label="今日指标">
           <div class="metric">
             <div class="metric__main">
               <span class="metric__label">今日专注</span>
@@ -1318,8 +1306,8 @@ onMounted(() => {
   min-width: 74px;
   height: 58px;
   padding: 8px 18px 12px 14px;
-  border-radius: 22px 0 0 0;
-  background: var(--accent-grad);
+  border-radius: var(--r-lg) 0 0 0;
+  background: var(--btn);
   color: var(--accent-ink);
   display: grid;
   place-items: center;
@@ -1362,18 +1350,6 @@ onMounted(() => {
 .metric-band {
   position: relative;
   overflow: hidden;
-}
-
-.metric-band.is-bloom::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  background-image: radial-gradient(closest-side, var(--color-primary), transparent 72%);
-  opacity: 0;
-  animation: m-bloom var(--dur-ceiling) var(--ease-enter) 1 both;
-  pointer-events: none;
 }
 
 .metric-band > .metric {

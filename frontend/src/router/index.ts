@@ -289,7 +289,8 @@ export const router = createRouter({
   routes,
   scrollBehavior(to, _from, saved) {
     if (saved) return saved;
-    if (to.hash) return { el: to.hash, behavior: "smooth" };
+    // R7：锚点立即定位，普通模式也用 auto（不补间滚动）
+    if (to.hash) return { el: to.hash, behavior: "auto" };
     return { top: 0 };
   },
 });

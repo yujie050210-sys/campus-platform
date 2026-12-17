@@ -583,7 +583,7 @@ onBeforeUnmount(() => {
   padding: 10px 12px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .pdf-viewer__nav,
@@ -619,7 +619,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-sm);
   background: var(--color-warning-bg);
   color: var(--color-warning);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .pdf-viewer__error,
@@ -633,7 +633,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-md);
   background: var(--color-warning-bg);
   color: var(--color-warning);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -649,7 +649,7 @@ onBeforeUnmount(() => {
   padding: 16px;
   border-radius: var(--r-lg);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   min-height: 360px;
   display: flex;
   justify-content: center;
@@ -660,7 +660,6 @@ onBeforeUnmount(() => {
   position: relative;
   /* 纸面固定为白色：PDF 画布本身不透明，页面在暗色主题下也保持白纸。 */
   background: #fff;
-  box-shadow: var(--shadow);
 }
 
 .pdf-viewer__canvas {
@@ -686,6 +685,5 @@ onBeforeUnmount(() => {
   border-radius: var(--r-pill);
   background: var(--focus-card-bg);
   color: var(--on-dark);
-  box-shadow: var(--shadow);
 }
 </style>

@@ -196,8 +196,11 @@ onMounted(load);
   color: var(--ink);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .doc-link:hover {
   color: var(--accent-deep);
+}
 }
 
 .progress {

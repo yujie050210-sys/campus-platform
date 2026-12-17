@@ -307,8 +307,11 @@ onBeforeUnmount(() => {
   transition: background-color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .desktop-titlebar__blocked-btn:hover {
   background: color-mix(in srgb, var(--on-dark) 22%, transparent);
+}
 }
 
 .desktop-titlebar__controls {
@@ -333,16 +336,19 @@ onBeforeUnmount(() => {
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .desktop-titlebar__ctrl:hover {
   background: color-mix(in srgb, var(--on-dark) 12%, transparent);
 }
-
-.desktop-titlebar__ctrl:active {
-  transform: scale(var(--press-scale-sm));
 }
+
+
+@media (hover: hover) and (pointer: fine) {
 
 .desktop-titlebar__ctrl--close:hover {
   background: var(--bad);
-  color: var(--on-dark);
+  color: var(--btn-ink);
+}
 }
 </style>

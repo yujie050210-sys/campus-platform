@@ -25,14 +25,7 @@ defineProps<{
   border-radius: var(--r-lg);
   padding: 40px 24px;
   text-align: center;
-  background-color: var(--card-solid);
-  background-image: repeating-linear-gradient(
-    120deg,
-    var(--well) 0px,
-    var(--well) 1px,
-    transparent 1px,
-    transparent 9px
-  );
+  background: var(--card);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -46,7 +39,7 @@ defineProps<{
 .empty__badge {
   width: 44px;
   height: 44px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
   background: var(--accent-soft);
   color: var(--accent-deep);
   display: grid;
@@ -57,7 +50,7 @@ defineProps<{
 .empty.compact .empty__badge {
   width: 34px;
   height: 34px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   margin-bottom: 8px;
 }
 

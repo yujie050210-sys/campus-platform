@@ -427,7 +427,7 @@ async function remove() {
 }
 
 .danger-block {
-  box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--bad) 26%, transparent), inset 0 1px 0 var(--card-line);
+  border: 1px solid color-mix(in srgb, var(--bad) 26%, transparent);
 }
 
 .delete-result {

@@ -73,7 +73,7 @@ function toggleTransparency() {
     if (transparencyOff.value) document.documentElement.dataset.transparency = "off";
     else delete document.documentElement.dataset.transparency;
   }
-  ElMessage.success(transparencyOff.value ? "已关闭透明效果" : "已恢复液态玻璃");
+  ElMessage.success(transparencyOff.value ? "已关闭透明效果" : "已恢复默认外观");
 }
 
 async function saveReminders() {
@@ -159,7 +159,7 @@ async function persistAppearance(patch: {
         >
           <span class="theme-text">
             <strong>亮色</strong>
-            <small>暖纸白 · WARM ISLE</small>
+            <small>浅灰白 · MAGPIE LIGHT</small>
           </span>
           <Check v-if="themeMode === 'light'" :size="14" class="theme-check" />
           <Sun v-else :size="14" class="theme-icon" />
@@ -175,7 +175,7 @@ async function persistAppearance(patch: {
         >
           <span class="theme-text">
             <strong>暗色</strong>
-            <small>深炭玻璃 · WARM ISLE NIGHT</small>
+            <small>炭黑 · MAGPIE DARK</small>
           </span>
           <Check v-if="themeMode === 'dark'" :size="14" class="theme-check" />
           <Moon v-else :size="14" class="theme-icon" />
@@ -227,7 +227,7 @@ async function persistAppearance(patch: {
       </label>
       <label class="checkline">
         <input type="checkbox" :checked="transparencyOff" @change="toggleTransparency" />
-        关闭透明效果（关闭液态玻璃的模糊与折射，壳层退回实底；写入本机偏好）
+        关闭透明效果（当前界面全部为实底，此开关仅保留兼容，不改变外观；写入本机偏好）
       </label>
     </section>
 

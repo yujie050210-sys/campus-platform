@@ -1,278 +1,135 @@
 /* ============================================================================
- * 动效基座
- * 规则来源：docs/动效设计规范.md §11.2（v1.1）+ docs/动效体验审查.md（冲突以审查为准）
+ * 动效基座 · R7
+ * 规则来源：tmp/redo/golf-r7-motion.md（Golf / Astra 裁决；与 docs/动效设计规范.md 冲突处以 R7 为准）
  *
- * 四条不可协商的红线：
- * 1. 颜色快（90–140ms）/ 位置慢（200–280ms）；位移 ≤16px；单元素进场 ≤280ms。
- * 2. 磨砂元素（backdrop-filter）的「本体 / 祖先 / 后代」都不做 transform 动画 → 只做 opacity。
- * 3. 状态可见性（勾号、已打卡、已写入、已结束）必须是普通 CSS 终态，不能靠 keyframes。
- * 4. 动效代码零主题分支：主题差异只在 tokens.css 的 3 个变量里。
+ * 1. 时间只有四个值（0 / 90 / 140 / 200ms）与三条曲线，全部在 tokens.css 定义。
+ * 2. 全站无循环、无弹簧、无过冲；状态识别靠文字、形状、勾、线和明确的控件位置。
+ * 3. 状态可见性（勾号、已打卡、已写入、已结束）是普通 CSS 终态，不靠 keyframes。
+ * 4. 动效代码零主题分支：主题差异只在 tokens.css 的视觉令牌里。
  * ========================================================================== */
 
 /* ---------------------------- 1. 工具类 ---------------------------- */
 
-/* 按压：显式列属性，禁止 transition: all */
+/* 独立文字按钮按下：下移 1px（表单密集区用底色，不位移） */
 .m-press {
   transition:
-    transform var(--dur-fast) var(--ease-standard),
-    background-color var(--dur-fast) var(--ease-standard),
-    border-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard),
-    opacity var(--dur-fast) var(--ease-standard);
+    transform var(--dur-instant) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
 }
 .m-press:active {
-  transform: scale(var(--press-scale));
+  transform: translateY(var(--shift-press));
 }
-.m-press:disabled:active {
+.m-press:disabled:active,
+.m-press[aria-disabled="true"]:active {
   transform: none;
 }
 
+/* 无文字的小图标按下：中心缩放 .98，不与位移叠加 */
 .m-press-sm {
-  transition: transform var(--dur-fast) var(--ease-standard);
+  transition: transform var(--dur-instant) var(--ease-standard);
 }
 .m-press-sm:active {
   transform: scale(var(--press-scale-sm));
 }
-.m-press-sm:disabled:active {
+.m-press-sm:disabled:active,
+.m-press-sm[aria-disabled="true"]:active {
   transform: none;
 }
 
-/* 只做颜色反馈、绝不位移（表格行 / 列表行专用） */
+/* 行 / 列表项：只换底色与边线，绝不位移 */
 .m-hit {
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     border-color var(--dur-fast) var(--ease-standard);
 }
 
-/* 卡片组首次挂载：最多 5 项 × 24ms，总 stagger ≤96ms */
-.m-stagger > * {
-  animation: m-rise var(--dur-slow) var(--ease-enter) backwards;
-}
-.m-stagger > *:nth-child(1) {
-  animation-delay: 0ms;
-}
-.m-stagger > *:nth-child(2) {
-  animation-delay: calc(var(--stagger) * 1);
-}
-.m-stagger > *:nth-child(3) {
-  animation-delay: calc(var(--stagger) * 2);
-}
-.m-stagger > *:nth-child(4) {
-  animation-delay: calc(var(--stagger) * 3);
-}
-.m-stagger > *:nth-child(5) {
-  animation-delay: calc(var(--stagger) * 4);
-}
-.m-stagger > *:nth-child(n + 6) {
-  animation-delay: calc(var(--stagger) * 4);
+/* 键盘按下与焦点环：零缩放、零位移 */
+button:active:focus-visible,
+a:active:focus-visible,
+[role="button"]:active:focus-visible {
+  transform: none !important;
 }
 
-/* 不确定进度条：全站唯一允许的无限循环（role="progressbar"） */
-.m-indeterminate {
-  animation: m-indeterminate 1.1s linear infinite;
-}
+/* ---------------------------- 2. Vue <Transition> ---------------------------- */
 
-/* ---------------------------- 2. 通用 keyframes ---------------------------- */
-
-@keyframes m-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes m-rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes m-sink {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--shift-sm)));
-  }
-}
-
-/* 底部浮层落座（translateY 版）已删除：它唯一的用途是磨砂元素，
-   而磨砂元素本体做 transform 会建立 backdrop root（§9.5-1）。
-   保留这个 keyframe 等于给下一个人递一把枪，要位移请另起名字。 */
-
-/* 唤起类：面板 / 抽屉 */
-@keyframes m-panel {
-  from {
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--shift-md))) scale(var(--enter-scale));
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes m-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-/* L3 装饰光晕：被父级 overflow: hidden 裁切，不承载内容 */
-@keyframes m-bloom {
-  0% {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  22% {
-    opacity: var(--motion-bloom-alpha);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.12);
-  }
-}
-
-@keyframes m-indeterminate {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(320%);
-  }
-}
-
-/* ---------------------------- 3. Vue <Transition> ---------------------------- */
-
-/* 路由接续：进出都短，退场只有 opacity（正在消失的东西不需要位移） */
+/* 01 换页面：只淡入内容根（.94→1，140ms）；旧页无退场，直接卸下 */
 .m-page-enter-active {
-  transition:
-    opacity 180ms var(--ease-enter),
-    transform 180ms var(--ease-enter);
-}
-.m-page-leave-active {
-  transition: opacity var(--dur-instant) var(--ease-exit);
+  transition: opacity var(--dur-fast) var(--ease-enter);
 }
 .m-page-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.m-page-leave-to {
-  opacity: 0;
+  opacity: 0.94;
 }
 
-/* 满屏沉浸页（/focus）：只做 opacity。
-   6px 位移会让 100vh 的暗色页在底部露出 6px 的页面底色，184ms 的闪条比动效更显眼。 */
-.m-page-flat-enter-active {
-  transition: opacity 180ms var(--ease-enter);
-}
-.m-page-flat-leave-active {
-  transition: opacity var(--dur-instant) var(--ease-exit);
-}
-.m-page-flat-enter-from,
-.m-page-flat-leave-to {
-  opacity: 0;
-}
+/* m-page-flat：静切（/focus、阅读页、错误页）。不定义任何过渡类。 */
 
-/* 骨架 → 内容交叉 */
+/* 09 / 75 内容首次到位：整块淡入一次（.94→1，140ms），退场 0 */
 .m-fade-enter-active {
-  transition: opacity var(--dur-base) var(--ease-enter);
+  transition: opacity var(--dur-fast) var(--ease-enter);
 }
-.m-fade-leave-active {
-  transition: opacity var(--dur-instant) var(--ease-exit);
-}
-.m-fade-enter-from,
-.m-fade-leave-to {
-  opacity: 0;
+.m-fade-enter-from {
+  opacity: 0.94;
 }
 
-/* 命令面板类浮层（遮罩用 .palette-* 单独控制，见 CommandPalette.vue） */
+/* 27 / 31 专注阶段切换：淡入 140ms，退场 0 */
+.m-stage-enter-active {
+  transition: opacity var(--dur-fast) var(--ease-enter);
+}
+.m-stage-enter-from {
+  opacity: 0.94;
+}
+
+/* 67 命令面板类浮层：200ms 入（从上方靠近 4px），140ms 出只淡出 */
 .m-panel-enter-active {
   transition:
-    opacity var(--dur-slow) var(--ease-enter),
-    transform var(--dur-slow) var(--ease-enter);
-}
-.m-panel-leave-active {
-  transition: opacity 180ms var(--ease-exit);
+    opacity var(--dur-base) var(--ease-enter),
+    transform var(--dur-base) var(--ease-enter);
 }
 .m-panel-enter-from {
   opacity: 0;
-  transform: translateY(calc(-1 * var(--shift-md))) scale(var(--enter-scale));
+  transform: translateY(calc(-1 * var(--shift-sm)));
+}
+.m-panel-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-exit);
 }
 .m-panel-leave-to {
   opacity: 0;
 }
 
-/* 右侧抽屉 */
+/* 49 来源抽屉：只淡入，零位移 */
 .m-drawer-enter-active {
-  transition:
-    opacity var(--dur-slow) var(--ease-enter),
-    transform var(--dur-slow) var(--ease-enter);
+  transition: opacity var(--dur-base) var(--ease-enter);
 }
 .m-drawer-leave-active {
-  transition:
-    opacity var(--dur-base) var(--ease-exit),
-    transform var(--dur-base) var(--ease-exit);
+  transition: opacity var(--dur-fast) var(--ease-exit);
 }
-.m-drawer-enter-from {
-  opacity: 0;
-  transform: translateX(var(--shift-ceiling));
-}
+.m-drawer-enter-from,
 .m-drawer-leave-to {
   opacity: 0;
-  transform: translateX(var(--shift-ceiling));
 }
 
-/* 浮层落座：当前唯一使用点是 FocusBar（磨砂元素）→ 只做 opacity。
-   名字用 m-veil，与规范 §5.2 对齐：它是「薄幕」，不是会位移的 dock。
-   **不写 translateY**：磨砂元素的本体做 transform 会建立 backdrop root，
-   WebView2 上表现为模糊失效 / 边界撕裂（§9.5-1）。 */
+/* 32 专注条独立恢复会话：140ms 入、90ms 出，仅 opacity */
 .m-veil-enter-active {
-  transition: opacity 160ms var(--ease-standard);
+  transition: opacity var(--dur-fast) var(--ease-standard);
 }
 .m-veil-leave-active {
-  transition: opacity 160ms var(--ease-exit);
+  transition: opacity var(--dur-instant) var(--ease-exit);
 }
 .m-veil-enter-from,
 .m-veil-leave-to {
   opacity: 0;
 }
 
-/* Focus 页：预设置区 ↔ 计时区 内容替换 */
-.m-stage-enter-active {
-  transition:
-    opacity var(--dur-base) var(--ease-enter),
-    transform var(--dur-base) var(--ease-enter);
-}
-.m-stage-leave-active {
-  transition:
-    opacity 120ms var(--ease-exit),
-    transform 120ms var(--ease-exit);
-}
-.m-stage-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.m-stage-leave-to {
-  opacity: 0;
-  transform: translateY(calc(-1 * 6px));
+/* 13 / 25 小标记（勾号）：挂载时 opacity 0→1 一次，90ms；终态是普通 CSS 状态 */
+@keyframes m-mark {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-/* ---------------------------- 4. 焦点与滚动锚点 ---------------------------- */
+/* ---------------------------- 3. 焦点与滚动锚点 ---------------------------- */
 
 /* sticky 导航会遮住 Tab 到的元素 */
 html {
@@ -284,104 +141,93 @@ html {
   outline: none;
 }
 
-/* ---------------------------- 5. 移动端断层（≤734px） ---------------------------- */
-/* 只覆盖令牌与 transform 值，不在组件里写第二套分支 —— 否则会出现两套 bug。 */
+/* ---------------------------- 4. 窄屏与粗指针 ---------------------------- */
+/* ≤760px 随壳横排、粗指针：取消自动位移与按压缩放（只影响动效，不重定布局断点）。 */
 
-@media (max-width: 734px) {
-  :root {
-    --shift-xs: 0px;
-    --shift-sm: 0px;
-    --shift-md: 0px;
-    --shift-lg: 0px;
-    --stagger: 0ms;
-  }
-
-  /* 触屏 :active 会「黏住」（松手才归位），只留颜色 */
+@media (max-width: 760px), (pointer: coarse) {
   .m-press:active,
-  .m-press-sm:active {
-    transform: none;
+  .m-press-sm:active,
+  .btn:active,
+  .send-btn:active,
+  .next:active {
+    transform: none !important;
   }
 
-  /* 路由接续：只 opacity，且更短（低端 GPU + 与滚动位置竞争） */
-  .m-page-enter-active,
-  .m-page-flat-enter-active {
-    transition: opacity 120ms var(--ease-enter);
-  }
-  .m-page-leave-active,
-  .m-page-flat-leave-active {
-    transition: opacity 80ms var(--ease-exit);
-  }
-  .m-page-enter-from {
-    transform: none;
-  }
-
-  /* 整块缩放易触发重栅格化 */
-  .m-panel-enter-active {
-    transition: opacity var(--dur-base) var(--ease-enter);
-  }
   .m-panel-enter-from {
     transform: none;
   }
-  .m-stage-leave-active,
-  .m-stage-enter-active {
-    transition: opacity 120ms var(--ease-standard);
-  }
-  .m-stage-enter-from,
-  .m-stage-leave-to {
-    transform: none;
-  }
-  .m-drawer-enter-from,
-  .m-drawer-leave-to {
-    transform: translateX(var(--shift-ceiling));
-  }
+}
+
+/* ---------------------------- 5. 主题不补间 ---------------------------- */
+/* 79：theme.ts 切换前挂 data-theme-switching，跨一次实际绘制后由最后一次切换解除。 */
+
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 /* ---------------------------- 6. 降级 ---------------------------- */
+/* 任一开关都能关停：系统减少动态效果 或 html[data-motion="off"]。
+   覆盖根、全部后代、伪元素与 body 下的 Teleport；Element Plus、scoped 样式同样被 !important 压住。 */
 
-/* L1：prefers-reduced-motion —— 位移/缩放归零，opacity 瞬切，一次性 keyframes 不显示 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-delay: 0ms !important;
-    transition-delay: 0ms !important;
-  }
-
-  /* stagger 直接到终态，绝不停在 opacity:0 */
-  .m-stagger > * {
     animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-  }
-
-  .m-indeterminate {
-    animation: none !important;
-    transform: none !important;
-  }
-
-  .m-press:active,
-  .m-press-sm:active,
-  /* 既有按钮的按压缩放也归零：L1 要求「所有位移/缩放归零」 */
-  .btn:active,
-  .nav-icon:active,
-  .send-btn:active:not(:disabled) {
-    transform: none !important;
-  }
-
-  .m-page-enter-from,
-  .m-stage-enter-from,
-  .m-stage-leave-to,
-  .m-panel-enter-from,
-  .m-drawer-enter-from,
-  .m-drawer-leave-to {
-    transform: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* L2：答辩保险开关（默认不启用，值可由 localStorage 写入 data-motion="off"） */
+html[data-motion="off"],
 html[data-motion="off"] *,
 html[data-motion="off"] *::before,
 html[data-motion="off"] *::after {
   animation: none !important;
   transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* 清掉动态起点：可见节点立即处于可读终态，关闭节点即时移除（不写全局 transform / opacity）。 */
+@media (prefers-reduced-motion: reduce) {
+  .m-page-enter-from,
+  .m-fade-enter-from,
+  .m-stage-enter-from,
+  .m-panel-enter-from,
+  .m-panel-leave-to,
+  .m-drawer-enter-from,
+  .m-drawer-leave-to,
+  .m-veil-enter-from,
+  .m-veil-leave-to,
+  .palette-enter-from,
+  .palette-enter-from .palette,
+  .palette-leave-to,
+  .rail-veil-enter-from,
+  .rail-veil-enter-from .rail-drawer-sheet,
+  .rail-veil-leave-to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html[data-motion="off"] .m-page-enter-from,
+html[data-motion="off"] .m-fade-enter-from,
+html[data-motion="off"] .m-stage-enter-from,
+html[data-motion="off"] .m-panel-enter-from,
+html[data-motion="off"] .m-panel-leave-to,
+html[data-motion="off"] .m-drawer-enter-from,
+html[data-motion="off"] .m-drawer-leave-to,
+html[data-motion="off"] .m-veil-enter-from,
+html[data-motion="off"] .m-veil-leave-to,
+html[data-motion="off"] .palette-enter-from,
+html[data-motion="off"] .palette-enter-from .palette,
+html[data-motion="off"] .palette-leave-to,
+html[data-motion="off"] .rail-veil-enter-from,
+html[data-motion="off"] .rail-veil-enter-from .rail-drawer-sheet,
+html[data-motion="off"] .rail-veil-leave-to {
+  opacity: 1 !important;
+  transform: none !important;
 }

@@ -574,7 +574,7 @@ onMounted(load);
   margin-bottom: 16px;
   border-radius: var(--r-md);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
   flex-wrap: wrap;
 }
 
@@ -609,10 +609,8 @@ onMounted(load);
   overflow: hidden;
   border-radius: var(--r-md);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+  border: 1px solid var(--card-edge);
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
 .col.is-today {
@@ -709,11 +707,13 @@ onMounted(load);
   background: var(--card-solid);
   box-shadow: inset 0 0 0 1px var(--line-2);
   cursor: grab;
-  transition: box-shadow var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .task:hover {
   box-shadow: inset 0 0 0 1px var(--accent-line), var(--shadow);
+}
 }
 
 .task:active {
@@ -792,14 +792,14 @@ onMounted(load);
   font-size: 13px;
   line-height: 1;
   color: var(--ink-3);
-  transition:
-    color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .task__nudge:hover {
   color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line-2);
+}
 }
 
 .task__link {
@@ -811,8 +811,11 @@ onMounted(load);
   color: var(--accent-deep);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .task__link:hover {
   color: var(--accent);
+}
 }
 
 /* ---------- 速记草稿 ---------- */
@@ -858,8 +861,11 @@ onMounted(load);
   color: var(--ink-3);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .capture__x:hover {
   color: var(--bad);
+}
 }
 
 /* ---------- 待排池 ---------- */
@@ -869,10 +875,7 @@ onMounted(load);
   border-radius: var(--r-md);
   background: var(--card);
   box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
 
 .backlog-panel.is-drag {
   background: var(--accent-soft);

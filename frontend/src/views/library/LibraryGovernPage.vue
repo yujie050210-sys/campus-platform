@@ -832,7 +832,7 @@ onMounted(async () => {
   padding: 0 12px;
   border-radius: var(--r-pill);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border: 1px solid var(--accent-line);
   color: var(--accent-deep);
   font-weight: 600;
 }
@@ -857,22 +857,23 @@ onMounted(async () => {
 .tag-chip {
   height: 30px;
   padding: 0 13px;
-  border: 0;
   border-radius: var(--r-pill);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   color: var(--ink-2);
   font-size: 12.5px;
   cursor: pointer;
   transition:
     background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+    color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .tag-chip:hover {
   color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line-2);
+}
 }
 
 .tag-chip.is-on {
@@ -952,13 +953,13 @@ onMounted(async () => {
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .gov-doc-item:hover {
   box-shadow: inset 0 0 0 1px var(--line-2);
+}
 }
 
 .gov-doc-item.is-active {
@@ -992,13 +993,13 @@ onMounted(async () => {
   color: var(--ink-2);
   font-size: 12.5px;
   cursor: pointer;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .gov-ver-pill:hover {
   box-shadow: inset 0 0 0 1px var(--line-2);
+}
 }
 
 .gov-ver-pill.is-active {

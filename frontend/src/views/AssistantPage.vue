@@ -1374,7 +1374,13 @@ function askService(question: string) {
   void send();
 }
 
+let sourceTrigger: HTMLElement | null = null;
+
 async function openSource(citationId: number) {
+  // 记住首次打开面板的触发控件：Esc/关闭时把焦点还回去（换源不覆盖）
+  if (sourceCitation.value == null && document.activeElement instanceof HTMLElement) {
+    sourceTrigger = document.activeElement;
+  }
   sourceCitation.value = citationId;
   await router.replace({ query: { ...route.query, citation: String(citationId) } });
 }
@@ -1384,6 +1390,9 @@ async function closeSource() {
   const query = { ...route.query };
   delete query.citation;
   await router.replace({ query });
+  const target = sourceTrigger;
+  sourceTrigger = null;
+  if (target && document.contains(target)) target.focus({ preventScroll: true });
 }
 
 async function copyMessage(message: Message) {
@@ -2127,9 +2136,7 @@ onMounted(async () => {
             </section>
 
             <div v-if="sending" class="pending">
-              <span class="pending__track" role="progressbar" aria-label="正在生成回答" aria-valuetext="正在生成回答">
-                <i class="pending__fill m-indeterminate" />
-              </span>
+              <span class="pending__track" role="progressbar" aria-label="正在生成回答" aria-valuetext="正在生成回答" />
               <span class="dot" /> 正在处理问题…
               <button
                 v-if="
@@ -2248,7 +2255,7 @@ onMounted(async () => {
   padding: 14px 12px;
   border-radius: var(--r-lg);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .new-btn {
@@ -2274,13 +2281,14 @@ onMounted(async () => {
   display: flex;
   align-items: stretch;
   border-radius: var(--r-md);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .conv-item:not(.active):hover {
   background: var(--card-solid);
+}
 }
 
 .conv-item.active {
@@ -2341,14 +2349,23 @@ onMounted(async () => {
     background-color var(--dur-fast) var(--ease);
 }
 
-.conv-item:hover .conv-del,
 .conv-del:focus-visible {
   opacity: 1;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
+.conv-item:hover .conv-del {
+  opacity: 1;
+}
+}
+
+@media (hover: hover) and (pointer: fine) {
+
 .conv-del:hover {
   background: var(--card-solid);
   color: var(--bad);
+}
 }
 
 .rename {
@@ -2362,8 +2379,11 @@ onMounted(async () => {
   border-radius: var(--r-sm);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rename:hover {
   color: var(--accent-deep);
+}
 }
 
 /* ---------- 主区 ---------- */
@@ -2449,7 +2469,6 @@ onMounted(async () => {
   color: var(--ink);
   text-align: left;
   transition:
-    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
     background-color var(--dur-fast) var(--ease);
 }
@@ -2459,9 +2478,12 @@ onMounted(async () => {
   color: var(--accent);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .service-chip:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent-deep);
+}
 }
 
 .service-chip:disabled {
@@ -2489,15 +2511,16 @@ onMounted(async () => {
   text-align: left;
   transition:
     background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
 
-.suggestion:hover,
-.chip:hover {
+@media (hover: hover) and (pointer: fine) {
+
+.suggestion:hover, .chip:hover {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent-line);
   color: var(--accent-deep);
+}
 }
 
 /* ---------- 消息气泡 ---------- */
@@ -2511,9 +2534,8 @@ onMounted(async () => {
   padding: 12px 16px;
   border-radius: var(--r-lg);
   border-top-right-radius: var(--r-sm);
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 24px -12px var(--accent-glow);
+  background: var(--btn);
+  color: var(--btn-ink);
 }
 
 .user-text {
@@ -2602,9 +2624,12 @@ onMounted(async () => {
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .cite:hover {
   background: var(--accent);
   color: var(--accent-ink);
+}
 }
 
 .citation-row {
@@ -2634,13 +2659,15 @@ onMounted(async () => {
   white-space: nowrap;
   transition:
     background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .citation-chip:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
 }
 
 .citation-chip__invalid {
@@ -2852,8 +2879,11 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .assistant-offline-link:hover {
   color: var(--accent);
+}
 }
 
 /* 离线本机临时回答：只留在内存里，用虚线把「提问」和「临时回答」分开 */
@@ -2878,7 +2908,7 @@ onMounted(async () => {
   color: var(--ink-2);
 }
 
-/* 不确定进度条：白名单内唯一允许的循环，且必须能被读屏识别 */
+/* 等待态：只有静态条与阶段文字，不做扫动/假比例循环 */
 .pending__track {
   width: 96px;
   height: 4px;
@@ -2888,22 +2918,8 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-.pending__fill {
-  display: block;
-  width: 30%;
-  height: 100%;
-  border-radius: var(--r-pill);
-  background: var(--accent);
-}
-
 .pending__cancel {
   margin-left: auto;
-}
-
-/* 新消息入场：只对新追加的那一条，历史消息不动。
-   用 animation（不做 fill）而不是靠终态：动画被跳过时消息依然是可见的。 */
-.message.is-new {
-  animation: m-rise var(--dur-base) var(--ease);
 }
 
 /* ---------- 学习操作（Agent） ---------- */
@@ -2966,10 +2982,7 @@ onMounted(async () => {
   border-radius: var(--r-lg);
   background: var(--well);
   box-shadow: inset 0 0 0 1px var(--well-line);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
 
 .composer:focus-within {
   background: var(--card-solid);
@@ -3006,17 +3019,11 @@ onMounted(async () => {
   justify-content: center;
   border: 0;
   border-radius: var(--r-pill);
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 22px -12px var(--accent-glow);
+  background: var(--btn);
+  color: var(--btn-ink);
   transition:
     transform var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
     opacity var(--dur-fast) var(--ease);
-}
-
-.send-btn:hover:not(:disabled) {
-  box-shadow: 0 16px 28px -12px var(--accent-glow);
 }
 
 .send-btn:disabled {

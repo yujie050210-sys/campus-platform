@@ -1,3 +1,7 @@
+/* 全局基础层 · R7（Magpie 单色）
+   排版、卡片、按钮、表单、表格、分段控件。全部实底 + 1px 细线；无渐变、无磨砂、无阴影过渡。
+   hover / active 只在精细指针且可悬停时启用（见文件末尾）。 */
+
 *,
 *::before,
 *::after {
@@ -11,13 +15,11 @@ html {
 body {
   margin: 0;
   min-width: 320px;
-  background-color: var(--bg);
-  background-image: var(--paper-grain);
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--ink);
   font-family: var(--font-text);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 1.6;
   letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -44,11 +46,7 @@ ol {
 }
 
 a {
-  color: var(--accent-deep);
-  text-decoration: none;
-}
-
-a:hover {
+  color: inherit;
   text-decoration: none;
 }
 
@@ -58,31 +56,38 @@ button {
   cursor: pointer;
 }
 
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
-  border-radius: 6px;
 }
 
 ::selection {
-  background: var(--accent-soft);
+  background: var(--ink);
+  color: var(--bg);
 }
 
 /* ---------- 排版 ---------- */
+/* 标题层级（Magpie h1 / h2）：字重、字距、行高全部静止 */
 .display-hero {
   font-family: var(--font-display);
-  font-size: 40px;
+  font-size: clamp(40px, 6vw, 64px);
   font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
+  line-height: 1.04;
+  letter-spacing: -0.01em;
 }
 
 .display-lg {
   font-family: var(--font-display);
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.16;
-  letter-spacing: -0.015em;
+  font-size: clamp(30px, 4vw, 42px);
+  font-weight: 680;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
 }
 
 .display-md {
@@ -102,10 +107,11 @@ button {
 }
 
 .lead {
-  font-size: 15px;
+  font-size: 18px;
   line-height: 1.6;
   font-weight: 400;
   color: var(--ink-2);
+  max-width: 36em;
 }
 
 .caption {
@@ -130,15 +136,18 @@ button {
 }
 
 .text-link {
-  color: var(--accent-deep);
+  color: var(--ink-2);
   font-size: 12.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
-.text-link:hover {
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .text-link:hover {
+    color: var(--ink);
+  }
 }
 
 /* ---------- 布局 ---------- */
@@ -209,41 +218,37 @@ button {
   letter-spacing: 0;
 }
 
-
-/* ---------- 卡片与玻璃面 ---------- */
-/* 卡片是半透明渐变 + 内描边 + 顶部高光；不用 backdrop-filter（正文区保持实底观感）。 */
+/* ---------- 卡片（白底 + 1px 细线） ---------- */
 .card {
   position: relative;
   background: var(--card);
+  border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 18px;
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
 }
 
 .card-flat {
-  background: var(--card-solid);
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 18px;
-  box-shadow: inset 0 0 0 1px var(--card-edge);
 }
 
+/* 深色瓦片：实底，不用渐变 */
 .tile-dark {
-  background-color: var(--color-tile);
-  background-image:
-    var(--surface-sheen),
-    radial-gradient(120% 90% at 12% -20%, var(--ambient-blue), transparent 58%);
+  background: var(--color-tile);
   color: var(--on-dark);
   border-radius: var(--r-lg);
   padding: var(--space-xxl);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--line);
 }
 
 .tile-dark .muted {
-  color: var(--color-body-muted);
+  color: var(--ink3);
 }
 
 .tile-dark a {
-  color: var(--accent-light);
+  color: var(--on-dark);
 }
 
 .grid {
@@ -263,101 +268,99 @@ button {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-/* ---------- 按钮 ---------- */
+/* 细线网格：1px 缝露出线色，单元实底（Magpie .grid） */
+.hairline-grid {
+  display: grid;
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.hairline-grid > * {
+  background: var(--card);
+}
+
+/* 代码 / 命令块：实底细框 */
+.code-block {
+  margin: 0;
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 22px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ink);
+}
+
+/* ---------- 按钮（黑白反相主按钮 / 细边次按钮 / 弱操作） ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 36px;
-  border: 0;
-  border-radius: var(--r-pill);
-  padding: 0 16px;
-  font-size: 13px;
-  font-weight: 600;
+  gap: 8px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 560;
   line-height: 1.2;
   background: transparent;
-  color: var(--accent-deep);
-  transition:
-    transform var(--dur-fast) var(--ease),
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
+  color: var(--ink);
   white-space: nowrap;
-}
-
-.btn:active {
-  transform: scale(var(--press-scale));
+  transition: opacity var(--dur-fast) var(--ease-standard);
 }
 
 .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-  transform: none;
 }
 
 .btn-primary {
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.btn-primary:hover {
-  box-shadow: 0 16px 28px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
 }
 
 .btn-secondary {
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-}
-
-.btn-secondary:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--ink);
 }
 
 .btn-quiet {
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line), var(--shadow);
+  background: transparent;
+  border-color: transparent;
   color: var(--ink-2);
-}
-
-.btn-quiet:hover {
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--card-line), var(--shadow-hover);
 }
 
 .btn-danger {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
+  background: var(--card);
+  border-color: var(--bad);
+  color: var(--bad);
 }
 
-/* 旧 BEM 变体：仍在用的模板（同步抽屉等）不改名，映射到 A 版按钮。 */
+/* 旧 BEM 变体：仍在用的模板（同步抽屉等）不改名。 */
 .btn--soft {
   background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line), var(--shadow);
-  color: var(--ink-2);
-}
-
-.btn--soft:hover {
+  border-color: var(--line);
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--card-line), var(--shadow-hover);
 }
 
 .btn--primary {
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.btn--primary:hover {
-  box-shadow: 0 16px 28px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
 }
 
 .btn-sm {
   height: 30px;
-  padding: 0 13px;
-  font-size: 12.5px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
 .btn-xs {
@@ -373,25 +376,14 @@ button {
 .icon-btn {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-3);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
-}
-
-.icon-btn:hover {
-  background-color: var(--well);
-  color: var(--ink);
-}
-
-.icon-btn > svg {
-  transform: translateY(0.5px);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
 /* ---------- 标签 ---------- */
@@ -403,46 +395,42 @@ button {
   padding: 2px 9px;
   font-size: 11.5px;
   line-height: 1.5;
-  background: var(--well);
+  background: var(--bg2);
   color: var(--ink-2);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .tag-success {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-  box-shadow: none;
+  color: var(--good);
+  border-color: var(--good);
 }
 
 .tag-warning {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  box-shadow: none;
+  color: var(--warn);
+  border-color: var(--warn);
 }
 
 .tag-danger {
-  background: var(--color-danger-bg);
-  color: var(--color-danger);
-  box-shadow: none;
+  color: var(--bad);
+  border-color: var(--bad);
 }
 
 .tag-info {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  box-shadow: none;
+  color: var(--ink-2);
+  border-color: var(--line-2);
 }
 
 .tag-blue {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
 }
 
 .tag-dark {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: var(--on-dark);
+  border-color: var(--ink3);
 }
 
 /* ---------- 表单 ---------- */
@@ -463,18 +451,15 @@ button {
 .select,
 .textarea {
   width: 100%;
-  border: 0;
-  border-radius: 14px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  padding: 9px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  padding: 8px 12px;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ink);
   line-height: 1.45;
-  /* 焦点环瞬时切换：不对 box-shadow 做过渡（§9.1）。这三个类只挂在真实的
-     input / select / textarea 上，替换元素不生成 ::after，无法改用伪元素淡入。 */
-  transition: background-color var(--dur-fast) var(--ease);
+  transition: border-color var(--dur-fast) var(--ease-standard);
 }
 
 .input::placeholder,
@@ -482,12 +467,13 @@ button {
   color: var(--ink-3);
 }
 
+/* 焦点边线立即可见：不对 border-color 做过渡 */
 .input:focus,
 .select:focus,
 .textarea:focus {
   outline: none;
-  background: var(--card-solid);
-  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
 }
 
 .textarea {
@@ -512,35 +498,33 @@ button {
   font-size: 13px;
 }
 
-/* ---------- 表格 ---------- */
+/* ---------- 表格（行底 1px 细线） ---------- */
 .table-wrap {
   overflow-x: auto;
   border-radius: var(--r-lg);
-  background: var(--card-solid);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge);
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 
 table.data {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 14px;
   min-width: 640px;
 }
 
 table.data th {
   text-align: left;
-  font-weight: 550;
+  font-weight: 560;
   color: var(--ink-3);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  padding: 12px 16px;
-  background: var(--well);
+  font-size: 13px;
+  padding: 11px 12px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 table.data td {
-  padding: 12px 16px;
+  padding: 11px 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -549,43 +533,39 @@ table.data tr:last-child td {
   border-bottom: 0;
 }
 
-table.data tr:hover td {
-  background: var(--well);
+@media (hover: hover) and (pointer: fine) {
+  table.data tr:hover td {
+    background: var(--bg2);
+  }
 }
 
-/* ---------- 分段控件 ---------- */
+/* ---------- 分段控件（bg2 底 + 选中 card + 轻阴影） ---------- */
 .segmented {
   display: inline-flex;
   padding: 3px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
-  border-radius: var(--r-pill);
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
   gap: 2px;
 }
 
 .segmented button {
   border: 0;
   background: transparent;
-  border-radius: var(--r-pill);
+  border-radius: 7px;
   height: 30px;
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: 13px;
-  font-weight: 550;
-  color: var(--ink-3);
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
-}
-
-.segmented button:hover {
-  color: var(--ink);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 
 .segmented button.active {
-  background: var(--card-solid);
+  background: var(--card);
   color: var(--ink);
-  font-weight: 600;
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+  font-weight: 560;
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 /* ---------- 其他 ---------- */
@@ -597,25 +577,16 @@ table.data tr:hover td {
   display: inline-block;
 }
 
+/* 骨架：纯色块，不闪动 */
 .skeleton {
-  background: linear-gradient(90deg, var(--well) 25%, var(--card-solid) 37%, var(--well) 63%);
-  background-size: 400% 100%;
-  animation: shimmer 1.4s ease infinite;
+  background: var(--bg2);
   border-radius: var(--r-sm);
   height: 14px;
 }
 
-@keyframes shimmer {
-  0% { background-position: 100% 50%; }
-  100% { background-position: 0 50%; }
-}
-
+/* 等待图标：静态，不旋转 */
 .spin {
-  animation: spin 900ms linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+  animation: none;
 }
 
 .sr-only {
@@ -630,12 +601,37 @@ table.data tr:hover td {
   border: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    transition-duration: 0.001ms !important;
+/* ---------- hover / active（仅精细指针且可悬停；每个控件只过渡一项） ---------- */
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled),
+  .btn--primary:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+
+  .btn-secondary:hover:not(:disabled),
+  .btn--soft:hover:not(:disabled),
+  .btn-danger:hover:not(:disabled) {
+    border-color: var(--ink-3);
+  }
+
+  .btn-quiet:hover:not(:disabled) {
+    background-color: var(--bg2);
+    color: var(--ink);
+  }
+
+  .icon-btn:hover {
+    background-color: var(--bg2);
+    color: var(--ink);
+  }
+
+  .input:hover:not(:focus),
+  .select:hover:not(:focus),
+  .textarea:hover:not(:focus) {
+    border-color: var(--ink-3);
+  }
+
+  .segmented button:hover {
+    color: var(--ink);
   }
 }
 
@@ -645,8 +641,8 @@ table.data tr:hover td {
 
 @media (max-width: 734px) {
   .page { padding: 4px 2px 22px; }
-  .display-hero { font-size: 30px; }
-  .display-lg { font-size: 24px; }
+  .display-hero { font-size: 34px; }
+  .display-lg { font-size: 26px; }
   .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .card, .tile-dark { padding: 14px; border-radius: var(--r-md); }
   table.data { min-width: 560px; }

@@ -394,7 +394,7 @@ function resetAll() {
   font-size: 12px;
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--r-lg);
   background: var(--color-divider);
 }
 

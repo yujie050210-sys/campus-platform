@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * 设计系统预览：改版时对着这一页调令牌与组件，比逐页翻更快。
- * 色板直接从运行时读取 CSS 变量，切深浅色后数值同步更新。
+ * 色板、圆角、字体栈与时间表都从运行时读取 tokens.css 的实际取值，切深浅色后数值同步更新。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { Check, Plus, Search, Trash2 } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import StatusTag from "../components/StatusTag.vue";
@@ -12,20 +12,25 @@ import { useTheme } from "../stores/theme";
 
 const theme = useTheme();
 
+/** 时间表：四个时长、三条曲线（--ease-standard 是 --ease 的别名）；位移与按压各一个值 */
 const durations = [
-  { token: "--dur-instant", usage: "按压起始、勾选填充、hover 颜色" },
-  { token: "--dur-fast", usage: "按钮 hover、边框、细小图标" },
-  { token: "--dur-base", usage: "状态互换、就地确认、指示器滑动" },
-  { token: "--dur-slow", usage: "面板 / 抽屉 / 浮层进场" },
-  { token: "--dur-deliberate", usage: "进度环 / 柱 / 条的形状增长" },
-  { token: "--dur-ceiling", usage: "硬上限，光晕等一次性动效" },
+  { token: "--dur-none", usage: "需要数值的立即切换" },
+  { token: "--dur-instant", usage: "按下、小标记、短退出" },
+  { token: "--dur-fast", usage: "hover、局部反馈、内容到位、抽屉退出" },
+  { token: "--dur-base", usage: "面板进入、单个确定进度条（单次上限）" },
 ];
 
 const curves = [
-  { token: "--ease-standard", usage: "双向对称：状态互换、颜色、进度" },
-  { token: "--ease-enter", usage: "起步快收尾稳：进场" },
-  { token: "--ease-exit", usage: "加速离开：退场" },
-  { token: "--ease-spring", usage: "过冲 ≤4%：勾号、碰吸、落座" },
+  { token: "--ease", usage: "基础曲线；可反向的状态变化" },
+  { token: "--ease-standard", usage: "= --ease，表中「标准」" },
+  { token: "--ease-enter", usage: "表中「入」：起步快、收尾稳" },
+  { token: "--ease-exit", usage: "表中「出」：加速离开" },
+];
+
+const shifts = [
+  { token: "--shift-press", usage: "指针按下：独立文字按钮下移" },
+  { token: "--shift-sm", usage: "有方向的面板：靠近 4px" },
+  { token: "--press-scale-sm", usage: "仅无文字的小图标按下" },
 ];
 
 /** 三个可点 demo（按压 / 勾选 / 进度），用来当场演示规范 */
@@ -35,51 +40,69 @@ function stepProgress() {
   demoProgress.value = demoProgress.value >= 0.99 ? 0.05 : Math.min(1, demoProgress.value + 0.32);
 }
 
+/** 颜色：Magpie 单色语义（亮 / 深各一套，这里显示当前主题的实际取值） */
 const swatchTokens = [
-  { name: "primary", token: "--color-primary", usage: "主操作 / 链接" },
-  { name: "primary-hover", token: "--color-primary-hover", usage: "主按钮悬停" },
-  { name: "ink", token: "--color-ink", usage: "标题与正文" },
-  { name: "body", token: "--color-body", usage: "长文正文" },
-  { name: "muted", token: "--color-muted", usage: "次要说明" },
-  { name: "canvas", token: "--color-canvas", usage: "页面底色" },
-  { name: "card", token: "--color-card", usage: "卡片表面" },
-  { name: "parchment", token: "--color-parchment", usage: "内嵌区块" },
-  { name: "pearl", token: "--color-pearl", usage: "表头 / 行悬停" },
-  { name: "hairline", token: "--color-hairline", usage: "描边与分割" },
-  { name: "tile", token: "--color-tile", usage: "暗色沉浸区" },
-  { name: "success", token: "--color-success", usage: "完成 / 通过" },
-  { name: "warning", token: "--color-warning", usage: "待审核 / 逾期" },
-  { name: "danger", token: "--color-danger", usage: "失败 / 删除" },
-  { name: "info", token: "--color-info", usage: "处理中 / 提示" },
+  { token: "--bg", usage: "页面底色" },
+  { token: "--bg2", usage: "弱底：内嵌区、分段底" },
+  { token: "--card", usage: "卡片与面板表面" },
+  { token: "--ink", usage: "标题与正文" },
+  { token: "--ink2", usage: "次级正文" },
+  { token: "--ink3", usage: "辅助文字（重要状态配文字）" },
+  { token: "--line", usage: "1px 细线与分割" },
+  { token: "--btn", usage: "主按钮底、选中、当前" },
+  { token: "--btn-ink", usage: "主按钮文字" },
+  { token: "--code", usage: "代码块底" },
+  { token: "--good", usage: "完成 / 通过" },
+  { token: "--warn", usage: "待审核 / 逾期" },
+  { token: "--bad", usage: "失败 / 删除" },
 ];
+
+const fontTokens = [
+  { token: "--font", usage: "正文与标题：系统字体栈，中文回退在栈尾" },
+  { token: "--font-mono", usage: "代码、快捷键与数字（tabular-nums）" },
+];
+
+const radii = ["--r-shell", "--r-xl", "--r-lg", "--r-md", "--r-sm", "--r-pill"];
+const spaces = ["--space-xxs", "--space-xs", "--space-sm", "--space-md", "--space-lg", "--space-xl", "--space-xxl"];
 
 const values = ref<Record<string, string>>({});
 
+/** 读取根上的实际取值；别名（var(--x)）逐层解析到最终值 */
+function readValue(style: CSSStyleDeclaration, token: string): string {
+  let value = style.getPropertyValue(token).trim();
+  for (let depth = 0; depth < 4 && /^var\(--[\w-]+\)$/.test(value); depth += 1) {
+    value = style.getPropertyValue(value.slice(4, -1).trim()).trim();
+  }
+  return value;
+}
+
 function readTokens() {
+  if (typeof document === "undefined") return;
   const style = getComputedStyle(document.documentElement);
   const next: Record<string, string> = {};
-  for (const item of swatchTokens) next[item.token] = style.getPropertyValue(item.token).trim();
-  for (const item of durations) next[item.token] = style.getPropertyValue(item.token).trim();
-  for (const item of curves) next[item.token] = style.getPropertyValue(item.token).trim();
+  for (const item of [...swatchTokens, ...durations, ...curves, ...shifts, ...fontTokens]) {
+    next[item.token] = readValue(style, item.token);
+  }
+  for (const token of radii) next[token] = readValue(style, token);
   values.value = next;
 }
 
 const typeScale = [
-  { cls: "display-hero", label: "56 / 1.07 / -0.6px", sample: "问一条规定，先看依据。" },
-  { cls: "display-lg", label: "40 / 1.1 / -0.5px", sample: "今天，先开始一件事。" },
-  { cls: "display-md", label: "28 / 1.2 / -0.3px", sample: "把目标拆成今天能做的事。" },
-  { cls: "tagline", label: "21 / 1.3 / 600", sample: "进行中的计划" },
-  { cls: "lead", label: "17 / 1.6 / muted", sample: "引用来自已发布版本，回答不覆盖资料以外的内容。" },
-  { cls: "caption", label: "12 / 1.4 / muted", sample: "预计 45 分钟 · 完成后单独结算" },
+  { cls: "display-hero", label: "clamp(40px, 6vw, 64px) / 1.04 / 700", sample: "问一条规定，先看依据。" },
+  { cls: "display-lg", label: "clamp(30px, 4vw, 42px) / 1.1 / 680", sample: "今天，先开始一件事。" },
+  { cls: "display-md", label: "22px / 1.24 / 650", sample: "把目标拆成今天能做的事。" },
+  { cls: "tagline", label: "15px / 1.35 / 650", sample: "进行中的计划" },
+  { cls: "lead", label: "18px / 1.6 / 400 / ink2", sample: "引用来自已发布版本，回答不覆盖资料以外的内容。" },
+  { cls: "caption", label: "12.5px / 1.5 / ink3", sample: "预计 45 分钟 · 完成后单独结算" },
 ];
-
-const radii = ["--radius-xs", "--radius-sm", "--radius-md", "--radius-lg", "--radius-pill"];
-const spaces = ["--space-xxs", "--space-xs", "--space-sm", "--space-md", "--space-lg", "--space-xl", "--space-xxl"];
 
 const modeLabel = computed(() => {
   const map: Record<string, string> = { light: "浅色", dark: "深色", system: "跟随系统" };
   return map[theme.mode.value];
 });
+
+// 主题切换（页面按钮、顶栏按钮、系统变化）后重新读取，保证显示的是当前主题的取值
+watch(() => theme.resolved.value, readTokens);
 
 onMounted(readTokens);
 </script>
@@ -109,12 +132,16 @@ onMounted(readTokens);
           <div v-for="item in swatchTokens" :key="item.token" class="swatch">
             <span class="swatch__chip" :style="{ background: `var(${item.token})` }" />
             <div class="swatch__meta">
-              <p class="swatch__name">{{ item.name }}</p>
+              <p class="swatch__name">{{ item.token }}</p>
               <p class="swatch__value num">{{ values[item.token] || "—" }}</p>
               <p class="caption">{{ item.usage }}</p>
             </div>
           </div>
         </div>
+        <p class="hint type-note">
+          色板显示当前主题的实际取值，亮色 / 深色各一套，用上方的按钮切换对照。
+          选中、当前与主按钮一律黑白反相；状态色只作辅助，重要状态配文字。
+        </p>
       </section>
 
       <section class="block">
@@ -125,8 +152,15 @@ onMounted(readTokens);
             <p :class="item.cls">{{ item.sample }}</p>
           </div>
         </div>
+        <ul class="token-list font-list">
+          <li v-for="item in fontTokens" :key="item.token">
+            <code>{{ item.token }}</code>
+            <span class="num">{{ values[item.token] || "—" }}</span>
+            <span class="caption">{{ item.usage }}</span>
+          </li>
+        </ul>
         <p class="hint type-note">
-          中文不使用苹果英文那套强负字距：汉字等宽，字距压到 -0.3px 以下会粘连笔画，正文统一 -0.01em。
+          标题、字距、字重、行高全部静止。中文不使用苹果英文那套强负字距：汉字等宽，字距压到 -0.3px 以下会粘连笔画，标题用 -0.01em。
         </p>
       </section>
 
@@ -136,7 +170,8 @@ onMounted(readTokens);
           <div class="radius-list">
             <div v-for="token in radii" :key="token" class="radius-item">
               <span class="radius-box" :style="{ borderRadius: `var(${token})` }" />
-              <span class="caption num">{{ token.replace("--radius-", "") }}</span>
+              <span class="caption num">{{ token.replace("--r-", "") }}</span>
+              <span class="caption num">{{ values[token] || "—" }}</span>
             </div>
           </div>
         </section>
@@ -164,7 +199,7 @@ onMounted(readTokens);
           <button class="btn btn-block btn-secondary" type="button" style="max-width: 220px">块级按钮</button>
           <button class="icon-btn" type="button" aria-label="搜索"><Search :size="15" /></button>
         </div>
-        <p class="hint">按压统一 <code>scale(0.95)</code>，禁用降到 42% 不透明度，是这套界面唯一的“物理反馈”。</p>
+        <p class="hint">主按钮黑白反相，悬停降到 88% 不透明度；次按钮悬停只深化边线；禁用降到 45% 不透明度。</p>
       </section>
 
       <section class="block">
@@ -176,7 +211,7 @@ onMounted(readTokens);
           <span class="tag tag-danger">处理失败</span>
           <span class="tag tag-info">处理中</span>
           <span class="tag tag-blue">进行中</span>
-          <span class="tag tag-dark">暗底</span>
+          <span class="demo-dark"><span class="tag tag-dark">暗底</span></span>
           <StatusTag status="published" />
           <StatusTag status="refused" />
           <StatusTag status="pending" />
@@ -248,7 +283,7 @@ onMounted(readTokens);
           </article>
           <article class="card card-flat">
             <h3 class="tagline">扁平卡</h3>
-            <p class="caption">浅底无描边，用于内嵌说明。</p>
+            <p class="caption">白底 + 1px 细线，用于内嵌说明与次级区块。</p>
           </article>
           <article class="tile-dark">
             <h3 class="tagline">暗色瓦片</h3>
@@ -284,29 +319,38 @@ onMounted(readTokens);
               </li>
             </ul>
           </div>
+          <div class="motion-grid__full">
+            <p class="motion-sub">位移与按压</p>
+            <ul class="token-list">
+              <li v-for="item in shifts" :key="item.token">
+                <code>{{ item.token }}</code>
+                <span class="num">{{ values[item.token] || "—" }}</span>
+                <span class="caption">{{ item.usage }}</span>
+              </li>
+            </ul>
+          </div>
         </div>
 
         <div class="motion-demos">
           <div class="motion-demo">
-            <p class="caption">按压 · 与全站按钮同一档</p>
-            <!-- 不加 .m-press：全站按钮走的是 .btn:active 的 scale(0.95)，
-                 演示必须和真按钮一致，否则这一页就成了「演示一套、页面另一套」 -->
-            <button class="btn btn-primary" type="button">按住看反馈</button>
+            <p class="caption">按压 · 独立文字按钮下移 1px</p>
+            <!-- .m-press：独立文字按钮的按压反馈，下移 1px，不缩放 -->
+            <button class="btn btn-primary m-press" type="button">按住看反馈</button>
           </div>
           <div class="motion-demo">
-            <p class="caption">勾选 · 90ms 填充 + 140ms 弹簧勾号</p>
+            <p class="caption">勾选 · 勾号 opacity 90ms</p>
             <button
               class="demo-check"
-              :class="{ checked: demoChecked }"
               type="button"
               :aria-pressed="demoChecked"
+              aria-label="勾选演示"
               @click="demoChecked = !demoChecked"
             >
-              <Check :size="12" />
+              <span v-if="demoChecked" class="demo-check__mark"><Check :size="10" /></span>
             </button>
           </div>
           <div class="motion-demo">
-            <p class="caption">进度 · scaleX 400ms</p>
+            <p class="caption">进度 · scaleX 200ms</p>
             <div class="demo-progress">
               <span :style="{ transform: `scaleX(${demoProgress})` }" />
             </div>
@@ -319,8 +363,8 @@ onMounted(readTokens);
         </p>
 
         <p class="hint">
-          红线：颜色快（90–140ms）/ 位置慢（200–280ms）；位移 ≤16px；勾号与「已打卡」必须是普通 CSS 终态，
-          不依赖 keyframes；<code>prefers-reduced-motion</code> 下位移归零但状态依然可见。
+          红线：颜色快（90–140ms）/ 面板与确定进度 200ms；面板位移 ≤4px，按压位移 1px；勾号与「已打卡」的终态是普通 CSS，
+          不依赖动画跑完；<code>prefers-reduced-motion</code> 或手动关闭动效时不做任何补间，直接显示终态。
         </p>
       </section>
 
@@ -388,19 +432,20 @@ onMounted(readTokens);
   padding: 12px;
   border-radius: var(--r-md);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .swatch__chip {
   width: 40px;
   height: 40px;
   border-radius: var(--r-sm);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border: 1px solid var(--line-2);
   flex-shrink: 0;
 }
 
 .swatch__name {
-  font-size: 13px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -455,7 +500,7 @@ onMounted(readTokens);
   width: 54px;
   height: 54px;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border: 1px solid var(--line-2);
 }
 
 .space-list {
@@ -484,6 +529,14 @@ onMounted(readTokens);
   align-items: center;
 }
 
+/* 暗底标签的字色是深色瓦片墨色：给它一块深色面，才看得出实际效果 */
+.demo-dark {
+  display: inline-flex;
+  padding: 4px 6px;
+  border-radius: var(--r-pill);
+  background: var(--tile);
+}
+
 /* ---------- 动效区块 ---------- */
 .motion-grid {
   display: grid;
@@ -492,11 +545,19 @@ onMounted(readTokens);
   margin-bottom: 24px;
 }
 
+.motion-grid__full {
+  grid-column: 1 / -1;
+}
+
 .motion-sub {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-2);
   margin-bottom: 8px;
+}
+
+.font-list {
+  margin-top: 14px;
 }
 
 .token-list {
@@ -537,6 +598,18 @@ onMounted(readTokens);
   margin-left: auto;
 }
 
+/* 字体栈是一整行取值：令牌、取值、说明竖排 */
+.token-list.font-list li {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.token-list.font-list .num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .motion-demos {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -544,7 +617,7 @@ onMounted(readTokens);
   padding: 20px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
   margin-bottom: 12px;
 }
 
@@ -560,18 +633,18 @@ onMounted(readTokens);
   font-size: 13px;
 }
 
-/* 暗色瓦片内的说明：底色由 .tile-dark 决定，这里只给暗底上读得清的字色 */
+/* 暗色瓦片内的说明：底色由 .tile-dark 决定（两套主题下都是深色），字色取深色瓦片自己的墨色 */
 .tile-dark .caption {
-  color: var(--color-body-muted);
+  color: var(--tile-ink3);
 }
 
 .tile-dark__note {
   margin-top: 10px;
   font-size: 13px;
-  color: var(--accent-light);
+  color: var(--tile-ink2);
 }
 
-/* demo 用的勾选框与生产页同一套规则（终态是普通 CSS，不是 keyframes） */
+/* demo 用的勾选框与生产页同一套规则（终态是普通 CSS，不是 keyframes）：圆圈静止，勾号挂载时 opacity 0→1 一次 */
 .demo-check {
   width: 22px;
   height: 22px;
@@ -582,29 +655,18 @@ onMounted(readTokens);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition:
-    background-color var(--dur-instant) var(--ease-standard),
-    border-color var(--dur-instant) var(--ease-standard),
-    color var(--dur-instant) var(--ease-standard);
 }
 
-.demo-check svg {
-  opacity: 0;
-  transform: scale(0.6);
-  transition:
-    transform var(--dur-fast) var(--ease-spring),
-    opacity var(--dur-fast) var(--ease-standard);
-}
-
-.demo-check.checked {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.demo-check.checked svg {
-  opacity: 1;
-  transform: scale(1);
+.demo-check__mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn);
+  color: var(--btn-ink);
+  animation: m-mark var(--dur-instant) var(--ease-standard);
 }
 
 .demo-progress {
@@ -622,7 +684,13 @@ onMounted(readTokens);
   border-radius: var(--r-pill);
   background-color: var(--accent);
   transform-origin: left center;
-  transition: transform var(--dur-deliberate) var(--ease-standard);
+  transition: transform var(--dur-base) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .demo-check:hover {
+    background-color: var(--bg2);
+  }
 }
 
 @media (max-width: 734px) {

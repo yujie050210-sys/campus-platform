@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { ArrowRight } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
@@ -17,8 +17,6 @@ const sessions = ref<
 const notes = ref<{ id: number; local_date: string; note: string }[]>([]);
 const loading = ref(true);
 const error = ref("");
-/** 柱状：外层高度静态，内层 scaleY(0) → 1（只在首屏数据到达时演一次） */
-const barsReady = ref(false);
 
 const start = ref(todayISO().slice(0, 8) + "01");
 const end = ref(todayISO());
@@ -82,13 +80,6 @@ async function load(showSkeleton = false) {
   } finally {
     loading.value = false;
   }
-  // 只在第一次拿到数据时演那一次 400ms 增长；之后换区间直接换高度，不再回 0 重播
-  if (barsReady.value) return;
-  await nextTick();
-  // 强制一次样式计算，保证 scaleY(0) → scaleY(1) 有过渡起点
-  const bars = document.querySelector<HTMLElement>(".bars");
-  if (bars) void bars.offsetHeight;
-  barsReady.value = true;
 }
 
 function quickRange(days: number) {
@@ -138,7 +129,7 @@ onMounted(() => load(true));
       <div v-if="loading" class="skeleton" style="height: 160px; margin-top: 16px" />
 
       <template v-else-if="summary">
-        <section class="stats-band m-stagger">
+        <section class="stats-band">
           <div>
             <p class="stat-label">专注时长</p>
             <p class="stat-value num">{{ formatMinutes(summary.totals.focus_seconds) }}</p>
@@ -176,7 +167,7 @@ onMounted(() => load(true));
             <RouterLink class="btn btn-primary btn-sm" to="/focus">开始专注</RouterLink>
           </EmptyState>
 
-          <div v-else class="bars" :class="{ 'is-ready': barsReady }">
+          <div v-else class="bars">
             <div v-for="day in focusDays" :key="day.date" class="bar-col">
               <div class="bar-track">
                 <div
@@ -256,7 +247,7 @@ onMounted(() => load(true));
   padding: 12px 16px;
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--bad) 10%, var(--card-solid));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
   color: var(--bad);
   font-size: 13px;
   line-height: 1.55;
@@ -278,12 +269,14 @@ onMounted(() => load(true));
   padding: 16px 18px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
-  transition: box-shadow var(--dur-fast) var(--ease);
+  border: 1px solid var(--card-edge);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .stats-band > div:hover {
   box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--card-line);
+}
 }
 
 .stat-label {
@@ -355,26 +348,21 @@ onMounted(() => load(true));
   overflow: hidden;
 }
 
-/* 高度由外层给（静态）；增长只走 transform。圆角取小值，避免 4% 矮柱被压成椭圆 */
+/* 高度由外层给（静态）；柱高直接到位，不做从零增长 */
 .bar {
   width: 100%;
   background-color: var(--bar);
   border-radius: 3px 3px 0 0;
-  transform-origin: bottom center;
-  transform: scaleY(0);
-  transition:
-    transform var(--dur-slow) var(--ease),
-    background-color var(--dur-fast) var(--ease);
-}
-
-.bars.is-ready .bar {
-  transform: scaleY(1);
 }
 
 /* 峰值柱与 hover 只换底色，不位移不缩放 */
-.bar.is-peak,
+.bar.is-peak {
+  background-color: var(--seq3);
+}
+@media (hover: hover) and (pointer: fine) {
 .bar:hover {
   background-color: var(--seq3);
+}
 }
 
 .bar-label {
@@ -392,8 +380,11 @@ onMounted(() => load(true));
   color: var(--ink-2);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .bar-col:hover .bar-value {
   color: var(--accent-deep);
+}
 }
 
 /* ---------- 记录列表 ---------- */
@@ -423,8 +414,11 @@ onMounted(() => load(true));
   border-top: 1px solid var(--line);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .record-list li:hover {
   background: var(--well);
+}
 }
 
 .record-title {
@@ -451,13 +445,12 @@ onMounted(() => load(true));
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .next:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--accent-deep);
 }
-
-.next:active {
-  transform: scale(var(--press-scale));
 }
 
 @media (max-width: 1023px) {

@@ -464,7 +464,7 @@ onMounted(async () => {
   border-radius: var(--r-md);
   padding: 16px;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .chunk__head {
@@ -524,30 +524,39 @@ onMounted(async () => {
 }
 
 .chip {
-  border: 0;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   border-radius: var(--r-pill);
   padding: 6px 13px;
   font-size: 12.5px;
   color: var(--ink-2);
   transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
+    background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .chip:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
 }
+}
 
-.chip.is-on,
+.chip.is-on {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
 .chip.is-on:hover:not(:disabled) {
   background: var(--accent);
   box-shadow: none;
   color: var(--accent-ink);
   font-weight: 600;
+}
 }
 
 .chip:disabled {

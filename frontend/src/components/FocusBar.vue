@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { Pause, Play } from "lucide-vue-next";
 import { useFocus } from "../stores/focus";
@@ -8,6 +8,15 @@ const focus = useFocus();
 const router = useRouter();
 
 const label = computed(() => (focus.session?.status === "paused" ? "已暂停" : "专注中"));
+
+/** 32：随路由进出直接切换（壳层 v-if 挂载/卸载），不做淡入。 */
+const live = ref(false);
+onMounted(() => {
+  live.value = true;
+});
+onBeforeUnmount(() => {
+  live.value = false;
+});
 
 async function toggle() {
   if (!focus.session) return;
@@ -24,7 +33,7 @@ async function finish() {
 <template>
   <!-- 根元素不能是 live region：里面有每秒变化的计时器，读屏会每秒播报一次。
        状态播报只交给 .state。 -->
-  <div class="focus-bar">
+  <div v-if="live" class="focus-bar">
     <div class="focus-bar__inner">
       <div class="focus-bar__left">
         <span class="dot" :class="{ paused: focus.session?.status === 'paused' }" />
@@ -45,16 +54,13 @@ async function finish() {
 </template>
 
 <style scoped>
-/* 专注条是全站预算里的第 3 层磨砂（壳体 1 + 浮层 1 + 专注条 1）。
-   它不带任何淡入淡出（v-if 直接出现 / 消失），所以磨砂始终有效。 */
+/* 专注条：实底 + 顶部细线，没有磨砂。 */
 .focus-bar {
   position: sticky;
   bottom: 0;
   z-index: 35;
-  background: var(--shell-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border-top: 1px solid var(--line-2);
+  background: var(--card);
+  border-top: 1px solid var(--line);
 }
 
 .focus-bar__inner {
@@ -92,13 +98,8 @@ async function finish() {
   background-color: var(--color-warning);
 }
 
-/* 磨砂元素内部只做颜色过渡：位移会建立 backdrop root，WebView2 上模糊失效 */
-.focus-bar .btn:active {
-  transform: none;
-}
-
 .dot {
-  transition: background-color var(--dur-base) var(--ease-standard);
+  transition: background-color var(--dur-instant) var(--ease-standard);
 }
 
 .focus-bar__time {

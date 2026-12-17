@@ -47,7 +47,7 @@ if (localStorage.getItem("motion") === "off") {
   document.documentElement.dataset.motion = "off";
 }
 
-// 「关闭透明效果」：关掉全部 backdrop-filter 与折射带，壳层退回实底（见 tokens.css 末尾）。
+// 「关闭透明效果」：R7 全站已无 backdrop-filter / 折射层，该偏好只保留兼容，不再改变外观。
 if (localStorage.getItem("transparency") === "off") {
   document.documentElement.dataset.transparency = "off";
 }

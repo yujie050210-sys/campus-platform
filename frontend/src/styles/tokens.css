@@ -1,140 +1,120 @@
-/* 设计令牌 · A 版暖屿（Warm Isle）
-   三层：primitive（字体 / 圆角 / 课程色）→ semantic（surface / ink / accent / glass，亮暗只换这一层）
+/* 设计令牌 · R7（Magpie 单色）
+   三层：primitive（字体 / 圆角 / 课程色）→ semantic（背景 / 墨色 / 线 / 主按钮，亮暗只换这一层）
    → 兼容别名（--v4-* / --color-* / --v3-*，既有页面与组件不改名）。
-   零照片、零生成式插画：纸纹与光斑全部是纯 CSS 渐变。
-   动效数值取自 docs/动效设计规范.md §4（时长 ≤520ms、位移 ≤16px、按压 .97），不另立一套。
-   液态玻璃只在「壳 / 图标栏 / 浮层」开启，正文与课表用实底；可用 data-transparency="off" 整体关闭。 */
+   颜色取自 tmp/_magpie_index.html 的 :root 与 [data-theme="dark"]；状态色只留给「重要状态」并配文字。
+   动效数值只在下方「时间表」定义一次，亮暗主题不重复；styles/motion.css 负责消费与降级。 */
 
 :root,
 :root[data-theme="light"] {
-  /* ---- 排版与圆角（A 版） ---- */
-  --font: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, "Noto Sans SC", sans-serif;
-  --num: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font);
+  /* ---- 排版（Magpie 系统栈；中文回退在栈尾） ---- */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui,
+    "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-text: var(--font);
-  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, "JetBrains Mono", Consolas, monospace;
+  --font-display: var(--font);
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* 数字：等宽栈 + tabular-nums，时间 / 成绩 / 数量 / 倒计时同位换值 */
+  --num: var(--font-mono);
 
-  --r-shell: 44px;
-  --r-xl: 36px;
-  --r-lg: 26px;
-  --r-md: 18px;
-  --r-sm: 12px;
+  /* ---- 圆角（Magpie：卡 14–16、代码块 12、小按钮 8） ---- */
+  --r-shell: 16px;
+  --r-xl: 16px;
+  --r-lg: 16px;
+  --r-md: 14px;
+  --r-sm: 10px;
   --r-pill: 999px;
 
-  /* 课程 / 分类 8 色（A 版） */
-  --c1: #f2643d;
-  --c2: #18a999;
-  --c3: #4c7df0;
-  --c4: #d99a1a;
-  --c5: #d4569b;
-  --c6: #5fa83a;
-  --c7: #2fa8d6;
-  --c8: #a8673b;
+  /* 课程 / 分类 8 色：只用于「哪一门课」的识别（色条 + 浅底），不参与界面主色 */
+  --c1: #8f8f96;
+  --c2: #7d8a99;
+  --c3: #8a86a8;
+  --c4: #a3906f;
+  --c5: #a07f93;
+  --c6: #7f9a86;
+  --c7: #6f95a3;
+  --c8: #9a8474;
 
-  /* ---- 暖纸白亮色语义（A 版） ---- */
-  --bg: #efe3d8;
-  --paper-grain:
-    radial-gradient(62vw 62vw at -10% -14%, rgba(242, 100, 61, 0.3), transparent 70%),
-    radial-gradient(54vw 54vw at 108% 106%, rgba(20, 140, 130, 0.2), transparent 68%),
-    radial-gradient(34vw 34vw at 46% 58%, rgba(244, 176, 84, 0.26), transparent 70%),
-    repeating-linear-gradient(
-      115deg,
-      rgba(120, 74, 48, 0.02) 0px,
-      rgba(120, 74, 48, 0.02) 1px,
-      transparent 1px,
-      transparent 7px
-    );
-  --shell-bg: linear-gradient(140deg, rgba(255, 252, 248, 0.78), rgba(255, 246, 238, 0.6));
-  --shell-solid: #fbf3ea;
-  --shell-line: rgba(255, 255, 255, 0.9);
-  --shell-hi: rgba(255, 255, 255, 0.95);
-  --shell-shadow: 0 40px 90px -30px rgba(110, 60, 30, 0.45), 0 10px 30px -18px rgba(110, 60, 30, 0.35);
-  --well: rgba(120, 74, 48, 0.07);
-  --well-line: rgba(120, 74, 48, 0.08);
-  --card: linear-gradient(155deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.64));
-  --card-solid: #fffaf6;
-  --card-line: rgba(255, 255, 255, 0.95);
-  --card-edge: rgba(120, 74, 48, 0.085);
-  --shadow: 0 20px 38px -26px rgba(110, 60, 30, 0.42), 0 2px 6px -2px rgba(110, 60, 30, 0.1);
-  --shadow-hover: 0 30px 50px -26px rgba(110, 60, 30, 0.5), 0 4px 10px -3px rgba(110, 60, 30, 0.12);
+  /* ---- 浅色语义（Magpie L70–83） ---- */
+  --bg: #fafafa;
+  --bg2: #f1f1f2;
+  --card: #ffffff;
+  --ink: #111112;
+  --ink2: #4a4a50;
+  --ink3: #85858c;
+  --line: #e4e4e7;
+  --btn: #111112;
+  --btn-ink: #fafafa;
+  --code: #f4f4f5;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 40px -12px rgba(0, 0, 0, 0.18);
 
-  --ink: #221813;
-  --ink-2: #5b4b42;
-  --ink-3: #75655b;
-  --ink-4: rgba(34, 24, 19, 0.26);
-  --line: rgba(60, 36, 24, 0.09);
-  --line-2: rgba(60, 36, 24, 0.17);
+  /* ---- 本项目语义（与上表同义，组件里不再写颜色表） ---- */
+  --well: var(--bg2);
+  --well-line: var(--line);
+  --card-solid: var(--card);
+  --card-line: var(--line);
+  --card-edge: var(--line);
+  --shadow-hover: var(--shadow);
+  --shell-bg: var(--bg);
+  --shell-solid: var(--card);
+  --shell-line: var(--line);
+  --shell-shadow: var(--shadow);
+  /* 较深线：表单控件与「强调边线」用（Magpie 悬停深化：ink 14% + line） */
+  --line-2: color-mix(in srgb, var(--ink) 14%, var(--line));
+  --ink-2: var(--ink2);
+  --ink-3: var(--ink3);
+  /* 弱标记（圆点 / 删除线 / 占位）：ink 30% + 背景 */
+  --ink-4: color-mix(in srgb, var(--ink) 30%, var(--bg));
+  --hover: #ececee;
+  --scrim: rgba(17, 17, 18, 0.4);
+  --code-bg: var(--code);
 
-  --accent: #f2643d;
-  --accent-deep: #c9431f;
-  --accent-light: #ff8a5e;
-  --accent-ink: #1b1210;
-  --accent-soft: rgba(242, 100, 61, 0.13);
-  --accent-line: rgba(242, 100, 61, 0.3);
-  --accent-glow: rgba(242, 100, 61, 0.4);
-  --accent-grad: linear-gradient(180deg, #ff8a5e, #f2643d 55%, #e4532c);
+  /* 深色瓦片（专注页 / 沉浸页）：两套主题下都是深色，组件只引用、不写颜色表 */
+  --tile: #0b0b0c;
+  --tile-card: #161618;
+  --tile-well: #121214;
+  --tile-ink: #f2f2f3;
+  --tile-ink2: #b3b3ba;
+  --tile-ink3: #7a7a82;
+  --tile-line: #26262a;
+  --tile-btn: #f2f2f3;
+  --tile-btn-ink: #0b0b0c;
+  --on-dark: var(--tile-ink);
+  --color-tile: var(--tile);
 
-  --spot: rgba(255, 255, 255, 0.95);
-  --rim: rgba(255, 255, 255, 1);
-  --rim-dim: rgba(255, 255, 255, 0);
-  --lens: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.66));
-  --good: #1e9e6a;
-  --warn: #b7790f;
-  --bad: #d64545;
-  --scrim: rgba(60, 36, 24, 0.36);
-  --chart-grid: rgba(60, 36, 24, 0.1);
-  --chart-mute: rgba(60, 36, 24, 0.2);
-  --bar: #b5a398;
-  --seq0: rgba(242, 100, 61, 0.1);
-  --seq1: #fbc9b6;
-  --seq2: #f79c7e;
-  --seq3: #f2643d;
-  --seq4: #c9431f;
-  --focus-card-bg: linear-gradient(155deg, #2a1f1a 0%, #15100e 62%, #221813 100%);
-  --on-dark: #f8f0ea;
+  /* 强调色 = 主墨色：选中 / 当前 / 主按钮一律黑白反相 */
+  --accent: var(--btn);
+  --accent-deep: var(--ink);
+  --accent-light: var(--ink2);
+  --accent-ink: var(--btn-ink);
+  --accent-soft: var(--bg2);
+  --accent-line: var(--ink3);
 
-  /* ---- 液态玻璃配方（四层：模糊+增饱和 / 内高光 / 指针描边 / 边缘折射带） ---- */
-  --glass-blur: 28px;
-  --glass-saturate: 170%;
-  --glass-edge-blur: 2px;
-  --glass-edge-saturate: 2.2;
-  --glass-edge-alpha: 0.5;
-  --glass-raise: 12px;
-  --glass-scrim-blur: 8px;
-  --glass-spot: rgba(255, 255, 255, 0.5);
+  /* 状态色：只作辅助，重要状态配文字 */
+  --good: #1a7f4b;
+  --warn: #8a5a00;
+  --bad: #b3261e;
+  --chart-grid: var(--line);
+  --chart-mute: var(--line);
+  --bar: var(--ink3);
+  --seq0: var(--bg2);
+  --seq1: #d9d9dd;
+  --seq2: #b3b3ba;
+  --seq3: var(--ink2);
+  --seq4: var(--ink);
+  --focus-card-bg: var(--color-tile);
+  --color-control-border: var(--ink3);
 
-  /* ---- 动效（docs/动效设计规范.md §4；初版曾整体置 0，现按规范恢复） ---- */
+  /* ---- 时间表（R7 §2；只在 :root 定义，亮暗共用） ---- */
+  --dur-none: 0ms;
   --dur-instant: 90ms;
   --dur-fast: 140ms;
-  /* 规范 §5.2 / §9.5 点名的两个时长（遮罩淡入 160、路由进场与浮层退场 180）：同样走令牌，不写死 ms。 */
-  --dur-veil: 160ms;
-  --dur-page: 180ms;
   --dur-base: 200ms;
-  --dur-slow: 280ms;
-  --dur-deliberate: 400ms;
-  --dur-ceiling: 520ms;
-
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-standard: var(--ease);
-  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
-
-  --shift-xs: 2px;
+  --ease-enter: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 0.9, 0.4);
+  --shift-press: 1px;
   --shift-sm: 4px;
-  --shift-md: 8px;
-  --shift-lg: 12px;
-  --shift-ceiling: 16px;
-
-  --press-scale: 0.97;
-  --press-scale-sm: 0.94;
-  --enter-scale: 0.98;
-  --scale-ceiling: 1.02;
-  --stagger: 24ms;
-
-  --motion-bloom-alpha: 0.12;
-  --motion-hairline-glow: 0;
-  --color-control-border: rgba(91, 75, 66, 0.32);
+  --press-scale-sm: 0.98;
 
   /* ---- 间距 ---- */
   --space-xxs: 4px;
@@ -160,28 +140,19 @@
   --v4-ink: var(--ink);
   --v4-ink-soft: var(--ink-2);
   --v4-ink-muted: var(--ink-3);
-  --v4-ink-faint: #8f7e73;
+  --v4-ink-faint: var(--ink-3);
   --v4-rule: var(--line-2);
   --v4-rule-light: var(--line);
-
   --v4-stage: var(--bg);
-  --v4-stage-top: #f2e7dc;
-  --v4-stage-bottom: #e9d9ca;
-  --v4-glow-core: rgba(255, 250, 245, 0.72);
-  --v4-glow-core-mid: rgba(255, 244, 234, 0.36);
-  --v4-glow-a: rgba(242, 100, 61, 0.18);
-  --v4-glow-b: rgba(24, 169, 153, 0.12);
-  --v4-glass: var(--card-solid);
-  --v4-glass-strong: #ffffff;
-  --v4-glass-weak: rgba(255, 250, 246, 0.88);
-  --v4-glass-stroke: var(--card-edge);
-  --v4-glass-highlight: var(--shell-hi);
-
+  --v4-glass: var(--card);
+  --v4-glass-strong: var(--card);
+  --v4-glass-weak: var(--bg2);
+  --v4-glass-stroke: var(--line);
+  --v4-glass-highlight: var(--line);
   --v4-shadow-window: var(--shell-shadow);
   --v4-shadow-panel: var(--shadow);
-  --v4-shadow-lift: var(--shadow-hover);
-  --v4-shadow-accent: 0 10px 22px -10px var(--accent-glow);
-
+  --v4-shadow-lift: var(--shadow);
+  --v4-shadow-accent: none;
   --v4-radius-window: var(--r-shell);
   --v4-radius-panel: var(--r-lg);
   --v4-radius-card: var(--r-md);
@@ -189,174 +160,79 @@
   --v4-radius-item: var(--r-sm);
 
   --color-primary: var(--accent);
-  --color-primary-focus: var(--accent-deep);
-  --color-primary-hover: var(--accent-deep);
-  --color-primary-on-dark: #ff9c78;
+  --color-primary-focus: var(--ink);
+  --color-primary-hover: var(--ink2);
+  --color-primary-on-dark: var(--on-dark);
   --color-ink: var(--ink);
-  --color-body: #32241d;
-  --color-body-muted: #c9b9ae;
+  --color-body: var(--ink2);
+  --color-body-muted: var(--ink3);
   --color-muted: var(--ink-3);
   --color-muted-80: var(--ink-2);
-
   --color-canvas: var(--bg);
-  --color-card: var(--card-solid);
-  --color-parchment: rgba(120, 74, 48, 0.06);
-  --color-pearl: rgba(255, 250, 246, 0.85);
-  --color-tile: #211815;
-  --color-tile-2: #2b201b;
-  --color-tile-3: #17110f;
-  --color-black: #0f0b0a;
-
+  --color-card: var(--card);
+  --color-parchment: var(--bg2);
+  --color-pearl: var(--bg2);
+  --color-tile-2: var(--bg2);
+  --color-tile-3: var(--bg);
+  --color-black: var(--ink);
   --color-hairline: var(--line-2);
   --color-divider: var(--line);
-  --color-chip: rgba(120, 74, 48, 0.18);
-
+  --color-chip: var(--line);
   --color-success: var(--good);
-  --color-success-bg: rgba(30, 158, 106, 0.11);
+  --color-success-bg: var(--bg2);
   --color-warning: var(--warn);
-  --color-warning-bg: rgba(217, 154, 26, 0.15);
+  --color-warning-bg: var(--bg2);
   --color-danger: var(--bad);
-  --color-danger-bg: rgba(214, 69, 69, 0.11);
-  --color-info: #3a6cd6;
-  --color-info-bg: rgba(76, 125, 240, 0.11);
+  --color-danger-bg: var(--bg2);
+  --color-info: var(--ink2);
+  --color-info-bg: var(--bg2);
 
-  --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
   --radius-lg: var(--r-md);
   --radius-pill: var(--r-pill);
 
-  --nav-frost: rgba(255, 250, 246, 0.94);
+  --nav-frost: var(--bg);
   --nav-frost-border: var(--line);
-  --product-shadow: var(--shell-shadow);
-
-  --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 42%);
-  --ambient-blue: rgba(242, 100, 61, 0.2);
-  --ambient-blue-light: rgba(242, 100, 61, 0.1);
+  --product-shadow: var(--shadow);
 
   color-scheme: light;
 }
 
-/* A 版深炭暗色主题：只覆盖语义变量 */
+/* 深色语义（Magpie L84–97）：只覆盖视觉令牌，时间表不动 */
 :root[data-theme="dark"] {
-  --bg: #0b0908;
-  --paper-grain:
-    radial-gradient(62vw 62vw at -12% -16%, rgba(16, 110, 108, 0.46), transparent 70%),
-    radial-gradient(54vw 54vw at 108% 106%, rgba(242, 100, 61, 0.3), transparent 68%),
-    radial-gradient(34vw 34vw at 46% 58%, rgba(240, 160, 70, 0.14), transparent 70%),
-    repeating-linear-gradient(
-      115deg,
-      rgba(255, 255, 255, 0.016) 0px,
-      rgba(255, 255, 255, 0.016) 1px,
-      transparent 1px,
-      transparent 8px
-    );
-  --shell-bg: linear-gradient(140deg, rgba(36, 28, 25, 0.76), rgba(18, 15, 14, 0.66));
-  --shell-solid: #171311;
-  --shell-line: rgba(255, 255, 255, 0.1);
-  --shell-hi: rgba(255, 255, 255, 0.2);
-  --shell-shadow: 0 50px 100px -30px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.4);
-  --well: rgba(0, 0, 0, 0.26);
-  --well-line: rgba(255, 255, 255, 0.05);
-  --card: linear-gradient(155deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
-  --card-solid: #1e1917;
-  --card-line: rgba(255, 255, 255, 0.11);
-  --card-edge: rgba(255, 255, 255, 0.05);
-  --shadow: 0 22px 40px -28px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --shadow-hover: 0 32px 54px -26px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --bg: #0b0b0c;
+  --bg2: #121214;
+  --card: #161618;
+  --ink: #f2f2f3;
+  --ink2: #b3b3ba;
+  --ink3: #7a7a82;
+  --line: #26262a;
+  --btn: #f2f2f3;
+  --btn-ink: #0b0b0c;
+  --code: #151517;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 20px 60px -20px rgba(0, 0, 0, 0.8);
 
-  --ink: #f8f0ea;
-  --ink-2: rgba(248, 240, 234, 0.76);
-  --ink-3: rgba(248, 240, 234, 0.54);
-  --ink-4: rgba(248, 240, 234, 0.24);
-  --line: rgba(255, 255, 255, 0.085);
-  --line-2: rgba(255, 255, 255, 0.16);
-
-  --accent: #f2643d;
-  --accent-deep: #ff8a5c;
-  --accent-light: #ff9f78;
-  --accent-ink: #1b1210;
-  --accent-soft: rgba(242, 100, 61, 0.17);
-  --accent-line: rgba(242, 100, 61, 0.36);
-  --accent-glow: rgba(242, 100, 61, 0.45);
-  --accent-grad: linear-gradient(180deg, #ff8a5e, #f2643d 55%, #e4532c);
-
-  --spot: rgba(255, 255, 255, 0.13);
-  --rim: rgba(255, 255, 255, 0.8);
-  --rim-dim: rgba(255, 255, 255, 0);
-  --lens: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
-  --good: #3ccb8f;
-  --warn: #e0a21a;
-  --bad: #f06a6a;
-  --scrim: rgba(8, 6, 5, 0.62);
-  --chart-grid: rgba(255, 255, 255, 0.09);
-  --chart-mute: rgba(255, 255, 255, 0.2);
-  --bar: #6b5f58;
-  --seq0: rgba(242, 100, 61, 0.12);
-  --seq1: #6b2f1c;
-  --seq2: #a63f22;
-  --seq3: #e2562e;
-  --seq4: #ff8a5c;
-  --focus-card-bg: linear-gradient(155deg, #2b201b 0%, #130f0d 66%, #1f1714 100%);
-  --on-dark: #f8f0ea;
-  --c4: #c98a12;
-
-  --glass-edge-alpha: 0.34;
-  --glass-spot: rgba(255, 255, 255, 0.07);
-
-  --motion-bloom-alpha: 0.22;
-  --motion-hairline-glow: 0;
-  --color-control-border: rgba(248, 240, 234, 0.24);
-
-  --v4-ink-faint: rgba(248, 240, 234, 0.4);
-  --v4-stage-top: #090706;
-  --v4-stage-bottom: #0f0c0a;
-  --v4-glow-core: rgba(255, 255, 255, 0);
-  --v4-glow-core-mid: rgba(0, 0, 0, 0);
-  --v4-glow-a: rgba(16, 110, 108, 0.22);
-  --v4-glow-b: rgba(242, 100, 61, 0.16);
-  --v4-glass: var(--card-solid);
-  --v4-glass-strong: #26201d;
-  --v4-glass-weak: #191513;
-  --v4-glass-stroke: var(--line-2);
-  --v4-glass-highlight: rgba(255, 255, 255, 0.14);
-
-  --color-body: #eadfd6;
-  --color-body-muted: var(--ink-3);
-  --color-parchment: rgba(255, 255, 255, 0.05);
-  --color-pearl: rgba(255, 255, 255, 0.06);
-  --color-tile: #14100e;
-  --color-tile-2: #1c1613;
-  --color-tile-3: #0d0a09;
-  --color-black: #050404;
-  --color-chip: rgba(255, 255, 255, 0.14);
-
-  --color-success-bg: rgba(60, 203, 143, 0.14);
-  --color-warning-bg: rgba(224, 162, 26, 0.15);
-  --color-danger-bg: rgba(240, 106, 106, 0.14);
-  --color-info: #7ca7ff;
-  --color-info-bg: rgba(76, 125, 240, 0.16);
-
-  --nav-frost: rgba(24, 20, 18, 0.94);
-  --nav-frost-border: var(--line);
-
-  --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 42%);
-  --ambient-blue: rgba(242, 100, 61, 0.22);
-  --ambient-blue-light: rgba(242, 100, 61, 0.1);
+  --hover: #1e1e21;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --good: #4cc38a;
+  --warn: #e0b25c;
+  --bad: #f08a80;
+  --seq1: #3a3a40;
+  --seq2: #5c5c64;
+  --c1: #a3a3aa;
+  --c2: #93a0ae;
+  --c3: #a09cc0;
+  --c4: #b8a688;
+  --c5: #b596a9;
+  --c6: #95ae9b;
+  --c7: #86a9b6;
+  --c8: #ad9889;
 
   color-scheme: dark;
 }
 
 :root.is-desktop-runtime {
   --desktop-titlebar-h: 36px;
-}
-
-/* 「关闭透明效果」：关掉全部 backdrop-filter 与折射带，壳层退回实底。 */
-:root[data-transparency="off"] {
-  --glass-blur: 0px;
-  --glass-saturate: 100%;
-  --glass-edge-alpha: 0;
-  --glass-scrim-blur: 0px;
-  --glass-spot: transparent;
-  --shell-bg: var(--shell-solid);
 }

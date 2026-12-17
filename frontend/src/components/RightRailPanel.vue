@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -61,6 +61,14 @@ const focusProgress = computed(() => {
 });
 const ringOffset = computed(() => RING_C * (1 - focusProgress.value));
 
+/** 28：最后一分钟只补一次静态文字提示（不换色、不补间）。 */
+const lastMinute = computed(
+  () =>
+    focus.session?.status === "running" &&
+    focus.remainingSeconds > 0 &&
+    focus.remainingSeconds <= 60,
+);
+
 const focusClockText = computed(() => {
   if (focus.isActive) return focus.remainingLabel;
   const mins = preferences.prefs.pomodoro_minutes || 25;
@@ -69,8 +77,29 @@ const focusClockText = computed(() => {
 
 const focusCaption = computed(() => {
   if (!focus.isActive) return "开启一轮无打扰专注";
-  return focus.session?.task?.title || (focus.session?.status === "paused" ? "已暂停" : "专注进行中");
+  const base =
+    focus.session?.task?.title ||
+    (focus.session?.status === "paused" ? "已暂停" : "专注进行中");
+  return lastMinute.value ? `${base} · 最后一分钟` : base;
 });
+
+/**
+ * 07：周目标条。首次、跨周、换目标时直达；仅同周同目标且分钟数变化时从旧比例补间（200ms）。
+ * 比例用 scaleX 表示，轨道定宽、左端为原点。
+ */
+const goalRatio = ref(0);
+const goalTween = ref(false);
+let goalKey: string | null = null;
+watch(
+  [weekPct, weekTargetMin, () => preferences.weekInfo.label] as const,
+  ([pct, target, week]) => {
+    const key = `${week}|${target}`;
+    goalTween.value = goalKey !== null && key === goalKey;
+    goalKey = key;
+    goalRatio.value = pct / 100;
+  },
+  { immediate: true },
+);
 
 function navigateTo(path: string) {
   emit("navigate");
@@ -198,7 +227,7 @@ async function handleResetDemo() {
       </template>
     </section>
 
-    <!-- 3. 专注卡（深色渐变 + 实时计时环 + 本周专注目标） -->
+    <!-- 3. 专注卡（深色瓦片 + 实时计时环 + 本周专注目标） -->
     <section class="rr-focus" data-testid="rail-focus-card">
       <div class="rr-focus__head">
         <span class="rr-focus__label">
@@ -218,13 +247,13 @@ async function handleResetDemo() {
       <div class="rr-focus__main">
         <div class="rr-ring" aria-hidden="true">
           <svg viewBox="0 0 64 64" width="64" height="64">
-            <circle cx="32" cy="32" :r="RING_R" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="5" />
+            <circle cx="32" cy="32" :r="RING_R" fill="none" style="stroke: var(--tile-line)" stroke-width="5" />
             <circle
               cx="32"
               cy="32"
               :r="RING_R"
               fill="none"
-              stroke="#F2643D"
+              style="stroke: var(--tile-ink)"
               stroke-width="5"
               stroke-linecap="round"
               :stroke-dasharray="RING_C"
@@ -246,7 +275,11 @@ async function handleResetDemo() {
           <span class="num">{{ weekMinutes }} / {{ weekTargetMin }} 分钟</span>
         </div>
         <div class="rr-goal__track">
-          <span class="rr-goal__fill" :style="{ width: `${weekPct}%` }" />
+          <span
+            class="rr-goal__fill"
+            :class="{ 'is-tween': goalTween }"
+            :style="{ transform: `scaleX(${goalRatio})` }"
+          />
         </div>
       </RouterLink>
     </section>
@@ -297,11 +330,15 @@ async function handleResetDemo() {
   min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding-right: 2px;
+  padding: 12px;
+}
+
+.right-rail--drawer {
+  padding: 0;
 }
 
 .rr-panel {
-  border-radius: 24px;
+  border-radius: var(--r-lg);
   background: var(--well);
   border: 1px solid var(--well-line);
   padding: 14px;
@@ -326,11 +363,14 @@ async function handleResetDemo() {
   background: transparent;
   border: 0;
   padding: 2px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
-.rr-me:hover {
-  background: var(--card-solid);
+@media (hover: hover) and (pointer: fine) {
+  .rr-me:hover {
+    background: var(--card);
+  }
 }
 
 .rr-avatar {
@@ -342,9 +382,8 @@ async function handleResetDemo() {
   place-items: center;
   font-size: 17px;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(145deg, #ff8a5e, #f2643d 60%, #c9431f);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  color: var(--btn-ink);
+  background: var(--btn);
 }
 
 .rr-me__body {
@@ -374,9 +413,9 @@ async function handleResetDemo() {
   flex: none;
   padding: 1px 7px;
   border-radius: var(--r-pill);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  border: 1px solid var(--accent-line);
+  background: var(--bg2);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
   font-size: 10.5px;
   font-weight: 600;
 }
@@ -397,24 +436,14 @@ async function handleResetDemo() {
   white-space: nowrap;
 }
 
-/* 下节课 / 最近阅读 / 空库上传 卡片（右下角溢出构图，纯 CSS 纸纹渐变） */
+/* 下节课 / 最近阅读 / 空库上传：白卡 + 1px 细线，右下角一个实底角标 */
 .rr-next {
   position: relative;
   overflow: hidden;
-  border-radius: 24px;
+  border-radius: var(--r-lg);
   padding: 15px 15px 14px;
-  background-color: var(--card-solid);
-  background-image:
-    radial-gradient(140% 100% at 100% 100%, var(--accent-soft), transparent 62%),
-    repeating-linear-gradient(
-      125deg,
-      var(--well) 0px,
-      var(--well) 1px,
-      transparent 1px,
-      transparent 8px
-    );
-  border: 1px solid var(--card-edge);
-  box-shadow: var(--shadow);
+  background: var(--card);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -426,7 +455,7 @@ async function handleResetDemo() {
   gap: 5px;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--accent-deep);
+  color: var(--ink-3);
 }
 
 .rr-next__title {
@@ -452,10 +481,17 @@ async function handleResetDemo() {
   gap: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent-deep);
+  color: var(--ink-2);
   background: transparent;
   border: 0;
   padding: 0;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rr-next__link:hover {
+    color: var(--ink);
+  }
 }
 
 .rr-next__btn {
@@ -465,31 +501,38 @@ async function handleResetDemo() {
 
 .rr-next__overflow {
   position: absolute;
-  right: -10px;
-  bottom: -10px;
+  right: 0;
+  bottom: 0;
   min-width: 68px;
-  height: 54px;
-  padding: 8px 16px 12px 14px;
-  border-radius: 20px 0 0 0;
-  background: linear-gradient(145deg, #ff8a5e, #f2643d);
-  color: #fff;
+  height: 40px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  border-radius: var(--r-md) 0 0 0;
+  background: var(--bg2);
+  color: var(--ink-3);
   display: grid;
   place-items: center;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 650;
   pointer-events: none;
 }
 
-/* 专注卡：深色渐变 + 实时计时环（无插画） */
+/* 专注卡：深色瓦片（两套主题下都是深色）+ 实时计时环 */
 .rr-focus {
-  border-radius: 24px;
+  border-radius: var(--r-lg);
   padding: 15px;
-  background: var(--focus-card-bg);
-  color: #f8f0ea;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--tile);
+  color: var(--tile-ink);
+  border: 1px solid var(--tile-line);
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* 深色面上的焦点环用瓦片墨色，保证对比 */
+.rr-focus :focus-visible {
+  outline-color: var(--tile-ink);
 }
 
 .rr-focus__head {
@@ -503,7 +546,7 @@ async function handleResetDemo() {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: rgba(248, 240, 234, 0.78);
+  color: var(--tile-ink2);
 }
 
 .rr-focus__go {
@@ -513,11 +556,18 @@ async function handleResetDemo() {
   height: 26px;
   padding: 0 11px;
   border-radius: var(--r-pill);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(242, 100, 61, 0.9);
-  color: #fff;
+  border: 1px solid var(--tile-btn);
+  background: var(--tile-btn);
+  color: var(--tile-btn-ink);
   font-size: 11.5px;
   font-weight: 600;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rr-focus__go:hover {
+    opacity: 0.88;
+  }
 }
 
 .rr-focus__main {
@@ -539,7 +589,7 @@ async function handleResetDemo() {
   position: absolute;
   font-size: 11.5px;
   font-weight: 650;
-  color: rgba(248, 240, 234, 0.9);
+  color: var(--tile-ink2);
 }
 
 .rr-focus__info {
@@ -553,12 +603,12 @@ async function handleResetDemo() {
   font-size: 26px;
   font-weight: 700;
   line-height: 1.1;
-  color: #ffffff;
+  color: var(--tile-ink);
 }
 
 .rr-focus__sub {
   font-size: 11.5px;
-  color: rgba(248, 240, 234, 0.7);
+  color: var(--tile-ink2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -569,8 +619,8 @@ async function handleResetDemo() {
   flex-direction: column;
   gap: 6px;
   padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(248, 240, 234, 0.85);
+  border-top: 1px solid var(--tile-line);
+  color: var(--tile-ink2);
 }
 
 .rr-goal__row {
@@ -583,15 +633,20 @@ async function handleResetDemo() {
 .rr-goal__track {
   height: 5px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--tile-line);
   overflow: hidden;
 }
 
+/* 比例以 scaleX 表示：定宽轨道、左端原点；只有同周同目标的真实变化才补间 */
 .rr-goal__fill {
   display: block;
   height: 100%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, #ff8a5e, #f2643d);
+  background: var(--tile-ink);
+  transform-origin: left center;
+}
+
+.rr-goal__fill.is-tween {
+  transition: transform var(--dur-base) var(--ease-standard);
 }
 
 /* 资料更新 */
@@ -616,23 +671,26 @@ async function handleResetDemo() {
   align-items: center;
   gap: 9px;
   padding: 7px 8px;
-  border-radius: 14px;
+  border-radius: var(--r-sm);
   border: 0;
   background: transparent;
   text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
-.rr-doc-row:hover {
-  background: var(--card-solid);
+@media (hover: hover) and (pointer: fine) {
+  .rr-doc-row:hover {
+    background: var(--card);
+  }
 }
 
 .rr-doc-row__icon {
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+  border-radius: 8px;
+  background: var(--bg2);
+  color: var(--ink-2);
   display: grid;
   place-items: center;
 }

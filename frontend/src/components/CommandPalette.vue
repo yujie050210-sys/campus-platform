@@ -50,7 +50,7 @@ const captureBusy = ref(false);
 const importing = ref(false);
 /** 打开前的焦点元素：关闭后归还，避免焦点掉到 body */
 let lastActive: HTMLElement | null = null;
-/** 选中条目切页时置 true：这一路不归还焦点（否则会在 180ms 后把焦点从新页标题抢回触发按钮） */
+/** 选中条目切页时置 true：这一路不归还焦点（焦点由新页标题接管） */
 let skipRestore = false;
 /** 失败重试复用同一 key：同一份解析结果不会重复建任务。 */
 let captureKey: string | null = null;
@@ -170,7 +170,7 @@ const actions = computed<Item[]>(() => {
     {
       id: "theme",
       label: theme.resolved.value === "dark" ? "切换到浅色" : "切换到深色",
-      hint: "暖纸白 / 深炭",
+      hint: "浅灰白 / 炭黑",
       icon: theme.resolved.value === "dark" ? Sun : Moon,
       run: () => {
         theme.toggleTheme();
@@ -271,17 +271,27 @@ function openPalette() {
 
 function close() {
   open.value = false;
+  // 退场被打断（0ms、减弱动效、快速重开）时 @after-leave 不会来：这里补还一次焦点。
+  void nextTick(() => {
+    if (!open.value && lastActive) restoreFocus();
+  });
 }
 
-/** 焦点归还：等面板真正离场（@after-leave）后再还，避免还进 aria-modal 还没摘掉的树里 */
+/** 焦点归还：面板离场后把焦点还给打开它的控件；已移除则落回稳定的页面标题。只归还一次。 */
 function restoreFocus() {
-  const target = lastActive;
-  lastActive = null;
   if (skipRestore) {
     skipRestore = false;
+    lastActive = null;
     return;
   }
-  if (target && document.contains(target)) target.focus({ preventScroll: true });
+  const target = lastActive;
+  lastActive = null;
+  if (!target) return; // 已在 nextTick 路径归还过（退场被打断 / 0ms / 快速重开）
+  if (document.contains(target)) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  document.querySelector<HTMLElement>(".topbar h1[data-page-title]")?.focus({ preventScroll: true });
 }
 
 /** 面板内 Tab / Shift+Tab 循环（3 行逻辑，不引依赖；只取 DOM 更新后的可见节点） */
@@ -348,8 +358,7 @@ defineExpose({ openPalette });
 <template>
   <Teleport to="body">
     <Transition name="palette" @after-leave="restoreFocus">
-      <div v-if="open" class="palette-layer glass-overlay" @click.self="close">
-        <div class="palette-slot">
+      <div v-if="open" class="palette-layer" @click.self="close">
         <div
           ref="panelRef"
           class="palette"
@@ -400,15 +409,13 @@ defineExpose({ openPalette });
             <span class="muted">速记直接加入待办，失败重试不会重复创建</span>
           </footer>
         </div>
-        </div>
       </div>
     </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-/* 根节点永不淡入淡出（只过渡 background-color）：祖先 opacity < 1 会让后代的磨砂整块消失（实测）。
-   遮罩磨砂在 .palette-layer::before，面板玻璃在 .palette-slot::before，淡入淡出各写在自己身上。 */
+/* 67：单一纯色遮罩，根负责淡入（200ms）；面板从上方靠近 4px，不单独淡入。 */
 .palette-layer {
   position: fixed;
   inset: 0;
@@ -418,49 +425,16 @@ defineExpose({ openPalette });
   justify-content: center;
   align-items: flex-start;
   padding: 12vh 16px 16px;
-  transition: background-color var(--dur-veil) var(--ease);
-}
-
-.palette-layer::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  backdrop-filter: blur(var(--glass-scrim-blur));
-  -webkit-backdrop-filter: blur(var(--glass-scrim-blur));
-  pointer-events: none;
-  transition: opacity var(--dur-veil) var(--ease);
-}
-
-/* 面板玻璃板：与面板同形的无子节点兄弟，面板做位移时它不动。 */
-.palette-slot {
-  position: relative;
-  z-index: 1;
-  width: min(640px, 100%);
-}
-
-.palette-slot::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 30px;
-  background: var(--shell-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  box-shadow: var(--shell-shadow), inset 0 0 0 1px var(--shell-line), inset 0 1.5px 0 0 var(--shell-hi);
-  pointer-events: none;
-  transition: opacity var(--dur-slow) var(--ease-enter);
 }
 
 .palette {
   position: relative;
-  border-radius: 30px;
+  width: min(640px, 100%);
+  border-radius: var(--r-lg);
   overflow: hidden;
-  /* 常驻 transition：进场 280ms / 退场在 .palette-leave-active 里压到 180ms。
-     不能写在 -enter-active 上——遮罩 160ms 结束时 Vue 会摘掉 enter-active，
-     面板的过渡会被打断成跳变。 */
-  transition:
-    opacity var(--dur-slow) var(--ease-enter),
-    transform var(--dur-slow) var(--ease-enter);
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
 }
 
 .palette__input {
@@ -529,7 +503,7 @@ kbd {
   width: 100%;
   border: 0;
   background: transparent;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   padding: 10px 12px;
   text-align: left;
   color: var(--color-body);
@@ -593,53 +567,29 @@ kbd {
   flex: 1;
 }
 
-/* 根节点只过渡底色；遮罩磨砂板、面板玻璃板、面板内容各自淡入（进场 160 / 280 / 280ms）。 */
+/* 进：根淡入 + 面板从上方靠近 4px（200ms）；出：只淡出（140ms）。 */
+.palette-enter-active {
+  transition: opacity var(--dur-base) var(--ease-enter);
+}
+
+.palette-enter-active .palette {
+  transition: transform var(--dur-base) var(--ease-enter);
+}
+
 .palette-enter-from {
-  background-color: transparent;
-}
-
-.palette-enter-from::before,
-.palette-enter-from .palette-slot::before {
   opacity: 0;
 }
 
-/* 进场：位移 + 缩放（m-panel 语义）；退场只 opacity（消失的东西不需要位移） */
 .palette-enter-from .palette {
-  opacity: 0;
-  transform: translateY(calc(-1 * var(--shift-md))) scale(var(--enter-scale));
+  transform: translateY(calc(-1 * var(--shift-sm)));
 }
 
 .palette-leave-active {
-  transition: background-color var(--dur-page) var(--ease-exit);
-}
-
-.palette-leave-active::before,
-.palette-leave-active .palette-slot::before {
-  transition: opacity var(--dur-page) var(--ease-exit);
+  transition: opacity var(--dur-fast) var(--ease-exit);
 }
 
 .palette-leave-to {
-  background-color: transparent;
-}
-
-.palette-leave-to::before,
-.palette-leave-to .palette-slot::before {
   opacity: 0;
-}
-
-.palette-leave-to .palette {
-  opacity: 0;
-}
-
-.palette-leave-active .palette {
-  transition-timing-function: var(--ease-exit);
-  transition-duration: var(--dur-page);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .palette-enter-from .palette {
-    transform: none;
-  }
 }
 
 @media (max-width: 734px) {

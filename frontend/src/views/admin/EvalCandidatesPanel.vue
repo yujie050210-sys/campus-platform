@@ -728,7 +728,7 @@ onBeforeUnmount(() => {
   padding: 12px 16px;
   border-radius: var(--r-md);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border: 1px solid var(--accent-line);
   font-size: 13px;
   color: var(--ink-2);
 }
@@ -742,13 +742,13 @@ onBeforeUnmount(() => {
 .banner-ok {
   background: color-mix(in srgb, var(--good) 14%, transparent);
   color: var(--good);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--good) 30%, transparent);
 }
 
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
 
 .eval-list {
@@ -808,14 +808,14 @@ onBeforeUnmount(() => {
 .status-pill--info {
   background: var(--accent-soft);
   color: var(--accent-deep);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border: 1px solid var(--accent-line);
 }
 
 .status-pill--neutral,
 .status-pill--muted {
   background: var(--well);
   color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .eval-question {
@@ -845,7 +845,7 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   color: var(--ink);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   border-radius: var(--r-sm);
   padding: 10px 12px;
 }
@@ -866,7 +866,7 @@ onBeforeUnmount(() => {
   padding: 16px;
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .edit-row {

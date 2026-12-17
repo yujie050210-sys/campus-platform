@@ -146,8 +146,11 @@ onMounted(load);
   color: var(--ink);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .conv-link:hover {
   color: var(--accent-deep);
+}
 }
 
 .banner {

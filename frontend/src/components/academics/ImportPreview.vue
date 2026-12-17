@@ -481,8 +481,11 @@ function detailFields(record: AcademicImportRecord): { label: string; value: str
   color: var(--color-primary);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .detail-btn:hover {
   background: var(--v4-accent-soft);
+}
 }
 
 .detail-row td {

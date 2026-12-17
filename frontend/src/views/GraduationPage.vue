@@ -441,7 +441,7 @@ onMounted(load);
   font-size: 13px;
   background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .branch-grid {
@@ -496,7 +496,7 @@ onMounted(load);
 .status-pill--unknown {
   background: var(--well);
   color: var(--ink-2);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .branch-card__rule {
@@ -531,7 +531,7 @@ onMounted(load);
 .grades-table {
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .branch-table .v3-table__row,
@@ -621,8 +621,11 @@ onMounted(load);
   transition: background-color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .grades-table__row:hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
 }
 
 .grade-course-name {

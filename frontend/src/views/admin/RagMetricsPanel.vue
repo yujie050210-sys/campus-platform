@@ -497,7 +497,7 @@ onBeforeUnmount(() => {
 .rag-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
   border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
@@ -516,7 +516,7 @@ onBeforeUnmount(() => {
   padding: 14px 16px;
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .kpi-label {
@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-md);
   padding: 16px;
   background: var(--card-solid);
-  box-shadow: inset 0 0 0 1px var(--card-edge);
+  border: 1px solid var(--card-edge);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -611,7 +611,7 @@ onBeforeUnmount(() => {
   color: var(--ink-3);
   border-radius: var(--r-sm);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .rag-bars {
@@ -648,7 +648,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   transform-origin: bottom;
-  transition: height var(--dur-base) var(--ease);
 }
 
 .bar-seg {
@@ -724,7 +723,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-md);
   padding: 16px;
   background: var(--card-solid);
-  box-shadow: inset 0 0 0 1px var(--card-edge);
+  border: 1px solid var(--card-edge);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -759,7 +758,7 @@ onBeforeUnmount(() => {
   height: 8px;
   border-radius: var(--r-pill);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   overflow: hidden;
 }
 
@@ -767,7 +766,6 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: var(--r-pill);
   background: var(--bad);
-  transition: width var(--dur-base) var(--ease);
 }
 
 .bucket-val {
@@ -778,13 +776,6 @@ onBeforeUnmount(() => {
 
 .rag-footnote {
   margin-top: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar-stack,
-  .bucket-fill {
-    transition: none;
-  }
 }
 
 @media (max-width: 1023px) {

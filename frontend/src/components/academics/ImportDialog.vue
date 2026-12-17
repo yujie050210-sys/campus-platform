@@ -1159,7 +1159,7 @@ function humanSize(bytes: number): string {
 .error-detail-list {
   margin: 4px 0 0;
   padding-top: 6px;
-  border-top: 1px solid rgba(180, 71, 63, 0.25);
+  border-top: 1px solid var(--line);
   display: grid;
   gap: 4px;
 }
@@ -1200,10 +1200,17 @@ function humanSize(bytes: number): string {
   gap: 6px;
 }
 
-.dropzone:hover,
 .dropzone.is-dragging {
   border-color: var(--color-primary);
   background: var(--color-info-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.dropzone:hover {
+  border-color: var(--color-primary);
+  background: var(--color-info-bg);
+}
 }
 
 .dropzone.has-file {

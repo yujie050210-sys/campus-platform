@@ -342,7 +342,7 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   padding: 10px 14px;
   border-radius: var(--r-sm);
   background: var(--well);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-left: 3px solid var(--accent);
   color: var(--ink-2);
 }
 
@@ -352,7 +352,7 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   padding: 1px 6px;
   border-radius: 6px;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .wiki-md__pre {
@@ -360,7 +360,7 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   padding: 12px 14px;
   border-radius: var(--r-sm);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -372,7 +372,6 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
 .wiki-md__pageref {
   display: inline-flex;
   align-items: center;
-  border: 0;
   border-radius: var(--r-pill);
   padding: 1px 8px;
   margin: 0 2px;
@@ -382,16 +381,17 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   cursor: pointer;
   background: var(--accent-soft);
   color: var(--accent-deep);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border: 1px solid var(--accent-line);
   font-family: inherit;
   transition:
-    background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
+    background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
-.wiki-md__backlink:hover,
-.wiki-md__pageref:hover:not(:disabled) {
+@media (hover: hover) and (pointer: fine) {
+
+.wiki-md__backlink:hover, .wiki-md__pageref:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
 }
 
 .wiki-md__pageref {
@@ -400,8 +400,11 @@ const blocks = computed<WikiBlockNode[]>(() => parseWikiMarkdown(props.content |
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .wiki-md__pageref:hover:not(:disabled) {
   background: color-mix(in srgb, var(--good) 24%, transparent);
+}
 }
 
 .wiki-md__pageref:disabled {

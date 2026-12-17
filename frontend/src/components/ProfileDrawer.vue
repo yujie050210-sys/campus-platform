@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { X } from "lucide-vue-next";
 import { patchProfile } from "../api/settings";
@@ -44,10 +44,31 @@ function syncFromStore() {
   errorMsg.value = "";
 }
 
+const drawerEl = ref<HTMLElement | null>(null);
+const closeEl = ref<HTMLButtonElement | null>(null);
+let opener: HTMLElement | null = null;
+
 watch(
   () => props.open,
-  (isOpen) => {
+  (isOpen, wasOpen) => {
     if (isOpen) syncFromStore();
+    if (isOpen && !wasOpen) {
+      // 05：打开后焦点进入抽屉；记下触发控件，关闭时归还。
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      void nextTick(() => closeEl.value?.focus({ preventScroll: true }));
+    } else if (!isOpen && wasOpen) {
+      const target = opener;
+      opener = null;
+      const active = document.activeElement;
+      // 用户已把焦点移到别处时尊重当前焦点。
+      const shouldReturn =
+        !active || active === document.body || drawerEl.value?.contains(active) === true;
+      if (shouldReturn) {
+        void nextTick(() => {
+          if (target?.isConnected) target.focus({ preventScroll: true });
+        });
+      }
+    }
   },
   { immediate: true },
 );
@@ -116,13 +137,15 @@ async function submit() {
 
 <template>
   <Teleport to="body">
+    <Transition name="m-drawer">
     <div
       v-if="open"
-      class="profile-backdrop glass-overlay"
+      class="profile-backdrop"
       data-testid="profile-drawer-backdrop"
       @click.self="emit('close')"
     >
       <aside
+        ref="drawerEl"
         class="profile-drawer"
         role="dialog"
         aria-modal="true"
@@ -266,6 +289,7 @@ async function submit() {
         </form>
       </aside>
     </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -285,7 +309,6 @@ async function submit() {
   height: 100%;
   background: var(--card-solid);
   border-left: 1px solid var(--line-2);
-  box-shadow: var(--shell-shadow);
   padding: 22px 20px;
   display: flex;
   flex-direction: column;
@@ -315,9 +338,8 @@ async function submit() {
   place-items: center;
   font-size: 18px;
   font-weight: 700;
-  color: var(--accent-ink);
-  background: var(--accent-grad);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  color: var(--btn-ink);
+  background: var(--btn);
 }
 
 .profile-drawer__identity h2 {
@@ -329,7 +351,7 @@ async function submit() {
 .profile-drawer__close {
   width: 32px;
   height: 32px;
-  border-radius: 12px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: var(--well);
   color: var(--ink-2);

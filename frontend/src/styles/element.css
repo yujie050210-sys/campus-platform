@@ -1,29 +1,102 @@
+/* Element Plus 对齐 · R7（Magpie 单色）
+   main.ts 先加载 Element Plus，再加载 tokens → base → v4 → v3 → motion → element，
+   所以这里用全局选择器覆盖传送到 body 的层。
+   - 颜色 / 圆角 / 字体走 tokens.css 的变量（主色 = --btn 黑 / 白）。
+   - 弹层动效按 R7：根 opacity 淡入（200ms）、淡出（140ms），内容零位移；Toast 只变 opacity。 */
+
 :root {
-  --el-color-primary: #f2643d;
-  --el-color-primary-light-3: #f68b6d;
-  --el-color-primary-light-5: #f9b09b;
-  --el-color-primary-light-7: #fcd0c3;
-  --el-color-primary-light-8: #fde0d8;
-  --el-color-primary-light-9: #fef0ec;
-  --el-color-primary-dark-2: #c9431f;
+  /* 主色：黑白反相 */
+  --el-color-primary: var(--btn);
+  --el-color-primary-light-3: var(--ink2);
+  --el-color-primary-light-5: var(--ink3);
+  --el-color-primary-light-7: var(--line-2);
+  --el-color-primary-light-8: var(--line);
+  --el-color-primary-light-9: var(--bg2);
+  --el-color-primary-dark-2: var(--ink);
+  --el-color-primary-rgb: 17, 17, 18;
+
+  /* EP 的“白”在主按钮上是反相字色：暗色下 --btn 是浅色，字必须跟着翻成 --btn-ink（否则白字白底） */
+  --el-color-white: var(--btn-ink);
+  --el-color-black: var(--ink);
+
+  --el-color-success: var(--good);
+  --el-color-warning: var(--warn);
+  --el-color-danger: var(--bad);
+  --el-color-error: var(--bad);
+  --el-color-info: var(--ink2);
+
   --el-font-family: var(--font-text);
   --el-text-color-primary: var(--ink);
   --el-text-color-regular: var(--ink-2);
-  --el-bg-color: var(--card-solid);
-  --el-bg-color-overlay: var(--card-solid);
-  --el-border-color: var(--line-2);
+  --el-text-color-secondary: var(--ink-3);
+  --el-text-color-placeholder: var(--ink-3);
+  --el-text-color-disabled: var(--ink-3);
+  --el-bg-color: var(--card);
+  --el-bg-color-page: var(--bg);
+  --el-bg-color-overlay: var(--card);
+  --el-fill-color: var(--bg2);
+  --el-fill-color-light: var(--bg2);
+  --el-fill-color-lighter: var(--bg);
+  --el-fill-color-blank: var(--card);
+  --el-border-color: var(--line);
   --el-border-color-light: var(--line);
-  --el-border-radius-base: 12px;
-  --el-border-radius-small: 8px;
+  --el-border-color-lighter: var(--line);
+  --el-border-color-extra-light: var(--line);
+  --el-border-color-dark: var(--line-2);
+  --el-border-color-darker: var(--line-2);
+  --el-border-color-hover: var(--ink-3);
+  --el-disabled-bg-color: var(--bg2);
+  --el-disabled-text-color: var(--ink-3);
+  --el-disabled-border-color: var(--line);
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-radius-round: 999px;
+  --el-box-shadow: var(--shadow);
   --el-box-shadow-light: var(--shadow);
+  --el-box-shadow-lighter: var(--shadow);
+  --el-box-shadow-dark: var(--shadow);
+  --el-overlay-color: var(--scrim);
+  --el-overlay-color-light: var(--scrim);
+  --el-overlay-color-lighter: var(--scrim);
+  --el-mask-color: var(--scrim);
+
+  /* EP 自己的时长 / 曲线也走时间表 */
+  --el-transition-duration: var(--dur-base);
+  --el-transition-duration-fast: var(--dur-fast);
+  --el-transition-function-ease-in-out-bezier: var(--ease-standard);
+  --el-transition-function-fast-bezier: var(--ease-enter);
+}
+
+/* ---------- 按钮：默认动效覆盖 ---------- */
+.el-button {
+  font-weight: 560;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.el-button:focus-visible,
+.el-button.is-text:not(.is-disabled):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  transition: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .el-button:not(.is-disabled):hover {
+    opacity: 0.88;
+  }
+}
+
+/* ---------- 对话框 / 确认框：纯色遮罩，根与内容一起淡入，0px ---------- */
+.el-overlay {
+  background-color: var(--scrim);
 }
 
 .el-dialog {
-  border-radius: 26px;
-  padding: 24px 24px 18px;
-  background: var(--card-solid);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shell-shadow);
+  border-radius: var(--r-lg);
+  padding: 22px 24px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
 }
 
 .el-dialog__header {
@@ -33,8 +106,9 @@
 
 .el-dialog__title {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
@@ -51,54 +125,149 @@
   gap: 8px;
 }
 
-.el-message {
-  border-radius: 999px;
-  border: 1px solid var(--line-2);
-  background: var(--card-solid);
-  color: var(--ink);
+.el-dialog__headerbtn,
+.el-message-box__headerbtn {
+  transition: none;
+}
+
+.el-message-box {
+  border-radius: var(--r-lg);
+  padding: 20px 22px 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
 
-.el-message__content {
-  font-size: 13px;
-}
-
-:root[data-theme="dark"] {
-  --el-color-primary: #f2643d;
-  --el-color-primary-light-3: #ff8a5c;
-  --el-color-primary-light-5: #ffa682;
-  --el-color-primary-light-7: rgba(242, 100, 61, 0.5);
-  --el-color-primary-light-8: rgba(242, 100, 61, 0.35);
-  --el-color-primary-light-9: rgba(242, 100, 61, 0.18);
-  --el-color-primary-dark-2: #c9431f;
-
-  --el-bg-color: #1e1917;
-  --el-bg-color-overlay: #1e1917;
-  --el-bg-color-page: #0b0908;
-  --el-text-color-primary: #f8f0ea;
-  --el-text-color-regular: rgba(248, 240, 234, 0.78);
-  --el-text-color-secondary: rgba(248, 240, 234, 0.56);
-  --el-text-color-placeholder: rgba(248, 240, 234, 0.42);
-  --el-border-color: rgba(255, 255, 255, 0.16);
-  --el-border-color-light: rgba(255, 255, 255, 0.09);
-  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
-  --el-fill-color-blank: rgba(255, 255, 255, 0.04);
-  --el-fill-color-light: rgba(255, 255, 255, 0.06);
-  --el-mask-color: rgba(8, 6, 5, 0.68);
-  --el-box-shadow-light: 0 20px 44px rgba(0, 0, 0, 0.65);
-}
-
-:root[data-theme="dark"] .el-dialog {
-  background: #1e1917;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.78);
-}
-
-:root[data-theme="dark"] .el-dialog__title {
+.el-message-box__title {
+  font-size: 16px;
+  font-weight: 650;
   color: var(--ink);
 }
 
-:root[data-theme="dark"] .el-message-box {
-  background-color: #1e1917;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+.el-message-box__content {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.el-message-box__btns {
+  gap: 8px;
+}
+
+/* dialog-fade：根（遮罩）负责 opacity；子层不再单独计时 */
+.dialog-fade-enter-active {
+  animation: m-overlay-in var(--dur-base) var(--ease-enter);
+}
+.dialog-fade-leave-active {
+  animation: m-overlay-out var(--dur-fast) var(--ease-exit) forwards;
+}
+.dialog-fade-enter-active .el-overlay-dialog,
+.dialog-fade-leave-active .el-overlay-dialog {
+  animation: none;
+}
+
+@keyframes m-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes m-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* 确认框：根 opacity，位移归零 */
+.fade-in-linear-enter-active,
+.fade-in-linear-leave-active {
+  transition: opacity var(--dur-base) var(--ease-enter);
+}
+.fade-in-linear-enter-from,
+.fade-in-linear-leave-to {
+  opacity: 0;
+}
+.fade-in-linear-enter-active .el-overlay-message-box,
+.fade-in-linear-leave-active .el-overlay-message-box {
+  animation: none;
+}
+.fade-in-linear-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-exit);
+}
+
+/* ---------- 抽屉：清除 all 与 100% 位移 ---------- */
+.el-drawer {
+  background: var(--card);
+  border: 0;
+  box-shadow: var(--shadow);
+  transition: none;
+}
+.el-drawer .rtl,
+.el-drawer .ltr,
+.el-drawer .ttb,
+.el-drawer .btt,
+.el-drawer-fade-enter-from .rtl,
+.el-drawer-fade-leave-to .rtl,
+.el-drawer-fade-enter-from .ltr,
+.el-drawer-fade-leave-to .ltr,
+.el-drawer-fade-enter-from .ttb,
+.el-drawer-fade-leave-to .ttb,
+.el-drawer-fade-enter-from .btt,
+.el-drawer-fade-leave-to .btt {
+  transform: none;
+}
+.el-drawer-fade-enter-active {
+  transition: opacity var(--dur-base) var(--ease-enter);
+}
+.el-drawer-fade-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-exit);
+}
+.el-drawer-fade-enter-from,
+.el-drawer-fade-leave-to {
+  opacity: 0;
+}
+
+/* ---------- Toast：只变 opacity，静态水平居中 ---------- */
+.el-message {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  transition: opacity var(--dur-fast) var(--ease-enter);
+}
+
+.el-message__content {
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.el-message-fade-enter-from,
+.el-message-fade-leave-to {
+  opacity: 0;
+}
+.el-message-fade-enter-from.is-left,
+.el-message-fade-enter-from.is-right,
+.el-message-fade-leave-to.is-left,
+.el-message-fade-leave-to.is-right,
+.el-message-fade-enter-from.is-center,
+.el-message-fade-leave-to.is-center,
+.el-message-fade-enter-from.is-left.is-bottom,
+.el-message-fade-enter-from.is-right.is-bottom,
+.el-message-fade-leave-to.is-left.is-bottom,
+.el-message-fade-leave-to.is-right.is-bottom,
+.el-message-fade-enter-from.is-center.is-bottom,
+.el-message-fade-leave-to.is-center.is-bottom {
+  transform: none;
+}
+.el-message.is-center {
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  transform: none;
+}
+.el-message-fade-leave-active {
+  transition: opacity var(--dur-instant) var(--ease-exit);
+}
+
+/* 加载遮罩：纯色，无动画 */
+.el-loading-mask {
+  background-color: var(--scrim);
 }

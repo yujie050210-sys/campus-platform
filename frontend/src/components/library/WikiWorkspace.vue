@@ -884,7 +884,7 @@ defineExpose({
   padding: 14px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .wiki-ws__side-head {
@@ -899,18 +899,15 @@ defineExpose({
 .wiki-ws__cat-input,
 .wiki-ws__plan-form input {
   width: 100%;
-  border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   padding: 9px 13px;
   font-family: inherit;
   font-size: 13.5px;
   line-height: 1.45;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border: 1px solid var(--line-2);
   color: var(--ink);
-  transition:
-    box-shadow var(--dur-fast) var(--ease),
-    background-color var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
 .wiki-ws__search::placeholder,
@@ -960,13 +957,13 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .wiki-ws__item-btn:hover {
   background: var(--well);
+}
 }
 
 .wiki-ws__item.is-active .wiki-ws__item-btn {
@@ -1094,11 +1091,19 @@ defineExpose({
   gap: 4px;
 }
 
-.wiki-ws__mode-group .btn.is-selected,
+.wiki-ws__mode-group .btn.is-selected {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
 .wiki-ws__mode-group .btn.is-selected:hover {
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: none;
+}
 }
 
 .wiki-ws__panes {
@@ -1123,9 +1128,7 @@ defineExpose({
   background: var(--well);
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
-  transition:
-    box-shadow var(--dur-fast) var(--ease),
-    background-color var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease);
 }
 
 .wiki-ws__textarea:focus {

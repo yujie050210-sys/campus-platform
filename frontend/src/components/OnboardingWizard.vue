@@ -423,18 +423,8 @@ function finishToToday() {
 .ob-card {
   border-radius: var(--r-lg);
   padding: 20px 22px;
-  background-color: var(--card-solid);
-  background-image:
-    radial-gradient(80% 120% at 100% 0%, var(--accent-soft), transparent 60%),
-    repeating-linear-gradient(
-      125deg,
-      var(--well) 0px,
-      var(--well) 1px,
-      transparent 1px,
-      transparent 9px
-    );
-  border: 0;
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--card-line);
+  background: var(--card);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -483,30 +473,32 @@ function finishToToday() {
   height: 32px;
   padding: 0 12px 0 8px;
   border-radius: var(--r-pill);
-  border: 0;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  border: 1px solid var(--line-2);
   color: var(--ink-2);
   font-size: 12.5px;
   transition:
     background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
+    color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .ob-steps li button:hover {
   color: var(--ink);
 }
+}
 
+/* 78：当前步立即标出（实底反相），不做补间 */
 .ob-steps li.is-active button {
-  background: var(--accent-grad);
-  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  color: var(--accent-ink);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
   font-weight: 600;
 }
 
 .ob-steps li.is-done button {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 40%, transparent);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--line));
   color: var(--good);
 }
 
@@ -522,7 +514,7 @@ function finishToToday() {
 }
 
 .ob-steps li.is-active .ob-steps__num {
-  background: color-mix(in srgb, var(--accent-ink) 16%, transparent);
+  background: color-mix(in srgb, var(--btn-ink) 16%, transparent);
 }
 
 .ob-panel {
@@ -563,18 +555,19 @@ function finishToToday() {
   font-size: 12px;
   transition:
     background-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+    color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .ob-chip:hover {
   color: var(--ink);
 }
+}
 
 .ob-chip.is-on {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-  color: var(--accent-deep);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
   font-weight: 600;
 }
 
@@ -640,14 +633,13 @@ function finishToToday() {
   color: var(--ink);
   font-size: 13px;
   text-align: left;
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease);
-}
+  transition: background-color var(--dur-fast) var(--ease);}
+
+@media (hover: hover) and (pointer: fine) {
 
 .ob-prompt-btn:hover {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  background: var(--bg2);
+}
 }
 
 .ob-actions {

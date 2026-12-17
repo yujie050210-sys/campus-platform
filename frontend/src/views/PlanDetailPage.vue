@@ -52,8 +52,6 @@ const busyId = ref<number | null>(null);
 const deletingPlan = ref(false);
 /** 勾选完成后的一次性播报 */
 const announce = ref("");
-/** 进度条：首帧 0 → 数据到达后 400ms 长到目标值 */
-const barReady = ref(false);
 
 const planParam = computed(() => String(route.params.id || ""));
 const planId = computed(() => Number(route.params.id));
@@ -83,10 +81,6 @@ async function load(showSkeleton = false) {
     } finally {
       loading.value = false;
     }
-    await nextTick();
-    const bar = document.querySelector<HTMLElement>(".progress-bar");
-    if (bar) void bar.offsetWidth;
-    barReady.value = true;
     return;
   }
 
@@ -122,11 +116,6 @@ async function load(showSkeleton = false) {
   } finally {
     loading.value = false;
   }
-  await nextTick();
-  // 强制一次样式计算：保证 scaleX(0) → scaleX(p) 有过渡起点
-  const bar = document.querySelector<HTMLElement>(".progress-bar");
-  if (bar) void bar.offsetWidth;
-  barReady.value = true;
 }
 
 async function finalizeToggleFocus(task: Task, willDone: boolean) {
@@ -450,7 +439,7 @@ onMounted(() => load(true));
           </div>
         </header>
 
-        <div class="progress-bar" :class="{ 'is-ready': barReady }">
+        <div class="progress-bar">
           <span :style="{ '--p': String(progress / 100) }" />
         </div>
 
@@ -534,9 +523,12 @@ onMounted(() => load(true));
     background-color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .back:hover {
   color: var(--accent-deep);
   background: var(--well);
+}
 }
 
 /* ---------- 计划头 ---------- */
@@ -612,7 +604,7 @@ h1 {
   font-size: 12.5px;
 }
 
-/* 进度条：首帧 scaleX(0)，数据到达后长到目标值（由脚本加 .is-ready） */
+/* 进度条：数据到达直接到位，不做从零增长 */
 .progress-bar {
   height: 8px;
   margin: 18px 0 18px;
@@ -628,13 +620,8 @@ h1 {
   width: 100%;
   min-width: 8px;
   border-radius: var(--r-pill);
-  background: var(--accent-grad);
+  background: var(--ink);
   transform-origin: left center;
-  transform: scaleX(0);
-  transition: transform var(--dur-slow) var(--ease);
-}
-
-.progress-bar.is-ready span {
   transform: scaleX(var(--p, 0));
 }
 
@@ -697,7 +684,6 @@ h1 {
   color: transparent;
   transition:
     background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
 

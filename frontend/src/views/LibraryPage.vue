@@ -941,9 +941,12 @@ onBeforeUnmount(() => {
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .hit-link:hover {
   background: var(--well);
   color: var(--ink);
+}
 }
 
 .hit-link strong {
@@ -1002,23 +1005,15 @@ onBeforeUnmount(() => {
   gap: 12px 14px;
   padding: 18px 20px 14px 22px;
   overflow: hidden;
-  transition: box-shadow var(--dur-base) var(--ease);
 }
 
-.doc-card:hover {
-  box-shadow:
-    var(--shadow-hover),
-    inset 0 0 0 1px var(--card-edge),
-    inset 0 1px 0 var(--card-line);
-}
-
-/* 书脊：只用 --c1…--c8 的纯 CSS 渐变，按卡片顺序循环取色 */
+/* 书脊：只用 --c1…--c8 的纯色，按卡片顺序循环取色 */
 .doc-card::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
   width: 4px;
-  background: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 45%, transparent));
+  background: var(--c);
 }
 
 .doc-card:nth-child(8n + 1) { --c: var(--c1); }

@@ -462,7 +462,7 @@ onMounted(load);
   padding: 8px 14px;
   border-radius: var(--r-sm);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   color: var(--ink-2);
 }
 

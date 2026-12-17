@@ -618,8 +618,11 @@ watch(
   color: var(--accent-deep);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__back:hover {
   color: var(--accent);
+}
 }
 
 .reader__bar-actions {
@@ -645,8 +648,11 @@ watch(
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__diff-toggle:hover {
   color: var(--ink);
+}
 }
 
 .reader__diff-toggle[aria-expanded="true"] {
@@ -722,8 +728,11 @@ watch(
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__tab:hover {
   color: var(--ink);
+}
 }
 
 .reader__tab.is-active {
@@ -767,8 +776,11 @@ watch(
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__version:hover {
   color: var(--ink);
+}
 }
 
 .reader__version.is-active {
@@ -821,9 +833,12 @@ watch(
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__toc a:hover {
   background: var(--well);
   color: var(--accent-deep);
+}
 }
 
 .reader__body {
@@ -873,8 +888,11 @@ watch(
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__para.is-hit:hover {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 }
 
 .reader__para.is-hit:focus-visible {
@@ -908,8 +926,11 @@ watch(
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .reader__jump-pdf:hover {
   background: color-mix(in srgb, var(--good) 22%, transparent);
+}
 }
 
 .reader__skeleton {

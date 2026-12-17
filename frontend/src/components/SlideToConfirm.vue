@@ -347,7 +347,7 @@ defineExpose({ reset });
   /* 两个使用点（FocusPage / MotionDemoPage）都是暗色瓦片底：
      轨道用暗底上读得清的面，不写字面色；白色透明度是固定深色面上的例外 */
   background-color: color-mix(in srgb, var(--on-dark) 8%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-dark) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--on-dark) 18%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -403,16 +403,13 @@ defineExpose({ reset });
   color: var(--color-tile);
   display: grid;
   place-items: center;
-  /* 松手 / tap 归位：弹簧曲线，过冲 ≤4% */
+  /* 29 / 30：位置瞬置（跟手与归位都不补间），只有状态色换底。 */
   transition:
-    transform var(--dur-slow) var(--ease-spring),
-    background-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard);
+    background-color var(--dur-instant) var(--ease-standard),
+    color var(--dur-instant) var(--ease-standard);
 }
 
-/* 跟手阶段禁止过渡，否则会橡皮筋滞后 */
 .slide-confirm.is-dragging .slide-confirm__thumb {
-  transition: none;
   cursor: grabbing;
 }
 
@@ -428,11 +425,5 @@ defineExpose({ reset });
 .slide-hint {
   font-size: 12px;
   color: color-mix(in srgb, var(--on-dark) 46%, transparent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .slide-confirm__thumb {
-    transition: none;
-  }
 }
 </style>

@@ -188,7 +188,7 @@ onMounted(load);
   padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .stat span {
@@ -215,12 +215,12 @@ onMounted(load);
   border-radius: var(--r-lg);
   padding: 20px 22px;
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .turn.user {
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .turn__head {

@@ -149,7 +149,7 @@ async function acknowledgeAll() {
   padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   margin-bottom: 10px;
   font-size: 12.5px;
   color: var(--ink-2);
@@ -203,23 +203,4 @@ async function acknowledgeAll() {
   gap: 8px;
 }
 
-/* 模板用的是 .btn--soft / .btn--primary，但全站样式里只定义了 .btn（透明底）。
-   不补这两条，抽屉里的「立即同步 / 我知道了 / 复制」就是没有面的文字按钮。 */
-.btn--soft {
-  background: var(--card-solid);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  color: var(--ink-2);
-}
-.btn--soft:hover {
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow);
-}
-.btn--primary {
-  background: var(--accent-grad);
-  color: var(--accent-ink);
-  box-shadow: 0 10px 22px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-.btn--primary:hover {
-  box-shadow: 0 16px 28px -12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
 </style>

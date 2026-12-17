@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { routerKey } from "vue-router";
 import { X } from "lucide-vue-next";
 import { api, ApiError } from "../api/client";
@@ -27,6 +27,9 @@ const router = inject(routerKey, null);
 const source = ref<SourceDetail | null>(null);
 const loading = ref(false);
 const error = ref("");
+const closeBtn = ref<HTMLButtonElement | null>(null);
+/** 请求序号：换源后晚到的旧响应必须丢弃（Golf §49） */
+let loadSeq = 0;
 
 const readerTarget = computed(() => {
   const s = source.value;
@@ -63,26 +66,52 @@ async function openInReader() {
 }
 
 async function load(id: number) {
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = "";
+  // 换源先清旧编号与旧原文，加载期间显示占位
+  source.value = null;
   try {
-    source.value = await api<SourceDetail>(`/sources/${id}`);
+    const detail = await api<SourceDetail>(`/sources/${id}`);
+    if (seq !== loadSeq) return; // 晚到响应：已被新引用替换，丢弃
+    source.value = detail;
   } catch (err) {
+    if (seq !== loadSeq) return;
     error.value = (err as ApiError).message || "来源加载失败";
     source.value = null;
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 watch(
   () => props.citationId,
-  (id) => {
-    if (id) load(id);
-    else source.value = null;
+  (id, prev) => {
+    if (id) {
+      void load(id);
+      if (!prev) {
+        // 打开面板：焦点送到关闭键（换源复用面板，不重新抢焦点）
+        void nextTick(() => closeBtn.value?.focus({ preventScroll: true }));
+      }
+    } else {
+      loadSeq++;
+      loading.value = false;
+      error.value = "";
+      source.value = null;
+    }
   },
   { immediate: true },
 );
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && props.citationId) {
+    event.preventDefault();
+    emit("close");
+  }
+}
+
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
@@ -92,7 +121,7 @@ watch(
         <p class="source-eyebrow">来源核验</p>
         <p class="source-no">引用 [{{ source?.citation_no ?? "…" }}]</p>
       </div>
-      <button class="icon-btn" type="button" aria-label="关闭来源" @click="emit('close')">
+      <button ref="closeBtn" class="icon-btn" type="button" aria-label="关闭来源" @click="emit('close')">
         <X :size="16" />
       </button>
     </header>
@@ -188,7 +217,7 @@ watch(
   /* 抽屉本体：实底卡面 + A 版抽屉阴影；磨砂由壳层统一加，这里不写 backdrop-filter。 */
   background: var(--card-solid);
   border-radius: var(--r-xl);
-  box-shadow: var(--shell-shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -261,7 +290,8 @@ watch(
   background: var(--well);
   border-radius: var(--r-md);
   padding: 16px;
-  box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--well-line);
+  border-left: 3px solid var(--accent);
+  border: 1px solid var(--well-line);
 }
 
 .quote-label {
@@ -303,13 +333,13 @@ watch(
 .alert--warning {
   background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .alert--muted {
   background: var(--well);
   color: var(--ink-2);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
 }
 
 .demo-note {
@@ -342,7 +372,8 @@ watch(
     width: min(440px, 92vw);
     flex: none;
     border-radius: var(--r-xl) 0 0 var(--r-xl);
-    box-shadow: var(--drawer-shadow, var(--shell-shadow)), inset 1px 0 0 var(--line), inset 0 1px 0 var(--card-line);
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow);
   }
 }
 

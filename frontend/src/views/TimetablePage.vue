@@ -868,7 +868,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   margin-bottom: 16px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .term-form {
@@ -909,7 +909,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   margin-bottom: 12px;
   border-radius: var(--r-md);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  border: 1px solid var(--accent-line);
   font-size: 13px;
   line-height: 1.6;
   color: var(--ink);
@@ -923,12 +923,12 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   margin-top: 12px;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--card-edge), inset 0 1px 0 var(--card-line);
+  border: 1px solid var(--card-edge);
 }
 
 .tt-state-card--error {
   background: color-mix(in srgb, var(--bad) 8%, var(--card-solid));
-  box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--bad) 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 32%, transparent);
 }
 
 .tt-state-card h3 {
@@ -992,7 +992,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   align-items: center;
   justify-content: center;
   padding: 8px 4px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
   background: var(--well);
   font-size: 11px;
   font-weight: 600;
@@ -1008,9 +1008,9 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   gap: 4px 6px;
   min-height: 52px;
   padding: 8px 6px 9px;
-  border-radius: 16px;
+  border-radius: var(--r-md);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.3;
@@ -1103,7 +1103,6 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   background: color-mix(in srgb, var(--c) 16%, var(--card-solid));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
   color: var(--ink);
-  transition: box-shadow var(--dur-fast) var(--ease);
 }
 
 .tt-course::before {
@@ -1115,12 +1114,6 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
   width: 4px;
   border-radius: 0 4px 4px 0;
   background: var(--c);
-}
-
-.tt-course:hover {
-  box-shadow:
-    0 14px 24px -16px color-mix(in srgb, var(--c) 60%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent);
 }
 
 .tt-course b {

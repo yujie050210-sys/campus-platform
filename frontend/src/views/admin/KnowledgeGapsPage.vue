@@ -375,7 +375,7 @@ onMounted(() => {
 .gap-flash {
   background: color-mix(in srgb, var(--good) 14%, transparent);
   color: var(--good);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--good) 30%, transparent);
   border-radius: var(--r-md);
   padding: 12px 16px;
   font-size: 13px;
@@ -419,23 +419,23 @@ onMounted(() => {
 }
 
 .cat-chip {
-  border: 0;
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--well-line);
+  border: 1px solid var(--well-line);
   color: var(--ink-2);
   border-radius: var(--r-pill);
   padding: 6px 13px;
   font-size: 12.5px;
   cursor: pointer;
   transition:
-    background-color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
+    background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .cat-chip:hover {
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
+}
 }
 
 .cat-chip.active {
@@ -476,8 +476,11 @@ onMounted(() => {
   transition: background-color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .gap-row:hover {
   background: var(--well);
+}
 }
 
 .gap-row:last-child {
@@ -596,8 +599,11 @@ onMounted(() => {
     color var(--dur-fast) var(--ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .gap-eval-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
 }
 
 .gap-eval-btn:disabled {

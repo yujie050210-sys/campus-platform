@@ -43,10 +43,29 @@ const resolved = computed<"light" | "dark">(() => {
   return mode.value;
 });
 
+/**
+ * 79 主题不补间：换主题前临时禁用根、子树与伪元素的过渡（styles/motion.css 的
+ * html[data-theme-switching]），提交 data-theme 与 colorScheme，跨一次实际绘制后
+ * 只由最后一次切换解除。独立于动效偏好，防止 140ms 的 hover 换色拖尾。
+ */
+let themeSwitchSeq = 0;
+
 function apply(): void {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.theme = resolved.value;
-  document.documentElement.style.colorScheme = resolved.value;
+  const root = document.documentElement;
+  const seq = ++themeSwitchSeq;
+  root.dataset.themeSwitching = "";
+  root.dataset.theme = resolved.value;
+  root.style.colorScheme = resolved.value;
+  if (typeof window.requestAnimationFrame !== "function") {
+    delete root.dataset.themeSwitching;
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      if (seq === themeSwitchSeq) delete root.dataset.themeSwitching;
+    });
+  });
 }
 
 function applyDensity(): void {

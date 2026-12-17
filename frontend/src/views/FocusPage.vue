@@ -8,7 +8,6 @@ import { api, ApiError, newIdempotencyKey } from "../api/client";
 import type { Task, TodayResponse } from "../api/types";
 import { useFocus, playFocusChime } from "../stores/focus";
 import { usePreferences } from "../stores/preferences";
-import { useMagnetic } from "../composables/useMagnetic";
 import { getActiveLocalDb } from "../offline/db";
 import {
   getAuthSessionGen,
@@ -56,10 +55,7 @@ const presetOptions = computed(() => {
   return Array.from(new Set(raw));
 });
 
-// P2：磁性主行动（≤4px，仅 hover:hover + pointer:fine + ≥1024px，reduced-motion 关闭）
-const magnetic = useMagnetic();
-
-/** 剩余 ≤60s 时数字转 warning 色，只过渡一次 */
+/** 剩余 ≤60s 时数字转 warning 色，只换一次（直接切换，不补间） */
 const isWarning = computed(() => {
   if (!focus.session || focus.session.status !== "running") return false;
   return focus.remainingSeconds <= 60;
@@ -366,7 +362,7 @@ onBeforeUnmount(() => {
           <p class="timer mono">{{ focus.breakRemainingLabel }}</p>
           <p class="focus-sub">喝口水、远眺放松一下。本休息计时仅在前端内存运行，不会写入专注统计。</p>
           <div class="session-actions">
-            <button class="btn btn-glass" type="button" data-testid="skip-break-btn" @click="focus.skipBreak()">
+            <button class="btn btn-secondary" type="button" data-testid="skip-break-btn" @click="focus.skipBreak()">
               跳过休息
             </button>
           </div>
@@ -411,7 +407,7 @@ onBeforeUnmount(() => {
               aria-label="自定义专注分钟数"
               data-testid="custom-minutes-input"
             />
-            <button class="btn btn-glass btn-sm" type="button" @click="applyCustomMinutes">确定</button>
+            <button class="btn btn-secondary btn-sm" type="button" @click="applyCustomMinutes">确定</button>
           </div>
 
           <label class="task-select">
@@ -426,9 +422,6 @@ onBeforeUnmount(() => {
             class="btn btn-primary btn-lg"
             type="button"
             :disabled="busy || (offline && !canOfflineFocus)"
-            :style="magnetic.style.value"
-            @pointermove="magnetic.onPointermove"
-            @pointerleave="magnetic.onPointerleave"
             @click="start"
           >
             <Play :size="16" />
@@ -439,7 +432,7 @@ onBeforeUnmount(() => {
 
           <div class="setup-secondary-actions">
             <button
-              class="btn btn-glass btn-sm"
+              class="btn btn-secondary btn-sm"
               type="button"
               :disabled="offline && !canOfflineFocus"
               data-testid="manual-focus-btn"
@@ -462,7 +455,7 @@ onBeforeUnmount(() => {
 
           <div class="session-actions">
             <button
-              class="btn btn-glass"
+              class="btn btn-secondary"
               type="button"
               :disabled="busy || (offline && !canOfflineFocus)"
               @click="toggle"
@@ -484,7 +477,7 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
 
-      <!-- 结束后的任务确认 -->
+      <!-- 结束后的任务确认：随阶段切换直接出现，不另起动画（R7 §31：一次只淡入一个新阶段） -->
       <div v-if="finished && !focus.breakActive" class="finish-card">
         <p class="finish-title">本次专注已结束</p>
         <p class="finish-text">
@@ -499,7 +492,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             v-if="finishedCompleted"
-            class="btn btn-glass btn-sm"
+            class="btn btn-secondary btn-sm"
             type="button"
             data-testid="start-short-break-btn"
             @click="focus.startBreak('short')"
@@ -508,7 +501,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             v-if="finishedCompleted"
-            class="btn btn-glass btn-sm"
+            class="btn btn-secondary btn-sm"
             type="button"
             data-testid="start-long-break-btn"
             @click="focus.startBreak('long')"
@@ -569,19 +562,21 @@ onBeforeUnmount(() => {
   left: 28px;
   height: 30px;
   padding: 0 12px 0 10px;
-  border-radius: 99px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.72);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--tile-line);
+  background: var(--tile-well);
+  color: var(--tile-ink2);
   font-size: 10.5px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
-.focus-exit:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+@media (hover: hover) and (pointer: fine) {
+  .focus-exit:hover {
+    border-color: var(--tile-ink3);
+    color: var(--tile-ink);
+  }
 }
 
 .focus-station {
@@ -591,17 +586,16 @@ onBeforeUnmount(() => {
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.14em;
-  color: rgba(255, 255, 255, 0.36);
+  color: var(--tile-ink3);
 }
 
 .focus-page {
   position: relative;
-  /* 静态材质分层：底色 + 顶光 + 极淡环境光（零帧成本，不进动效白名单） */
-  background-color: var(--color-tile);
-  background-image:
-    var(--surface-sheen),
-    radial-gradient(120% 80% at 50% -10%, var(--ambient-blue), transparent 62%);
-  color: #fff;
+  /* R7：纯色深色瓦片，没有顶光与环境光 */
+  background: var(--tile);
+  color: var(--tile-ink);
+  /* 瓦片在两套主题下都是深色：原生控件（步进箭头、选择弹层、日期面板）统一用深色配色 */
+  color-scheme: dark;
   min-height: 100%;
   height: 100%;
   display: flex;
@@ -634,7 +628,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--tile-ink3);
 }
 
 .focus-headline {
@@ -647,7 +641,7 @@ onBeforeUnmount(() => {
 
 .focus-sub {
   font-size: 15px;
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--tile-ink2);
   max-width: 480px;
   line-height: 1.7;
 }
@@ -662,25 +656,25 @@ onBeforeUnmount(() => {
   width: 108px;
   padding: 18px 0;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background-color: rgba(255, 255, 255, 0.04);
-  color: #fff;
+  border: 1px solid var(--tile-line);
+  background-color: var(--tile-well);
+  color: var(--tile-ink);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  /* 预设卡不做位移：只过渡边框与底色 */
-  transition:
-    border-color 180ms var(--ease-standard),
-    background-color 180ms var(--ease-standard);
+  /* 预设卡不做位移：只过渡边线（R7 §26：选项 140 标准） */
+  transition: border-color var(--dur-fast) var(--ease-standard);
 }
 
-.preset-card:hover {
-  border-color: rgba(255, 255, 255, 0.4);
+@media (hover: hover) and (pointer: fine) {
+  .preset-card:hover {
+    border-color: var(--tile-ink3);
+  }
 }
 
 .preset-card.active {
-  border-color: #fff;
-  background-color: rgba(255, 255, 255, 0.1);
+  border-color: var(--tile-ink);
+  background-color: var(--tile-card);
 }
 
 .preset-num {
@@ -691,7 +685,7 @@ onBeforeUnmount(() => {
 
 .preset-unit {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--tile-ink2);
 }
 
 .task-select {
@@ -703,33 +697,94 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 6px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--tile-ink2);
 }
 
-.task-select .select {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #fff;
+/* 瓦片上的表单控件（关联任务、自定义时长、手动补记）：瓦片面 + 细线 + 瓦片墨色 */
+.focus-page .input,
+.focus-page .select {
+  background: var(--tile-card);
+  border-color: var(--tile-line);
+  color: var(--tile-ink);
 }
 
-.task-select .select option {
-  color: #1d1d1f;
+/* 下拉列表是浏览器弹层：跟随瓦片配色 */
+.focus-page .select option {
+  background-color: var(--tile-card);
+  color: var(--tile-ink);
+}
+
+/* 浅色主题的 --ink 在瓦片上不可见：焦点环与表单焦点边线一律用瓦片墨色，立即出现 */
+.focus-page :focus-visible,
+.focus-page .slide-confirm:focus-visible {
+  outline-color: var(--tile-ink);
+}
+
+.focus-page .input:focus,
+.focus-page .select:focus {
+  border-color: var(--tile-ink);
+  box-shadow: 0 0 0 1px var(--tile-ink);
+  transition: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-page .input:hover:not(:focus),
+  .focus-page .select:hover:not(:focus) {
+    border-color: var(--tile-ink3);
+  }
+}
+
+/* base.css 在深色主题下会反相日期 / 时间图标；瓦片上图标已随 color-scheme 变浅，不再反相 */
+:root[data-theme="dark"] .focus-page input[type="date"]::-webkit-calendar-picker-indicator,
+:root[data-theme="dark"] .focus-page input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: none;
+  opacity: 0.55;
 }
 
 .btn-lg {
-  padding: 13px 30px;
+  height: 42px;
+  padding: 0 30px;
   font-size: 16px;
   margin-top: 10px;
 }
 
-.btn-glass {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  padding: 11px 24px;
+/* 瓦片上的按钮与标签：两套主题下都用瓦片面 / 瓦片线 / 瓦片墨色，主按钮黑白反相 */
+.focus-page .btn-primary {
+  background: var(--tile-btn);
+  border-color: var(--tile-btn);
+  color: var(--tile-btn-ink);
 }
 
-.btn-glass:hover {
-  background: rgba(255, 255, 255, 0.18);
+.focus-page .btn-secondary {
+  background: var(--tile-card);
+  border-color: var(--tile-line);
+  color: var(--tile-ink);
+}
+
+.focus-page .btn-quiet {
+  color: var(--tile-ink2);
+}
+
+.focus-page .tag {
+  background: var(--tile-well);
+  border-color: var(--tile-line);
+  color: var(--tile-ink2);
+}
+
+.focus-page .tag-warning {
+  border-color: var(--tile-ink3);
+  color: color-mix(in srgb, var(--warn) 55%, var(--tile-ink));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-page .btn-secondary:hover:not(:disabled) {
+    border-color: var(--tile-ink3);
+  }
+
+  .focus-page .btn-quiet:hover:not(:disabled) {
+    background-color: var(--tile-well);
+    color: var(--tile-ink);
+  }
 }
 
 .session-status {
@@ -737,11 +792,23 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--tile-ink2);
+}
+
+/* 状态点：只在暂停 / 继续时换底色（R7 §27：90 标准） */
+.focus-page .dot {
+  transition: background-color var(--dur-instant) var(--ease-standard);
+}
+
+/* 警示色在瓦片上的可读版本：浅色主题的 --warn(#8a5a00) 在瓦片上只有约 3.3:1，
+   与瓦片墨色混合后两套主题都在 7:1 以上。不新增令牌。 */
+.timer.is-warning,
+.offline-note {
+  color: color-mix(in srgb, var(--warn) 55%, var(--tile-ink));
 }
 
 .dot.paused {
-  background: #ffb020;
+  background: color-mix(in srgb, var(--warn) 55%, var(--tile-ink));
 }
 
 .timer {
@@ -751,20 +818,13 @@ onBeforeUnmount(() => {
   line-height: 1;
   margin: 8px 0 0;
   font-variant-numeric: tabular-nums;
-  /* 数字本身不动（tabular-nums 原地替换）；只有颜色在 ≤60s 时转一次 */
-  color: #fff;
-  transition: color 300ms var(--ease-standard);
-}
-
-.timer.is-warning {
-  /* 专注页恒为暗色表面：浅色主题的 --color-warning(#9a6700) 在 #272729 上只有 ≈2.6:1，
-     这里用本页既有的暂停点色 #ffb020（≈7:1），深浅两套主题都可读。 */
-  color: #ffb020;
+  /* 数字本身不动（tabular-nums 原地替换）；≤60s 直接换色，不补间（R7 §28） */
+  color: var(--tile-ink);
 }
 
 .session-task {
   font-size: 17px;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--tile-ink2);
 }
 
 .session-actions {
@@ -775,29 +835,28 @@ onBeforeUnmount(() => {
 
 .focus-foot {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--tile-ink2);
 }
 
 .muted-dark {
-  color: rgba(255, 255, 255, 0.38);
+  color: var(--tile-ink3);
   max-width: 420px;
 }
 
 .offline-note {
   font-size: 12px;
-  color: #ffd479;
 }
 
 .finish-card {
   margin-top: 16px;
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--tile-card);
+  border: 1px solid var(--tile-line);
   border-radius: var(--radius-lg);
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   align-items: center;
-  animation: m-rise var(--dur-base) var(--ease-enter) backwards;
 }
 
 .finish-title {
@@ -807,7 +866,7 @@ onBeforeUnmount(() => {
 
 .finish-text {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.66);
+  color: var(--tile-ink2);
 }
 
 .custom-duration-row {
@@ -818,9 +877,6 @@ onBeforeUnmount(() => {
 
 .custom-min-input {
   width: 110px;
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #fff;
   text-align: center;
 }
 
@@ -837,8 +893,8 @@ onBeforeUnmount(() => {
   text-align: left;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--tile-line);
+  background: var(--tile-well);
   cursor: pointer;
 }
 
@@ -846,7 +902,7 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   width: 16px;
   height: 16px;
-  accent-color: var(--color-primary);
+  accent-color: var(--tile-btn);
   flex: 0 0 auto;
 }
 
@@ -859,19 +915,19 @@ onBeforeUnmount(() => {
 .presence-switch-title {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--tile-ink);
 }
 
 .presence-switch-desc {
   font-size: 11px;
   line-height: 1.5;
-  color: rgba(255, 255, 255, 0.56);
+  color: var(--tile-ink2);
 }
 
 .manual-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.56);
+  background: var(--scrim);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -882,9 +938,9 @@ onBeforeUnmount(() => {
 .manual-modal {
   width: 100%;
   max-width: 420px;
-  background: #1f2024;
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--tile-card);
+  color: var(--tile-ink);
+  border: 1px solid var(--tile-line);
   border-radius: var(--radius-lg);
   padding: 20px 22px;
   text-align: left;
@@ -898,7 +954,7 @@ onBeforeUnmount(() => {
 
 .manual-hint {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--tile-ink2);
   margin-bottom: 14px;
 }
 
@@ -913,18 +969,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.manual-field .input,
-.manual-field .select {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.2);
-  color: #fff;
-}
-
-.manual-field .select option {
-  color: #1d1d1f;
+  color: var(--tile-ink2);
 }
 
 @media (max-width: 640px) {
