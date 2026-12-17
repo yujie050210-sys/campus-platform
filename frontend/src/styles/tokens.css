@@ -101,12 +101,12 @@
     radial-gradient(48% 42% at 94% 4%, #ffd3e8 0%, transparent 64%),
     radial-gradient(52% 46% at 82% 96%, #d8ccff 0%, transparent 62%),
     radial-gradient(46% 42% at 8% 92%, #c6f3e4 0%, transparent 64%);
-  --mesh-opacity: 0.72;
+  --mesh-opacity: 0.92;
   --blob-1: #7fb8ff;
   --blob-2: #ff9fd0;
   --blob-3: #b49cff;
   --blob-4: #6fe8d0;
-  --blob-opacity: 0.34;
+  --blob-opacity: 0.46;
   --blob-blur: 96px;
   --grain-opacity: 0.03;
 
@@ -119,10 +119,10 @@
   --glass-blur: 18px;
 
   /* ---------- 5. 渐变、饱和卡与高亮 ---------- */
-  --grad-lime: linear-gradient(135deg, #0a5b34 0%, #0c7a45 52%, #0d8249 100%);
-  --grad-sunset: linear-gradient(135deg, #b83a0f 0%, #c4461f 50%, #c22a5e 100%);
-  --grad-violet: linear-gradient(135deg, #4c3fc4 0%, #6b45d8 52%, #9b2fbf 100%);
-  --grad-aqua: linear-gradient(135deg, #0b5e8a 0%, #0e78b5 50%, #1d5fc4 100%);
+  --grad-lime: linear-gradient(135deg, #6ee7a0 0%, #22c55e 46%, #0e9f5b 100%);
+  --grad-sunset: linear-gradient(135deg, #ffb65c 0%, #ff7a4d 50%, #f43f7f 100%);
+  --grad-violet: linear-gradient(135deg, #b38bfa 0%, #8b5cf6 48%, #d946ef 100%);
+  --grad-aqua: linear-gradient(135deg, #5ad7f0 0%, #2dd4bf 50%, #3b82f6 100%);
   --lime-glow: #d7f45a;
   --sunset-glow: #ffb35c;
   --violet-glow: #e879f9;
@@ -138,7 +138,7 @@
   --feature-ink: #ffffff;
   --feature-chip-bg: #ffffff;
   --feature-chip-ink: #101322;
-  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.26) 100%);
+  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.12) 100%);
   --tile-scrim: var(--feature-scrim);
 
   /* 高亮黄（每屏 ≤ 3 处） */
@@ -393,7 +393,7 @@
   --grad-soft-violet: linear-gradient(135deg, #1e1b35 0%, #2a1b2e 100%);
   --grad-soft-sunset: linear-gradient(135deg, #2e2118 0%, #2f1a24 100%);
   --grad-soft-aqua: linear-gradient(135deg, #152438 0%, #1b2540 100%);
-  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.32) 100%);
+  --feature-scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.18) 100%);
 
   --hi: #e3f548;
   --hi-deep: #d2e636;

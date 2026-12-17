@@ -17,8 +17,52 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  overflow: hidden;
   background-image: var(--mesh-image);
   opacity: var(--mesh-opacity);
+}
+
+/* 缓慢漂移的彩色光雾（液态玻璃底） */
+.shell-mesh::before,
+.shell-mesh::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(72px);
+  opacity: var(--blob-opacity);
+  animation: aurora-drift 26s ease-in-out infinite alternate;
+}
+.shell-mesh::before {
+  width: 520px;
+  height: 520px;
+  left: -8%;
+  top: -14%;
+  background: radial-gradient(circle at 40% 40%, var(--blob-1), transparent 70%);
+}
+.shell-mesh::after {
+  width: 480px;
+  height: 480px;
+  right: -8%;
+  top: 26%;
+  background: radial-gradient(circle at 50% 50%, var(--blob-2), transparent 70%);
+  animation-duration: 32s;
+  animation-direction: alternate-reverse;
+}
+@keyframes aurora-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(46px, 34px, 0) scale(1.08); }
+  100% { transform: translate3d(-22px, 12px, 0) scale(1.04); }
+}
+html[data-motion="off"] .shell-mesh::before,
+html[data-motion="off"] .shell-mesh::after {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-mesh::before,
+  .shell-mesh::after {
+    animation: none;
+  }
 }
 
 .shell--immersive {

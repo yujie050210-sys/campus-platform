@@ -1020,26 +1020,7 @@ onMounted(() => {
         <section class="today-hero-grid" aria-label="今日专注概览与本周趋势">
           <!-- 全屏唯一一张饱和渐变特性卡（r24 + 全覆盖暗遮罩 + 白色强对比文字 + 1 处静态几何装饰） -->
           <div class="feature-tile today-hero-tile" data-testid="today-hero-tile">
-            <!-- 静态抽象等距几何装饰（窄屏退隐，0 动画，aria-hidden） -->
-            <svg
-              class="hero-geo-deco"
-              viewBox="0 0 200 180"
-              fill="none"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <g opacity="0.22" stroke="#ffffff" stroke-width="1.25">
-                <polygon points="122,22 174,48 122,74 70,48" fill="rgba(255,255,255,0.16)" />
-                <polygon points="70,48 122,74 122,120 70,94" fill="rgba(255,255,255,0.08)" />
-                <polygon points="174,48 122,74 122,120 174,94" fill="rgba(255,255,255,0.22)" />
-                <polygon points="94,88 134,108 94,128 54,108" fill="rgba(255,255,255,0.22)" />
-                <polygon points="54,108 94,128 94,158 54,138" fill="rgba(255,255,255,0.1)" />
-                <polygon points="134,108 94,128 94,158 134,138" fill="rgba(255,255,255,0.18)" />
-                <circle cx="158" cy="138" r="24" stroke-dasharray="4 4" />
-                <circle cx="158" cy="138" r="6" fill="rgba(255,255,255,0.5)" stroke="none" />
-              </g>
-            </svg>
-
+            <span class="hero-dot-grid" aria-hidden="true" />
             <div class="today-hero-tile__head">
               <span class="feature-tile__chip">
                 {{ focus.isActive ? "专注进行中" : "今日学习焦点" }}
@@ -1745,22 +1726,39 @@ onMounted(() => {
 }
 
 .today-hero-tile {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 18px;
-  min-height: 228px;
-  padding: 22px 24px;
+  gap: 14px;
+  min-height: 204px;
+  padding: 20px 22px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
-.hero-geo-deco {
+/* 液态玻璃卡：半透明白 + 背景模糊 + 高光边 */
+.today-stack .card {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-highlight), 0 10px 34px rgba(31, 38, 135, 0.08);
+}
+
+/* 右下角极低对比点阵纹理（不压字，纯装饰） */
+.hero-dot-grid {
   position: absolute;
-  right: -4px;
-  bottom: -6px;
-  width: 196px;
-  height: 176px;
+  right: 18px;
+  top: 52px;
+  width: 132px;
+  height: 92px;
   pointer-events: none;
-  z-index: 1;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.34) 1.3px, transparent 1.3px);
+  background-size: 14px 14px;
+  -webkit-mask-image: radial-gradient(80% 80% at 75% 30%, #000 20%, transparent 100%);
+  mask-image: radial-gradient(80% 80% at 75% 30%, #000 20%, transparent 100%);
+  opacity: 0.7;
 }
 
 .today-hero-tile__head,
@@ -1804,7 +1802,7 @@ onMounted(() => {
 }
 
 .hero-metric__val {
-  font-size: clamp(34px, 3.2vw, 42px);
+  font-size: clamp(40px, 3.4vw, 50px);
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -0.03em;
