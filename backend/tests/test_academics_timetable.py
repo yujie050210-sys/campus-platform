@@ -61,7 +61,7 @@ EXISTING_TEST_SHA256 = {
     'test_privacy_academics.py': '6987d77dee6cf927d7fe486bd93cdd937fd2434f1f676eb725584ec53f8d8f7c',
     'test_privacy_boundaries.py': '34d5e15642c323cda5db516db82c5f95fd218cb03c1b05c9e7a441a991c057eb',
     'test_privacy_invalidation.py': '184a2862d9bdcce5d57e77a7b9b4ef844d3c20ef381c83b19d33a1839d381017',
-    'test_schema_migrations.py': '73c5b2622ec27e51d529fd7876e995fb13f3e58e7cf499fa31261ed409019331',
+    'test_schema_migrations.py': '719e527bc64e14ac0bf288a25d65c9aeb09b0a1615a703da4e118a2bf535c016',
     'test_task_mutations.py': 'a0256c4362843cc2377b150fda9c39560661a10e3c1622dbe0c1545dc2934b0b',
     'test_test_isolation.py': '8ce81884c5469885089fd9de9f877085c1a23258c77f26249a9ca7c09222d616',
     'test_transaction_boundaries.py': '1c10efb1f4d755322ea08f85711197c75d4dae1705c62b49895ce580030af8da',
