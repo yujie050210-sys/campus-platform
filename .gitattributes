@@ -1,0 +1,2 @@
+# 统一文本换行为 LF，避免 Windows 工作树的 CRLF 在双系统间产生整文件差异
+* text=auto eol=lf
