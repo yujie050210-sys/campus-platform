@@ -96,8 +96,12 @@ export function detectAcademicFormat(
 export function validateAcademicFile(
   file: File,
   sourceProfile: AcademicImportSourceProfile = "p1_template",
+  kind?: AcademicImportKind,
 ): { ok: true; format: AcademicImportFormat } | { ok: false; message: string } {
   const format = detectAcademicFormat(file.name, sourceProfile);
+  if (kind === "schedule" && format === "pdf") {
+    return { ok: false, message: "暂不支持课表 PDF，请使用课表模板、粘贴表格或手动补录。" };
+  }
   if (!format) {
     const allowed =
       sourceProfile === "flexible_v1"
@@ -105,7 +109,7 @@ export function validateAcademicFile(
         : ACADEMIC_ALLOWED_EXTENSIONS;
     return {
       ok: false,
-      message: `仅支持 ${allowed.join(" / ")} 文件`,
+      message: `仅支持 ${allowed.filter(ext => kind !== "schedule" || ext !== ".pdf").join(" / ")} 文件`,
     };
   }
   if (file.size > ACADEMIC_MAX_FILE_BYTES) {

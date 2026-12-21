@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import {useCampusPreferences} from '../campus/preferences'
+import {getActivePinia} from 'pinia'
+const campusPrefs=getActivePinia()?useCampusPreferences():null
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { routeLocationKey, routerKey } from "vue-router";
 import { ElMessage } from "element-plus";
@@ -572,10 +575,19 @@ async function remove(doc: LibraryDocument) {
   }
 }
 
+const forCourse=computed(()=>typeof route?.query?.course==='string'? route.query.course:'')
+const linked=(id:number)=>campusPrefs?.materials['course:'+forCourse.value]?.includes(id)
+function link(id:number){
+  if (!campusPrefs||!forCourse.value) return
+  const key='course:'+forCourse.value
+  const ids=campusPrefs.materials[key]||[]
+  campusPrefs.materials[key]=linked(id)?ids.filter(i=>i!==id):[...ids,id]
+}
 function syncTabFromRoute() {
   if (!route) return;
   const rawTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
   const rawSlug = Array.isArray(route.query.slug) ? route.query.slug[0] : route.query.slug;
+  if (route.query.upload || route.query.course) scope.value="personal";
   if (rawTab === "wiki") {
     scope.value = "wiki";
     activeWikiSlug.value = typeof rawSlug === "string" ? rawSlug : "";
@@ -708,6 +720,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <section v-if="scope === 'personal'" class="upload-card card">
           <div class="upload-copy">
+            <p v-if="forCourse">为「{{ forCourse }}」添加资料，或在下方选择关联。</p>
             <h2 class="tagline">上传学习资料</h2>
             <p class="caption">支持文本 PDF、DOCX、Markdown、TXT，单文件不超过 25 MB。扫描件需要 OCR，当前版本不支持。</p>
           </div>
@@ -837,6 +850,7 @@ onBeforeUnmount(() => {
               <div class="grow">
                 <div class="doc-title-row">
                   <h3>{{ doc.title }}</h3>
+                  <button v-if="forCourse && campusPrefs" type="button" class="btn btn-sm btn-secondary" :aria-pressed="!!linked(doc.id)" @click="link(doc.id)">{{ linked(doc.id) ? '取消关联' : '关联课程' }}</button>
                   <span v-if="doc.is_demo" class="tag tag-warning">演示资料</span>
                   <StatusTag
                     v-if="doc.latest_version"

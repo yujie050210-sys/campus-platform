@@ -173,6 +173,9 @@ describe("M3-C flexible_v1 import UI & mapping", () => {
       (flexWrapper.find('[data-testid="mapping-select-credit"]').element as HTMLSelectElement)
         .value,
     ).toBe("2");
+    await flexWrapper.find('[data-testid="mapping-select-score"]').setValue("0");
+    expect(flexWrapper.get('[data-testid="mapping-confirm-btn"]').attributes("disabled")).toBeDefined();
+    expect(flexWrapper.get('[role="alert"]').text()).toContain("同一列");
     await flexWrapper.find('[data-testid="mapping-select-score"]').setValue("1");
     await flexWrapper.find('[data-testid="mapping-confirm-btn"]').trigger("click");
     await flushPromises();

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -90,6 +91,62 @@ afterEach(() => {
 });
 
 describe("TimetablePage real API & grid integration (c11 / c12)", () => {
+  it.each(["schedule", "grades"])("opens the %s import deep link and clears it on close", async (kind) => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: "/timetable", component: TimetablePage },
+    ] });
+    await router.push({ path: "/timetable", query: { import: kind } });
+    const wrapper = mount(TimetablePage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    mountedWrappers.push(wrapper);
+    await flushPromises();
+    const dialog = wrapper.find(".import-dialog");
+    expect((dialog.get("select").element as HTMLSelectElement).value).toBe(kind);
+    expect(dialog.get("input[type=file]").attributes("accept")?.includes(".pdf")).toBe(kind === "grades");
+    expect(dialog.get("[download]").attributes("href")).toContain("/templates/" + kind);
+    await wrapper.get(".dialog-footer button").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query.import).toBeUndefined();
+    expect(mockedApi).not.toHaveBeenCalled();
+  });
+
+  it("maps the selected occurrence, skipping cancelled days and keeping the original room", async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: "/timetable", component: TimetablePage },
+      { path: "/campus", component: { template: "<div/>" } },
+    ] });
+    await router.push("/timetable");
+    const wrapper = mount(TimetablePage, { global: { plugins: [router], stubs: { Teleport: true } } });
+    mountedWrappers.push(wrapper);
+    mockedApi.mockResolvedValueOnce(makeTimetable({
+      term_start_date: "2026-11-16", total_weeks: 16, current_week: 1,
+      off_days: [{ date: "2026-11-20", weekday: 5, kind: "holiday", label: "放假" }],
+      meetings: [{ weekday: 5, section_start: 1, section_end: 2, location: "知津楼 D405",
+        course_name: "数据结构", teacher: null, campus: "红河", weeks: [1, 3], weeks_csv: "1,3" }],
+    }));
+    await queryTerm(wrapper, "2025-2026-1");
+    await flushPromises();
+    await wrapper.get(".tt-course").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".meeting-summary").text()).toContain("2026-12-04");
+    await wrapper.get(".meeting-actions .btn-primary").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/campus");
+    expect(router.currentRoute.value.query).toEqual({
+      location: "知津楼 D405", course: "数据结构", date: "2026-12-04",
+    });
+    window.history.replaceState(null, "");
+  });
+
+  it("refreshes the committed term when there was no prior query", async () => {
+    const wrapper = mountPage();
+    mockedApi.mockResolvedValueOnce(makeTimetable());
+    wrapper.findComponent(ImportDialog).vm.$emit("committed", { committed: true, record_count: 1, revision: 1 },
+      { kind: "schedule", term: "2025-2026-1", setCurrent: false });
+    await flushPromises();
+    expect(mockedApi).toHaveBeenCalledWith("/academics/timetable?term=2025-2026-1", expect.anything());
+    expect(wrapper.get('[data-testid="state-empty"]').text()).toContain("2025-2026-1");
+  });
+
   it("c12: fetchAcademicTimetable encodes term query parameter and passes AbortSignal", async () => {
     const controller = new AbortController();
     const expected = makeTimetable({ term: "2025 秋/春&1" });
@@ -513,7 +570,7 @@ describe("TimetablePage real API & grid integration (c11 / c12)", () => {
       {
         err: new ApiError("UNAUTHORIZED", "请先登录", 401, "req_401"),
         code: "UNAUTHORIZED",
-        hint: "登录状态已失效",
+        hint: "本机连接已失效",
       },
       {
         err: new ApiError("FORBIDDEN", "仅学生可访问个人课表", 403, "req_403"),

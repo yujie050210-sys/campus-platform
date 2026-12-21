@@ -190,6 +190,7 @@ export function extractErrorDetails(detail: Record<string, unknown> | undefined)
 
   pushScalar("sheet", "工作表 (sheet)");
   pushScalar("row", "位置 (row)");
+  pushScalar("first_row", "首次出现位置");
   pushScalar("line", "文本行 (line)");
   pushScalar("index", "记录索引 (index)");
   pushScalar("field", "字段 (field)");
@@ -265,10 +266,10 @@ export function classifyImportError(error: unknown, stage: ImportStage): Classif
       code,
       status,
       requestId,
-      title: "登录状态失效 (401)",
-      message,
+      title: "本机连接已失效 (401)",
+      message: "当前工作区会话已过期。",
       actionHint:
-        "请先完成登录/刷新会话后再重试；若整页跳转或会话重建，需重新填写（已阻止原样重复请求）。",
+        "请从启动器重新连接本机工作区。重新打开后需重新填写。",
       detailItems,
       recovery: "unauthorized",
       stopOldKey: true,
@@ -418,7 +419,7 @@ export function classifyImportError(error: unknown, stage: ImportStage): Classif
       code,
       status,
       requestId,
-      title: "输入不符数据契约 (422)",
+      title: code === "DUPLICATE_RECORD_KEY" ? "发现重复记录" : "请检查表格内容",
       message,
       actionHint:
         stage === "commit"

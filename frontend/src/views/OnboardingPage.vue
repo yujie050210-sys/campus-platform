@@ -6,11 +6,7 @@ import PageHeader from "../components/PageHeader.vue";
 <template>
   <div class="page">
     <div class="container container-narrow">
-      <PageHeader
-        eyebrow="首次使用"
-        title="开始配置工作区"
-        subtitle="设置本地画像并上传首份资料，即可体验带原文引用的校园问答。"
-      />
+      <PageHeader title="使用指南" />
       <OnboardingWizard />
     </div>
   </div>

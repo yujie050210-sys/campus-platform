@@ -1,5 +1,6 @@
 import type { Component } from "vue";
 import {
+  Map,
   BarChart3,
   BookOpen,
   CalendarCheck2,
@@ -28,8 +29,8 @@ export interface SubnavCluster {
 }
 
 /**
- * R9 左侧分组侧栏主导航（5 主项，另在侧栏底部固定「设置」）：
- * 今日 · 知识库 · 助手 · 课表 · 记录
+ * R9 左侧分组侧栏主导航（6 主项，另在侧栏底部固定「设置」）：
+ * 今日 · 校园 · 知识库 · 助手 · 课表 · 记录
  */
 export const PRIMARY_RAIL_ITEMS: NavItem[] = [
   {
@@ -38,6 +39,7 @@ export const PRIMARY_RAIL_ITEMS: NavItem[] = [
     icon: CalendarCheck2,
     matchPrefixes: ["/today", "/plans", "/focus", "/onboarding"],
   },
+  { label: "校园", to: "/campus", icon: Map },
   {
     label: "知识库",
     to: "/library",

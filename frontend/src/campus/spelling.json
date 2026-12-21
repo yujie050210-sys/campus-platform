@@ -1,0 +1,498 @@
+{
+ "月湖": [
+  "yuehu",
+  "yh"
+ ],
+ "九曲桥": [
+  "jiuquqiao",
+  "jqq"
+ ],
+ "学海广场": [
+  "xuehaiguangchang",
+  "xhgc"
+ ],
+ "钟塔": [
+  "zhongta",
+  "zt"
+ ],
+ "菁华广场": [
+  "jinghuaguangchang",
+  "jhgc"
+ ],
+ "观云湖": [
+  "guanyunhu",
+  "gyh"
+ ],
+ "观云湖栈桥": [
+  "guanyunhuzhanqiao",
+  "gyhzq"
+ ],
+ "B区西门广场": [
+  "Bquximenguangchang",
+  "Bqxmgc"
+ ],
+ "A、B区地下通道": [
+  "A、Bqudixiatongdao",
+  "A、Bqdxtd"
+ ],
+ "B区地道口": [
+  "Bqudidaokou",
+  "Bqddk"
+ ],
+ "观柏苑": [
+  "guanbaiyuan",
+  "gby"
+ ],
+ "听松苑": [
+  "tingsongyuan",
+  "tsy"
+ ],
+ "润菊苑": [
+  "runjuyuan",
+  "rjy"
+ ],
+ "话竹苑": [
+  "huazhuyuan",
+  "hzy"
+ ],
+ "映梅苑": [
+  "yingmeiyuan",
+  "ymy"
+ ],
+ "滋兰苑": [
+  "zilanyuan",
+  "zly"
+ ],
+ "赋棠苑": [
+  "futangyuan",
+  "fty"
+ ],
+ "志仁楼": [
+  "zhirenlou",
+  "zrl"
+ ],
+ "探杏苑": [
+  "tanxingyuan",
+  "txy"
+ ],
+ "培桃苑": [
+  "peitaoyuan",
+  "pty"
+ ],
+ "育李苑": [
+  "yuliyuan",
+  "yly"
+ ],
+ "人和居 3 栋": [
+  "renheju3dong",
+  "rhj3d"
+ ],
+ "人和居 2 栋": [
+  "renheju2dong",
+  "rhj2d"
+ ],
+ "人和居 1 栋": [
+  "renheju1dong",
+  "rhj1d"
+ ],
+ "人和居 4 栋": [
+  "renheju4dong",
+  "rhj4d"
+ ],
+ "人和居 5 栋": [
+  "renheju5dong",
+  "rhj5d"
+ ],
+ "人和居 6 栋": [
+  "renheju6dong",
+  "rhj6d"
+ ],
+ "人和居 7 栋": [
+  "renheju7dong",
+  "rhj7d"
+ ],
+ "知津楼": [
+  "zhijinlou",
+  "zjl"
+ ],
+ "博文馆": [
+  "bowenguan",
+  "bwg"
+ ],
+ "格致楼": [
+  "gezhilou",
+  "gzl"
+ ],
+ "逸夫楼": [
+  "yifulou",
+  "yfl"
+ ],
+ "材料科技楼": [
+  "cailiaokejilou",
+  "clkjl"
+ ],
+ "综合实训楼": [
+  "zongheshixunlou",
+  "zhsxl"
+ ],
+ "科技创新中心": [
+  "kejichuangxinzhongxin",
+  "kjcxzx"
+ ],
+ "新工科工程训练中心": [
+  "xingongkegongchengxunlianzhongxin",
+  "xgkgcxlzx"
+ ],
+ "格物楼": [
+  "gewulou",
+  "gwl"
+ ],
+ "格术楼": [
+  "geshulou",
+  "gsl"
+ ],
+ "知行楼": [
+  "zhixinglou",
+  "zxl"
+ ],
+ "1号门 · 西门": [
+  "1haomen·ximen",
+  "1hm·xm"
+ ],
+ "3号门 · 北门": [
+  "3haomen·beimen",
+  "3hm·bm"
+ ],
+ "2号门 · 南门": [
+  "2haomen·nanmen",
+  "2hm·nm"
+ ],
+ "4号门 · 东门": [
+  "4haomen·dongmen",
+  "4hm·dm"
+ ],
+ "6号门 · 西门": [
+  "6haomen·ximen",
+  "6hm·xm"
+ ],
+ "7号门 · 北门": [
+  "7haomen·beimen",
+  "7hm·bm"
+ ],
+ "8号门 · 东门": [
+  "8haomen·dongmen",
+  "8hm·dm"
+ ],
+ "知膳楼": [
+  "zhishanlou",
+  "zsl"
+ ],
+ "三食堂": [
+  "sanshitang",
+  "sst"
+ ],
+ "地下商城入口": [
+  "dixiashangchengrukou",
+  "dxscrk"
+ ],
+ "知味苑": [
+  "zhiweiyuan",
+  "zwy"
+ ],
+ "B区停车区": [
+  "Bqutingchequ",
+  "Bqtcq"
+ ],
+ "生活区停车场": [
+  "shenghuoqutingchechang",
+  "shqtcc"
+ ],
+ "滴滴充电站": [
+  "didichongdianzhan",
+  "ddcdz"
+ ],
+ "蜜雪冰城": [
+  "mixuebingcheng",
+  "mxbc"
+ ],
+ "正新鸡排": [
+  "zhengxinjipai",
+  "zxjp"
+ ],
+ "瑞幸咖啡": [
+  "ruixingkafei",
+  "rxkf"
+ ],
+ "文理商场": [
+  "wenlishangchang",
+  "wlsc"
+ ],
+ "南门文理创谷": [
+  "nanmenwenlichuanggu",
+  "nmwlcg"
+ ],
+ "南门时光创客咖啡厅": [
+  "nanmenshiguangchuangkekafeiting",
+  "nmsgckkft"
+ ],
+ "南门时光创意集市": [
+  "nanmenshiguangchuangyijishi",
+  "nmsgcyjs"
+ ],
+ "学生事务服务中心": [
+  "xueshengshiwufuwuzhongxin",
+  "xsswfwzx"
+ ],
+ "博爱校医室": [
+  "boaixiaoyishi",
+  "baxys"
+ ],
+ "安全管理处": [
+  "anquanguanlichu",
+  "aqglc"
+ ],
+ "恪勤楼": [
+  "keqinlou",
+  "kql"
+ ],
+ "田径场": [
+  "tianjingchang",
+  "tjc"
+ ],
+ "足球场": [
+  "zuqiuchang",
+  "zqc"
+ ],
+ "田径场看台": [
+  "tianjingchangkantai",
+  "tjckt"
+ ],
+ "网球场": [
+  "wangqiuchang",
+  "wqc"
+ ],
+ "室外体育场": [
+  "shiwaitiyuchang",
+  "swtyc"
+ ],
+ "篮球场": [
+  "lanqiuchang",
+  "lqc"
+ ],
+ "风雨球场": [
+  "fengyuqiuchang",
+  "fyqc"
+ ],
+ "篮球馆": [
+  "lanqiuguan",
+  "lqg"
+ ],
+ "B区足球场": [
+  "Bquzuqiuchang",
+  "Bqzqc"
+ ],
+ "B区篮球场": [
+  "Bqulanqiuchang",
+  "Bqlqc"
+ ],
+ "永川体育馆": [
+  "yongchuantiyuguan",
+  "yctyg"
+ ],
+ "卫星湖": [
+  "weixinghu",
+  "wxh"
+ ],
+ "桃花岛": [
+  "taohuadao",
+  "thd"
+ ],
+ "桃花岛步行桥": [
+  "taohuadaobuxingqiao",
+  "thdbxq"
+ ],
+ "小提琴岛": [
+  "xiaotiqindao",
+  "xtqd"
+ ],
+ "星湖广场": [
+  "xinghuguangchang",
+  "xhgc"
+ ],
+ "绿岛": [
+  "lüdao",
+  "ld"
+ ],
+ "星湖植物园": [
+  "xinghuzhiwuyuan",
+  "xhzwy"
+ ],
+ "星湖演奏厅": [
+  "xinghuyanzouting",
+  "xhyzt"
+ ],
+ "向衡苑": [
+  "xianghengyuan",
+  "xhy"
+ ],
+ "松风苑": [
+  "songfengyuan",
+  "sfy"
+ ],
+ "单一舍": [
+  "danyishe",
+  "dys"
+ ],
+ "树蕙苑 A 栋": [
+  "shuhuiyuanAdong",
+  "shyAd"
+ ],
+ "树蕙苑 B 栋": [
+  "shuhuiyuanBdong",
+  "shyBd"
+ ],
+ "树蕙苑 C 栋": [
+  "shuhuiyuanCdong",
+  "shyCd"
+ ],
+ "树蕙苑 D 栋": [
+  "shuhuiyuanDdong",
+  "shyDd"
+ ],
+ "寻芷苑": [
+  "xunzhiyuan",
+  "xzy"
+ ],
+ "依楠楼": [
+  "yinanlou",
+  "ynl"
+ ],
+ "爱莲楼": [
+  "ailianlou",
+  "all"
+ ],
+ "折桂苑": [
+  "zheguiyuan",
+  "zgy"
+ ],
+ "畅远楼": [
+  "changyuanlou",
+  "cyl"
+ ],
+ "学聚苑 A 栋": [
+  "xuejuyuanAdong",
+  "xjyAd"
+ ],
+ "学聚苑 B 栋": [
+  "xuejuyuanBdong",
+  "xjyBd"
+ ],
+ "学聚苑 C 栋": [
+  "xuejuyuanCdong",
+  "xjyCd"
+ ],
+ "学聚苑 D 栋": [
+  "xuejuyuanDdong",
+  "xjyDd"
+ ],
+ "星湖教师楼": [
+  "xinghujiaoshilou",
+  "xhjsl"
+ ],
+ "星湖教工住宅": [
+  "xinghujiaogongzhuzhai",
+  "xhjgzz"
+ ],
+ "星湖教师宿舍": [
+  "xinghujiaoshisushe",
+  "xhjsss"
+ ],
+ "听湖楼": [
+  "tinghulou",
+  "thl"
+ ],
+ "镜湖楼": [
+  "jinghulou",
+  "jhl"
+ ],
+ "望湖楼": [
+  "wanghulou",
+  "whl"
+ ],
+ "弘文馆": [
+  "hongwenguan",
+  "hwg"
+ ],
+ "格训楼": [
+  "gexunlou",
+  "gxl"
+ ],
+ "励德楼": [
+  "lidelou",
+  "ldl"
+ ],
+ "特色植物研究所": [
+  "tesezhiwuyanjiusuo",
+  "tszwyjs"
+ ],
+ "星湖实验楼": [
+  "xinghushiyanlou",
+  "xhsyl"
+ ],
+ "行健楼": [
+  "xingjianlou",
+  "xjl"
+ ],
+ "星湖东琴房": [
+  "xinghudongqinfang",
+  "xhdqf"
+ ],
+ "星湖中琴房": [
+  "xinghuzhongqinfang",
+  "xhzqf"
+ ],
+ "星湖西琴房": [
+  "xinghuxiqinfang",
+  "xhxqf"
+ ],
+ "星湖校门": [
+  "xinghuxiaomen",
+  "xhxm"
+ ],
+ "知和楼": [
+  "zhihelou",
+  "zhl"
+ ],
+ "星湖教师休息室": [
+  "xinghujiaoshixiuxishi",
+  "xhjsxxs"
+ ],
+ "星湖便民服务点": [
+  "xinghubianminfuwudian",
+  "xhbmfwd"
+ ],
+ "星湖校医院": [
+  "xinghuxiaoyiyuan",
+  "xhxyy"
+ ],
+ "星湖后勤办公楼": [
+  "xinghuhouqinbangonglou",
+  "xhhqbgl"
+ ],
+ "星湖办公楼": [
+  "xinghubangonglou",
+  "xhbgl"
+ ],
+ "星湖田径场": [
+  "xinghutianjingchang",
+  "xhtjc"
+ ],
+ "星湖篮球场": [
+  "xinghulanqiuchang",
+  "xhlqc"
+ ],
+ "星湖风雨球场": [
+  "xinghufengyuqiuchang",
+  "xhfyqc"
+ ]
+}

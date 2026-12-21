@@ -326,7 +326,7 @@ async function downloadBatch(batchId: string) {
     );
     if (unmounted) return;
     if (getAuthSessionGen() !== capturedNetGen || auth.sessionGen !== capturedStoreGen) {
-      downloadError.value = "检测到登录会话已切换，已丢弃旧会话导出文件以避免跨账号泄露。";
+      downloadError.value = "检测到工作区会话已切换，已丢弃旧会话导出文件以避免跨工作区泄露。";
       return;
     }
     const url = URL.createObjectURL(blob);
@@ -343,7 +343,7 @@ async function downloadBatch(batchId: string) {
       getAuthSessionGen() !== capturedNetGen ||
       auth.sessionGen !== capturedStoreGen
     ) {
-      downloadError.value = "检测到登录会话已切换，已取消下载。";
+      downloadError.value = "检测到工作区会话已切换，已取消下载。";
       return;
     }
     if ((err as { name?: string })?.name === "AbortError") {

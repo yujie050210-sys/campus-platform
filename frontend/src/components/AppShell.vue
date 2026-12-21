@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * R10 壳层（Golf 终裁：208px 分组文字侧栏 + 64px 玻璃顶栏 + 40px 子导航 + 1120px 内容列 + 边缘静态 mesh）：
- * - 边缘 mesh 挂载在 .shell-mesh 可见层（fixed，位于内容下方）
- * - 默认页面内容与顶栏对齐 1120px，宽页（课表/阅读/助手/治理/质量）按可用宽度展开
- * - 动效遵循 Golf 裁决：m-page 140ms 淡入；唯一自动循环是 Today 主卡的 Aurora 光带（可暂停）；
- *   顶栏玻璃在关闭透明效果时自动退化为实底
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -34,7 +27,15 @@ import NotificationBell from "./NotificationBell.vue";
 import NotificationDrawer from "./NotificationDrawer.vue";
 import SyncConflictDrawer from "./SyncConflictDrawer.vue";
 import WorkspaceSubnav from "./WorkspaceSubnav.vue";
-import ProfileDrawer from "./ProfileDrawer.vue";
+import { useCampusPreferences } from "../campus/preferences";
+import { vLens } from "../campus/lens";
+const look = useCampusPreferences()
+watch(()=>[look.glass,look.contrast],()=>{
+  const html=document.documentElement
+  html.dataset.contrast=look.contrast?'high':'normal'
+  html.dataset.glass=look.glass?'on':'off'
+  html.style.setProperty('--frost', String(look.glass/100))
+},{ immediate:true })
 import { isNavItemActive, PRIMARY_RAIL_ITEMS, type NavItem } from "./nav";
 
 const auth = useAuth();
@@ -48,7 +49,7 @@ sync.init();
 const route = useRoute();
 const router = useRouter();
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
-const profileOpen = ref(false);
+
 const sidebarOpen = ref(false);
 const isNarrow = ref(false);
 const sidebarOpenBtnRef = ref<HTMLButtonElement | null>(null);
@@ -77,14 +78,14 @@ const canRenderWorkspaceView = computed(
 );
 
 const weekLabel = computed(() => preferences.weekInfo.label);
-const userInitial = computed(() => (auth.user?.display_name || "同").slice(0, 1));
+
 
 const navByPath = Object.fromEntries(PRIMARY_RAIL_ITEMS.map((item) => [item.to, item])) as Record<string, NavItem>;
 
 const sidebarGroups = computed<Array<{ title: string; items: NavItem[] }>>(() => [
   {
     title: "学习",
-    items: [navByPath["/today"], navByPath["/timetable"], navByPath["/insights"]].filter(Boolean),
+    items: [navByPath["/today"], navByPath["/timetable"], navByPath["/campus"], navByPath["/insights"]].filter(Boolean),
   },
   {
     title: "知识与问答",
@@ -335,7 +336,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="shell" :class="{ 'shell--immersive': isImmersive }">
+  <div class="shell" :class="{ 'with-campus': isTodayRoute, 'shell--immersive': isImmersive }">
     <!-- R10 边缘静态彩色 mesh（位于可见壳层之下，不覆盖中心内容阅读区，无自动循环动效） -->
     <div v-if="!isImmersive" class="shell-mesh" aria-hidden="true" />
 
@@ -351,7 +352,7 @@ onMounted(async () => {
     <nav
       v-if="!isImmersive"
       id="app-sidebar-nav"
-      class="app-sidebar"
+      class="app-sidebar" v-lens
       :class="{ 'is-open': sidebarOpen }"
       aria-label="主导航"
       :aria-hidden="isNarrow && !sidebarOpen ? 'true' : undefined"
@@ -363,7 +364,7 @@ onMounted(async () => {
           <span class="sidebar-brand__icon" aria-hidden="true">
             <GraduationCap :size="15" />
           </span>
-          <span class="sidebar-brand__name">校园知识平台</span>
+          <span class="sidebar-brand__name">文理校园</span>
         </RouterLink>
         <button
           ref="sidebarCloseBtnRef"
@@ -482,7 +483,7 @@ onMounted(async () => {
               {{ resettingDemo ? "重置中…" : "重置示例" }}
             </button>
 
-            <RouterLink v-if="auth.user && weekLabel" to="/settings/term" class="topbar-week">
+            <RouterLink v-if="auth.user && !isTodayRoute && preferences.prefs.term_start_monday && weekLabel" to="/settings/term" class="topbar-week">
               {{ weekLabel }}
             </RouterLink>
 
@@ -490,12 +491,12 @@ onMounted(async () => {
               class="topbar-search-pill"
               type="button"
               aria-label="打开命令面板"
-              title="搜索页面、资料或速记 (⌘K)"
+              title="搜索页面、资料或速记 (Ctrl K)"
               @click="palette?.openPalette()"
             >
               <Search :size="14" />
               <span class="topbar-search-pill__text">搜索</span>
-              <kbd class="topbar-search-pill__kbd">⌘K</kbd>
+              <kbd class="topbar-search-pill__kbd">Ctrl K</kbd>
             </button>
 
             <div class="topbar-icon-group">
@@ -513,17 +514,7 @@ onMounted(async () => {
               <Moon v-else :size="15" />
             </button>
 
-            <button
-              v-if="auth.user"
-              class="nav-icon-btn nav-profile-btn"
-              type="button"
-              aria-label="打开本地画像编辑"
-              :title="auth.user.display_name || '本地画像'"
-              data-testid="rail-profile-trigger"
-              @click="profileOpen = true"
-            >
-              <span class="mini-av">{{ userInitial }}</span>
-            </button>
+
             </div>
           </div>
         </div>
@@ -551,7 +542,7 @@ onMounted(async () => {
           </div>
 
           <template v-if="canRenderWorkspaceView">
-            <WorkspaceSubnav v-if="!isTodayRoute" />
+            <WorkspaceSubnav v-if="!isTodayRoute && !isImmersive" />
             <RouterView v-slot="{ Component }">
               <Transition
                 :name="pageTransition"
@@ -574,11 +565,10 @@ onMounted(async () => {
       </main>
 
       <!-- P1-1：FocusBar 置于纵向 .app-stage 内部底部，保证全宽贴底不挤压主区 -->
-      <FocusBar v-if="auth.user && focus.isActive && route.name !== 'focus'" />
+      <FocusBar v-if="auth.user && focus.isActive && !isImmersive" />
     </div>
 
-    <!-- 本地画像编辑抽屉 -->
-    <ProfileDrawer :open="profileOpen" @close="profileOpen = false" />
+
 
     <CommandPalette
       ref="palette"

@@ -69,7 +69,12 @@ def section(raw):
     numbers = [int(value) for value in re.findall(r"\d+", text)]
     if not numbers or re.sub(r"[\d\s第节小()\[\],、~～—–\-]", "", text):
         invalid("节次格式无法识别")
-    if numbers != sorted(set(numbers)) or numbers != list(range(numbers[0], numbers[-1]+1)) and len(numbers) > 2:
+    if any(not 1 <= n <= 16 for n in numbers):
+        invalid("节次须在 1–16 之间", "INVALID_LAYOUT")
+    if numbers != sorted(set(numbers)) or (
+        numbers != list(range(numbers[0], numbers[-1]+1))
+        and (len(numbers) > 2 or not re.search(r"[~～—–\-]", text))
+    ):
         invalid("节次必须为连续区间")
     return adapters.parse_section(f"{numbers[0]}-{numbers[-1]}")
 
@@ -79,7 +84,7 @@ def weeks(raw):
     text = text.replace("教学周", "").replace("第", "").replace("周", "").replace("、", ",").replace("，", ",")
     text = re.sub(r"[~～—–]", "-", text).strip("[] ")
     parity = re.search(r"\((单|双)\)$", text)
-    if parity:
+    if parity and "(" not in text[:parity.start()]:
         suffix = parity.group(0)
         text = ",".join(part + suffix for part in text[:parity.start()].split(","))
     return adapters.parse_weeks(text)
@@ -126,6 +131,8 @@ def consume(rows, envelope, source="table", merges=None):
         if type(value) is not int or not 0 <= value < len(headers):
             invalid("映射列索引超出范围")
         mapping[field] = value
+    if len(set(mapping.values())) != len(mapping):
+        invalid("同一列不能同时用于多个字段，请重新选择。", "DUPLICATE_COLUMN")
     missing = [field for field in REQUIRED[kind] if field not in mapping]
     if missing:
         raise NeedsMapping(dict(status='needs_mapping', kind=kind, source_format=envelope['source_format'],
@@ -142,12 +149,21 @@ def consume(rows, envelope, source="table", merges=None):
         row += [''] * max(0, len(headers)-len(row))
         get = lambda key: row[mapping[key]].strip() if key in mapping and mapping[key] < len(row) else ''
         if not get('course_name'):
+            if any(get(field) for field in REQUIRED[kind] if field != 'course_name'):
+                raise AppError("MISSING_FIELD", f"第 {number} 行缺少课程名称", 422,
+                               {"row": number, "field": "course_name"})
             warnings.append(f"已忽略附注行 {number}")
             continue
         if kind == 'schedule':
-            a, b = section(get('section'))
-            record = dict(course_name=get('course_name'), weekday=adapters.parse_weekday(get('weekday')),
-                          section_start=a, section_end=b, weeks=weeks(get('weeks')), term=envelope['term'],
+            try:
+                a, b = section(get('section'))
+                weekday = adapters.parse_weekday(get('weekday'))
+                week_numbers = weeks(get('weeks'))
+            except AppError as exc:
+                raise AppError(exc.code, f"第 {number} 行，{exc.message}", exc.status_code,
+                               {**exc.detail, "row": number}) from exc
+            record = dict(course_name=get('course_name'), weekday=weekday,
+                          section_start=a, section_end=b, weeks=week_numbers, term=envelope['term'],
                           teacher=get('teacher') or None, location=get('location') or None, campus=get('campus') or None)
         else:
             term = term_value(get('term') or envelope['term'], get('academic_year'), get('semester'))

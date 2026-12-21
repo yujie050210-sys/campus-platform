@@ -1,0 +1,97 @@
+{
+  "version": "survey-20261218-1",
+  "attribution": "Map data © OpenStreetMap contributors (ODbL) https://www.openstreetmap.org/copyright",
+  "blender": "5.3.1",
+  "sources": {
+    "honghe": {
+      "source": "红河校区-AB区-影像精修终版.blend",
+      "sha256": "94b9d95c1a803d34c59ab86486d1ed9da9d619edaf6db4ce6d4a6cd308cd7639",
+      "batchesSha256": "5df0510dd2864e0790139e12c90b8f5eac1abc46ee398622acf76a3d2a4adc32",
+      "frame": 2400,
+      "steps": 100,
+      "meshes": 918,
+      "places": 75,
+      "excludedMeshes": 71,
+      "pins": 70,
+      "pointOnly": []
+    },
+    "xinghu": {
+      "source": "星湖校区-影像精修版.blend",
+      "sha256": "a42ee01878353e38a73e865e4aa5313fb2e9016c53ce43d708af55f5ae59ec64",
+      "batchesSha256": "153b172c1f04e76cf49f845c94de465e94cef186a16618ad786f720d3fce46c4",
+      "frame": 528,
+      "steps": 22,
+      "meshes": 258,
+      "places": 49,
+      "excludedMeshes": 50,
+      "pins": 49,
+      "pointOnly": [
+        "小提琴岛"
+      ]
+    }
+  },
+  "models": {
+    "hha": {
+      "nodes": 145,
+      "vertices": 377867,
+      "triangles": 303084,
+      "mappedPlaces": 56,
+      "glbBytes": 9502648,
+      "gzipBytes": 2403967,
+      "sha256": "1c43440a0cd948a9e3bd0b2e8a0ea792637987bfefe2719a6aa375264639cbfe"
+    },
+    "hhb": {
+      "nodes": 41,
+      "vertices": 60652,
+      "triangles": 46776,
+      "mappedPlaces": 17,
+      "glbBytes": 1530488,
+      "gzipBytes": 346260,
+      "sha256": "ff03e5fc2eea2ca9cf1242b7e62fc8738553024a5c54f20184c63482e9d91917"
+    },
+    "zhijin": {
+      "nodes": 37,
+      "vertices": 316967,
+      "triangles": 409865,
+      "mappedPlaces": 13,
+      "glbBytes": 10299956,
+      "gzipBytes": 2437329,
+      "sha256": "514f5dc739654b4ff09a6f548c124239b98cdb9e7b568793389bc7bb99fcd067"
+    },
+    "honghe": {
+      "nodes": 196,
+      "vertices": 1415092,
+      "triangles": 1902876,
+      "mappedPlaces": 75,
+      "glbBytes": 41365644,
+      "gzipBytes": 10809780,
+      "sha256": "7771e26d30cecd8b8bd69c090aedd1b1f5b10e50d2ebfe985a96ae3ac3f4d8f3"
+    },
+    "xhl": {
+      "nodes": 131,
+      "vertices": 177741,
+      "triangles": 146079,
+      "mappedPlaces": 48,
+      "glbBytes": 4535844,
+      "gzipBytes": 1291440,
+      "sha256": "4b4729a4862042f112983e2b588f0ebc6dfb3b54ce7c458ea38f245b55388f20"
+    },
+    "xinghu": {
+      "nodes": 133,
+      "vertices": 505543,
+      "triangles": 594503,
+      "mappedPlaces": 48,
+      "glbBytes": 13788144,
+      "gzipBytes": 4133172,
+      "sha256": "854d6d17d92a320772af2e6b4d8005e5cc2a117e8e19f9dcb3bd86a037105772"
+    }
+  },
+  "previews": {
+    "a": "eaab4d2769f1658c173150c7db3dfcc81577c87736cc30a9b0257280362dd696",
+    "b": "b25b0d3a6d03984d26837aa6bf5e9edc70c18690b8a77c56f81ce7495df57c35",
+    "honghe": "d747dee6444f4ea78d82c18867975fddfb6af13a26cf07c17303ae7c1396f182",
+    "xinghu": "f6daccebaf698209706e00d7559d2e3594f9aef6747efcd12f081d746661128d",
+    "zhijin": "d79c0ffb27021dd9b4f7ed57fbe853b1f4cd4c89f6c970eb83b949d0ef83131a"
+  },
+  "placesSha256": "27cfa8ebf0101a68b6bf4efa5d771db4f0be4f7fa00b3cbf95f11614a32c2ee1"
+}

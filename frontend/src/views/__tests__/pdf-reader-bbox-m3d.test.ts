@@ -273,7 +273,7 @@ describe("M3-D PDF Reader Pre-Check Gate (V6a), Bbox Rotation/CropBox, Malicious
     setNavigatorOnline(true, false);
     getDocumentMock.mockReset();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
-      () => makeMockCanvas2dContext() as unknown as CanvasRenderingContext2D,
+      (() => makeMockCanvas2dContext()) as unknown as HTMLCanvasElement["getContext"],
     );
   });
 

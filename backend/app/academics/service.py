@@ -245,6 +245,29 @@ def _audit(
     )
 
 
+def _preview_impact(db: Session, user_id: int, kind: str, terms: list[str],
+                    scope: str, keys: set[str]) -> str | None:
+    """Mirror the commit matching rules without loading entire historical records."""
+    if kind == "schedule":
+        rows = db.execute(select(CourseMeeting.term, CourseMeeting.course_name,
+                                 CourseMeeting.weekday, CourseMeeting.section_start, CourseMeeting.weeks_csv)
+                          .where(CourseMeeting.user_id == user_id, CourseMeeting.term.in_(terms)))
+        existing = {schemas.make_record_key(kind, {**r, "weeks": r["weeks_csv"].split(",")})
+                    for r in rows.mappings()}
+    else:
+        rows = db.execute(select(GradeAttempt.term, GradeAttempt.course_name, GradeAttempt.attempt_key)
+                          .where(GradeAttempt.user_id == user_id, GradeAttempt.term.in_(terms)))
+        existing = {schemas.make_record_key(kind, dict(r)) for r in rows.mappings()}
+    if not existing:
+        return None
+    if scope == "full":
+        return f"将整批替换已有的 {len(existing)} 条记录，其中 {len(existing - keys)} 条未出现在本次导入中。"
+    repeated = len(keys & existing)
+    if repeated:
+        return f"与已有记录重复 {repeated} 条，将更新这些记录，另新增 {len(keys) - repeated} 条。"
+    return None
+
+
 def create_preview(
     actor: Any,
     db: Session,
@@ -271,11 +294,23 @@ def create_preview(
     flexible = envelope["source_profile"] == schemas.FLEXIBLE_SOURCE_PROFILE
     warnings = list(warnings or [])
     canonical: list[tuple[dict[str, Any], str, str]] = []
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
+    grade_rows: dict[str, str] = {}
     for raw, row_ref in raw_records:
         row_term = raw.get("term", term) if flexible and kind == "grades" and isinstance(raw, dict) else term
-        dto = schemas.normalize_record(kind, raw, row_term)
+        try:
+            dto = schemas.normalize_record(kind, raw, row_term)
+        except AppError as exc:
+            if flexible:
+                exc.detail.setdefault("row", row_ref)
+            raise
         key = schemas.make_record_key(kind, dto)
+        if flexible and kind == "grades":
+            fingerprint = schemas.dto_json(dto)
+            if fingerprint in grade_rows:
+                raise AppError("DUPLICATE_RECORD_KEY", "存在完全重复的成绩，请删除重复行或注明考核性质。", 422,
+                               {"row": row_ref, "first_row": grade_rows[fingerprint]})
+            grade_rows[fingerprint] = row_ref
         if flexible and kind == "grades" and key in seen:
             original = dto["attempt_key"]
             index = 2
@@ -283,10 +318,12 @@ def create_preview(
                 dto["attempt_key"] = f"{original[:48]}_attempt_{index}"
                 key = schemas.make_record_key(kind, dto)
                 index += 1
-            warnings.append("已自动区分同课程多次考核记录")
+            warnings.append(f"{row_ref} 与已有行的课程及考核性质重复，已按多次考核区分，请核对。")
         if key in seen:
-            raise AppError("DUPLICATE_RECORD_KEY", "输入包含重复业务键", 422)
-        seen.add(key)
+            message = ("课程名称、星期、起始节次与周次重复，请只保留一条。"
+                       if kind == "schedule" else "课程名称和考核标识重复，请核对成绩。")
+            raise AppError("DUPLICATE_RECORD_KEY", message, 422, {"row": row_ref, "first_row": seen[key]})
+        seen[key] = row_ref
         canonical.append((dto, key, row_ref))
     if not canonical:
         raise AppError("NO_DATA_ROWS", "没有可导入的数据行", 422)
@@ -299,6 +336,9 @@ def create_preview(
             raise AppError("VALIDATION_ERROR", "confirmed_terms 与实际学期不一致", 422)
         term = terms[0] if len(terms) == 1 else "__multi__"
     base_revision = _revision_for_terms(db, actor.user_id, kind, term, terms)
+    impact = _preview_impact(db, actor.user_id, kind, terms, envelope["scope"], set(seen))
+    if impact:
+        warnings.insert(0, impact)
     preview_hash = schemas.compute_preview_hash(
         user_id=actor.user_id,
         kind=kind,

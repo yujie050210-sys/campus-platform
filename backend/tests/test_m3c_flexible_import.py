@@ -153,6 +153,36 @@ def test_template_download_authenticated_memory_xlsx(client, auth, kind):
     assert response.status_code == 200, response.text
     book = load_workbook(io.BytesIO(response.content))
     assert len(book.worksheets) == 2 and book.worksheets[0].max_row == 3
+    batch = upload(client, auth, meta(kind=kind, term=TERM, source_format="xlsx"), response.content)
+    assert batch.status_code == 200, batch.text
+    assert batch.json()["record_count"] == 2
+
+
+def test_invalid_rows_unchanged_and_repeat_impact(client, auth, db_session):
+    header = "课程名称,星期,节次,周次,教室\n"
+    record = "合成,周五,1-2,1-18,知津楼 D405"
+    data = meta(kind="schedule", term=TERM, raw_text=header + record)
+    batch = preview(client, auth, data).json()
+    assert commit(client, auth, batch).status_code == 200
+    for invalid in [record.replace("1-18", "0-31"), record.replace("1-2", '"1,4"'),
+                    record.replace("合成", ""), record + "\n" + record]:
+        response = preview(client, auth, {**data, "raw_text": header + invalid})
+        assert response.status_code == 422, response.text
+        assert "row" in response.json()["detail"]
+    assert db_session.scalar(select(CourseMeeting.location)) == "知津楼 D405"
+    db_session.rollback()
+    repeated = preview(client, auth, {**data, "raw_text": header + record.replace("知津楼 D405", "恪勤楼")}).json()
+    assert "重复 1 条" in repeated["warnings"][0]
+    assert commit(client, auth, repeated).status_code == 200
+    assert db_session.scalars(select(CourseMeeting.location)).all() == ["恪勤楼"]
+
+
+def test_duplicate_grade_and_unsupported_schedule_pdf(client, auth):
+    data = meta(term=TERM, raw_text="课程名称,成绩,学分\n合成,80,2\n合成,80,2")
+    response = preview(client, auth, data)
+    assert response.status_code == 422 and response.json()["code"] == "DUPLICATE_RECORD_KEY"
+    response = upload(client, auth, meta(kind="schedule", term=TERM, source_format="pdf"), b"%PDF-", "synthetic.pdf")
+    assert response.status_code == 422 and "课表 PDF" in response.json()["message"]
 
 
 @pytest.mark.parametrize("sentinel", ["__auto__", "__multi__"])

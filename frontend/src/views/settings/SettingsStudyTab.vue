@@ -119,7 +119,7 @@ async function save() {
     <header class="row-between">
       <div>
         <h2 class="tagline">学习目标、专注计时与提醒</h2>
-        <p class="caption">每周专注目标会同步体现在侧栏进度条与「今日学习」周里程指标中。</p>
+        <p class="caption">每周目标按实际专注时长计算。修改计时设置后，从下一次专注开始使用。</p>
       </div>
     </header>
 
@@ -182,11 +182,11 @@ async function save() {
         </label>
         <label class="checkline">
           <input v-model="conflictAlert" type="checkbox" />
-          日程时间冲突时弹出提醒
+          提醒日程时间冲突
         </label>
         <label class="checkline">
           <input v-model="notifyDdl" type="checkbox" />
-          接收任务 DDL 临近站内通知
+          任务临近截止时发送站内提醒
         </label>
       </div>
 

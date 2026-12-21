@@ -160,7 +160,8 @@ const navigations: Item[] = [
   { id: "insights", label: "记录", hint: "学习统计与复盘", icon: Timer, run: () => go("/insights") },
   { id: "graduation", label: "毕业自查", hint: "学分与学位自查", icon: GraduationCap, run: () => go("/graduation") },
   { id: "onboarding", label: "首启引导", hint: "配置院系年级与首份资料", icon: Sparkles, run: () => go("/onboarding") },
-  { id: "settings", label: "设置", hint: "画像、模型、同步与隐私", icon: Settings, run: () => go("/settings") },
+  { id: "campus", label:"校园地图", hint:"楼栋、校区和收藏", icon: GraduationCap, run:()=>go("/campus") },
+  { id: "settings", label: "设置", hint: "学期、地图、模型、同步与隐私", icon: Settings, run: () => go("/settings") },
   { id: "settings-ai", label: "AI 模型设置", hint: "BYOK / 本机模型 / Mock", icon: Sparkles, run: () => go("/settings/ai") },
   { id: "settings-privacy", label: "隐私与数据", hint: "导出与按范围清理", icon: Shield, run: () => go("/settings/privacy") },
 ];
@@ -327,6 +328,7 @@ function move(step: number) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if(event.defaultPrevented) return;
   const isCombo = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
   if (isCombo) {
     event.preventDefault();

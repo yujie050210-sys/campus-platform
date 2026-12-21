@@ -104,8 +104,10 @@ describe("M4-A PrivacyPage.desktop (export via apiBlob + passwordless scope dele
 
     // 2) Delete request without password -> sends { scopes, confirm: true }, updates generation, clears last_user
     expect(wrapper.find('input[type="password"]').exists()).toBe(false);
+    for (const input of wrapper.findAll(".scope-list input")) await input.setValue(true);
     const confirmCheckbox = wrapper.findAll('input[type="checkbox"]').at(-1)!;
     await confirmCheckbox.setValue(true);
+    await wrapper.find("button.btn-danger").trigger("click");
     const deleteBtn = wrapper.findAll("button").find((b) => b.text().includes("执行清理"))!;
     await deleteBtn.trigger("click");
     await flushPromises();

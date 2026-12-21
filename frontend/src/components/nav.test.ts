@@ -8,9 +8,10 @@ import {
 } from "./nav";
 
 describe("A-edition workspace nav IA", () => {
-  it("has 5 primary left-rail items (今日 / 知识库 / 助手 / 课表 / 记录) and no retired entries", () => {
+  it("has 6 primary left-rail items (今日 / 校园 / 知识库 / 助手 / 课表 / 记录) and no retired entries", () => {
     expect(PRIMARY_RAIL_ITEMS.map((i) => ({ label: i.label, to: i.to }))).toEqual([
       { label: "今日", to: "/today" },
+      { label: "校园", to: "/campus" },
       { label: "知识库", to: "/library" },
       { label: "助手", to: "/assistant" },
       { label: "课表", to: "/timetable" },
@@ -18,7 +19,7 @@ describe("A-edition workspace nav IA", () => {
     ]);
 
     const allItems = studentNavGroups.flatMap((g) => g.items);
-    expect(allItems).toHaveLength(5);
+    expect(allItems).toHaveLength(6);
 
     const todayItem = PRIMARY_RAIL_ITEMS.find((i) => i.to === "/today")!;
     expect(isNavItemActive(todayItem, "/today")).toBe(true);

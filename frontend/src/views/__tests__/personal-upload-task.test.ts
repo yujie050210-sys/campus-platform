@@ -155,14 +155,12 @@ async function mountLibrary() {
 async function mountOnboardingStep2() {
   const pinia = createPinia();
   seedAuth(pinia);
-  sessionStorage.setItem(
-    "campus.onboarding.state.ws-personal-1",
-    JSON.stringify({ step: 2, profileSaved: true, uploadedTitle: "" }),
-  );
+
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: "/onboarding", component: OnboardingWizard },
+      ...["/campus", "/timetable", "/settings/term", "/library"].map(path => ({ path, component: { template: "<div />" } })),
       { path: "/today", component: { template: "<div />" } },
       { path: "/assistant", component: { template: "<div />" } },
     ],
@@ -395,7 +393,7 @@ describe("R10 P2-B personal upload task tracking (LibraryPage & OnboardingWizard
 
     // While queued, wizard still allows continuing and explains where to track progress
     expect(cancelWrap.find('[data-testid="ob-upload-status"]').text()).toContain("我的资料");
-    expect(cancelWrap.find('[data-testid="ob-step2-next-btn"]').attributes("disabled")).toBeUndefined();
+    expect(cancelWrap.find('[data-testid="onboarding-finish-btn"]').attributes("disabled")).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(1500);
     await flushPromises();

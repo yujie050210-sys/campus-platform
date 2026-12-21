@@ -85,7 +85,7 @@ async function handleClearReadOnlyCaches() {
   }
 
   if (unmounted || getAuthSessionGen() !== gen || auth.user?.id !== uid) {
-    ElMessage.warning("检测到账号或会话已切换，已跳过缓存清理");
+    ElMessage.warning("检测到工作区或会话已切换，已跳过缓存清理");
     return;
   }
 
@@ -97,7 +97,7 @@ async function handleClearReadOnlyCaches() {
     ElMessage.success("已清理本机只读缓存与本地检索索引");
   } catch (err) {
     if (err instanceof WriteGateError || isSessionStaleError(err) || getAuthSessionGen() !== gen) {
-      ElMessage.warning("检测到账号或会话已切换，已跳过缓存清理");
+      ElMessage.warning("检测到工作区或会话已切换，已跳过缓存清理");
       return;
     }
     ElMessage.error(err instanceof Error ? err.message : "清理失败");

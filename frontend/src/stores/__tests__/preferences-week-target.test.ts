@@ -238,10 +238,9 @@ describe("preferences store, dynamic week calculation & 150-min weekly target", 
       expect(todayComp.text()).toContain("目标 2.5 小时");
     });
 
-    // 「未设周次」只出现在顶栏一次；本周目标在主卡内（原 rail-focus-card），150 分钟目标不变
-    expect(hostWrap.find(".topbar-week").text()).toBe("未设周次");
-    expect(hostWrap.findAll(".topbar-week")).toHaveLength(1);
-    expect(hostWrap.findComponent(TodayPage).find(".topbar-week").exists()).toBe(false);
+    // Empty workspaces must not invent a teaching week or prompt for a profile.
+    expect(hostWrap.find(".topbar-week").exists()).toBe(false);
+    expect(hostWrap.text()).not.toContain("未设周次");
     expect(hostWrap.text()).toContain("本周专注目标");
     expect(hostWrap.text()).toContain("/ 150 分钟");
     expect(hostWrap.findComponent(TodayPage).text()).not.toContain("目标 9 小时");
@@ -255,7 +254,7 @@ describe("preferences store, dynamic week calculation & 150-min weekly target", 
     await flushPromises();
     expect(hostWrap.text()).toContain("/ 300 分钟");
     expect(hostWrap.findComponent(TodayPage).text()).toContain("目标 5 小时");
-    expect(hostWrap.text()).toContain("第 1 周");
+    expect(hostWrap.text()).toContain("第 1 教学周");
     expect(await db.sync_outbox.count()).toBe(1);
     hostWrap.unmount();
     } finally {

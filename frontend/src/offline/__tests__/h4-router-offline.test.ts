@@ -18,19 +18,19 @@ function flattenRoutes() {
   return router.getRoutes();
 }
 
-describe("h4: 38-route offline guard audit, cold start & session-expired banner", () => {
+describe("h4: 39-route offline guard audit, cold start & session-expired banner", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await cleanupOfflineTestEnv([1, 9]);
     await CampusLocalDB.delete("campus_local_w_ws-cold-1_g1_u1").catch(() => {});
   });
 
-  it("verifies router has 38 distinct route records (0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
+  it("verifies router has 39 distinct route records (0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
     const records = flattenRoutes();
     const adminRecords = records.filter((r) => r.path.startsWith("/admin/"));
     const ids = records.map(routeRecordId);
-    expect(records.length).toBe(38);
-    expect(new Set(ids).size).toBe(38);
+    expect(records.length).toBe(39);
+    expect(new Set(ids).size).toBe(39);
     expect(adminRecords.length).toBe(12);
 
     // Retired routes must not exist
@@ -53,7 +53,7 @@ describe("h4: 38-route offline guard audit, cold start & session-expired banner"
     expect(childRedirect?.meta?.offline).toBe(true);
   });
 
-  it("audits all 38 router.getRoutes() records with 38 real router.push calls offline", async () => {
+  it("audits all 39 router.getRoutes() records with 39 real router.push calls offline", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
@@ -90,6 +90,7 @@ describe("h4: 38-route offline guard audit, cold start & session-expired banner"
         checkShellNoInherit: true,
       },
       "/#redirect:/today": { samplePath: "/", expectPath: "/today", expectAllowed: true },
+      "/campus#campus": { samplePath: "/campus", expectPath: "/campus", expectAllowed: true },
       "/today#today": { samplePath: "/today", expectPath: "/today", expectAllowed: true },
       "/onboarding#onboarding": { samplePath: "/onboarding", expectPath: "/onboarding", expectAllowed: true },
       "/schedule#schedule": { samplePath: "/schedule", expectPath: "/schedule", expectAllowed: true },
@@ -112,7 +113,7 @@ describe("h4: 38-route offline guard audit, cold start & session-expired banner"
       "/graduation#graduation": { samplePath: "/graduation", expectPath: "/graduation", expectAllowed: true },
       "/services#redirect:/assistant": { samplePath: "/services", expectPath: "/assistant", expectAllowed: true },
       "/design#design": { samplePath: "/design", expectPath: "/design", expectAllowed: true },
-      "/settings#settings-root": { samplePath: "/settings", expectPath: "/settings/profile", expectAllowed: true },
+      "/settings#settings-root": { samplePath: "/settings", expectPath: "/settings/general", expectAllowed: true },
       "/settings/:tab#settings": { samplePath: "/settings/privacy", expectPath: "/settings/privacy", expectAllowed: true },
       "/account/privacy#privacy": { samplePath: "/account/privacy", expectPath: "/today", expectAllowed: false },
       "/403#forbidden": { samplePath: "/403", expectPath: "/403", expectAllowed: true },
@@ -133,8 +134,8 @@ describe("h4: 38-route offline guard audit, cold start & session-expired banner"
     };
 
     const records = flattenRoutes();
-    expect(records.length).toBe(38);
-    expect(Object.keys(specByRecordId).length).toBe(38);
+    expect(records.length).toBe(39);
+    expect(Object.keys(specByRecordId).length).toBe(39);
 
     const auditedIds = new Set<string>();
     let realPushCount = 0;
@@ -163,8 +164,8 @@ describe("h4: 38-route offline guard audit, cold start & session-expired banner"
       }
     }
 
-    expect(realPushCount).toBe(38);
-    expect(auditedIds.size).toBe(38);
+    expect(realPushCount).toBe(39);
+    expect(auditedIds.size).toBe(39);
   });
 
   it("allows single workspace owner to reach study, governance, quality & legacy admin redirects online", async () => {

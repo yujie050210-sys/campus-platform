@@ -10,6 +10,7 @@ import "./styles/v3.css";
 import "./styles/motion.css";
 import "./styles/r10.css";
 import "./styles/element.css";
+import "./styles/campus.css";
 import App from "./App.vue";
 import { router } from "./router";
 import { onCsrfRefreshed, onUnauthorized, onWorkspaceStale, setCsrf } from "./api/client";

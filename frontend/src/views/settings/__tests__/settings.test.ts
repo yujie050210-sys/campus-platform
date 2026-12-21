@@ -13,7 +13,7 @@ import SettingsAiTab from "../SettingsAiTab.vue";
 import SettingsStudyTab from "../SettingsStudyTab.vue";
 import SettingsSyncTab from "../SettingsSyncTab.vue";
 import SettingsTermTab from "../SettingsTermTab.vue";
-import SettingsProfileTab from "../SettingsProfileTab.vue";
+import SettingsAcademicTab from "../SettingsAcademicTab.vue";
 import SettingsAboutTab from "../SettingsAboutTab.vue";
 import { usePreferences } from "../../../stores/preferences";
 import {
@@ -23,7 +23,7 @@ import {
   trackTestUserId,
 } from "../../../offline/__tests__/testHelpers";
 
-describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & BYOK security", () => {
+describe("Unified Settings Center (single-owner), privacy tab, profileGen & BYOK security", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(async () => {
@@ -72,7 +72,7 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     }
   });
 
-  it("shows readonly instance school, submits whitelist-only profile PATCH, and bumps profileGen when grade changes", async () => {
+  it("omits identity fields, submits only optional applicability filters, and bumps profileGen when grade changes", async () => {
     freshTestPinia();
     const auth = useAuth();
     auth.user = {
@@ -104,11 +104,11 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
         return new Response(
           JSON.stringify({
             username: "local-owner",
-            display_name: body.display_name,
+            display_name: "同学",
             department: body.department,
             grade: body.grade,
-            major: body.major,
-            graduation_year: body.graduation_year,
+            major: "软件工程",
+            graduation_year: 2027,
             school_id: 3442,
             school_name: "重庆文理学院",
           }),
@@ -131,31 +131,18 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     }) as typeof fetch;
 
     const initialProfileGen = auth.profileGen;
-    const wrapper = mount(SettingsProfileTab, { global: { plugins: [router, ElementPlus] } });
+    const wrapper = mount(SettingsAcademicTab, { global: { plugins: [router, ElementPlus] } });
     try {
       await flushPromises();
-      const schoolField = wrapper.findAll("label").find((item) => item.text().includes("所属学校"));
-      expect(schoolField).toBeDefined();
-      expect(schoolField!.find("input").attributes("readonly")).toBeDefined();
-      expect((schoolField!.find("input").element as HTMLInputElement).value).toBe("重庆文理学院");
-      // No target_track or school search controls remain
-      expect(wrapper.text()).not.toContain("目标成长赛道");
-      expect(wrapper.text()).not.toContain("搜索学校");
-
+      expect(wrapper.findAll("input")).toHaveLength(2);
+      expect(wrapper.text()).not.toContain("显示名称");
+      expect(wrapper.text()).not.toContain("学籍档案");
       const gradeField = wrapper.findAll("label").find((item) => item.text().includes("年级"))!;
       await gradeField.find("input").setValue("2024级");
       await wrapper.find("form").trigger("submit.prevent");
       await flushPromises();
 
-      expect(patches).toEqual([
-        {
-          display_name: "同学",
-          department: "人工智能学院",
-          grade: "2024级",
-          major: "软件工程",
-          graduation_year: 2027,
-        },
-      ]);
+      expect(patches).toEqual([{ department: "人工智能学院", grade: "2024级" }]);
       expect("school_id" in patches[0]).toBe(false);
       expect("target_track" in patches[0]).toBe(false);
       expect(auth.user?.grade).toBe("2024级");
@@ -242,7 +229,7 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     }
   });
 
-  it("shows all 8 tabs with privacy (no security/password/sessions) and redirects /account/privacy -> /settings/privacy", async () => {
+  it("shows all 11 groups with privacy (no security/password/sessions) and redirects /account/privacy -> /settings/privacy", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
@@ -284,7 +271,7 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     expect(router.currentRoute.value.query.tab).toBeUndefined();
 
     await router.push("/settings?tab=nonexistent");
-    expect(router.currentRoute.value.path).toBe("/settings/profile");
+    expect(router.currentRoute.value.path).toBe("/settings/general");
 
     await router.push("/account/privacy");
     expect(router.currentRoute.value.path).toBe("/settings/privacy");
@@ -292,27 +279,30 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     expect(router.resolve("/account/password").name).toBe("not-found");
 
     await router.push("/settings/profile");
+    expect(router.currentRoute.value.path).toBe("/settings/academic");
     const layoutWrap = mount(SettingsLayout, {
       global: { plugins: [router, ElementPlus] },
     });
     await flushPromises();
     const tabLinks = layoutWrap.findAll("a.settings-nav__item");
-    expect(tabLinks).toHaveLength(8);
+    expect(tabLinks).toHaveLength(11);
     expect(tabLinks.map((a) => a.text().trim())).toEqual([
-      "个人与学籍档案",
-      "学期与课表设置",
-      "学习与专注偏好",
-      "AI 模型与知识库",
-      "外观与提醒",
-      "离线存储与同步",
-      "隐私与数据",
-      "帮助与关于",
+      "通用", "学期与课表", "适用条件", "校园地图", "外观与交互", "学习与专注",
+      "知识库", "AI 模型", "数据与隐私", "离线与同步", "关于",
     ]);
+    await layoutWrap.find("input[type=search]").setValue("隐私");
+    expect(layoutWrap.findAll("a.settings-nav__item")).toHaveLength(1);
+    await layoutWrap.find("input[type=search]").setValue("");
 
     await router.push("/settings/privacy");
     await flushPromises();
     expect(layoutWrap.text()).toContain("按范围清理数据");
     expect(layoutWrap.find('input[type="password"]').exists()).toBe(false);
+    await router.push("/settings/general");
+    await flushPromises();
+    await layoutWrap.get('a[href="/timetable?import=schedule"]').trigger("click");
+    await flushPromises();
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe("/timetable?import=schedule"));
     layoutWrap.unmount();
   });
 
@@ -418,6 +408,15 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
     expect((keyInput.element as HTMLInputElement).value).toBe("");
     expect(JSON.stringify(localStorage)).not.toContain("sk-secret-synthetic");
     expect(JSON.stringify(sessionStorage)).not.toContain("sk-secret-synthetic");
+
+    // Switching providers may never send a saved or newly typed key to another URL.
+    await keyInput.setValue("synthetic-secret");
+    await wrap.find('input[type=url]').setValue("https://different.example/v1");
+    expect((keyInput.element as HTMLInputElement).value).toBe("");
+    await testBtn.trigger("click");
+    await saveBtn.trigger("click");
+    expect(testBodies).toHaveLength(1);
+    expect(putBodies).toHaveLength(2);
 
     // 4. Switching from saved BYOK to mock requires confirmation
     const confirmSpy = vi.spyOn(ElMessageBox, "confirm").mockResolvedValue("confirm" as never);
@@ -558,24 +557,23 @@ describe("M3-B 8-tab Settings Center (single-owner), privacy tab, profileGen & B
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     }) as never;
 
-    const profOnlineWrap = mount(SettingsProfileTab, {
+    const profOnlineWrap = mount(SettingsAcademicTab, {
       global: { plugins: [router, ElementPlus] },
     });
     await flushPromises();
     const snapAfterOnline = await db.cached_snapshots.get("settings:profile");
-    expect((snapAfterOnline?.data as { display_name?: string })?.display_name).toBe(
-      "OnlineSyncedProfile",
-    );
+    expect(snapAfterOnline?.data).toEqual({ department: "CS", grade: "2023级" });
     profOnlineWrap.unmount();
 
     setNavigatorOnline(false);
-    const profOfflineWrap = mount(SettingsProfileTab, {
+    const profOfflineWrap = mount(SettingsAcademicTab, {
       global: { plugins: [router, ElementPlus] },
     });
     await flushPromises();
     expect(profOfflineWrap.text()).toContain("离线模式");
     const inputs = profOfflineWrap.findAll("input");
-    expect(inputs.some((i) => (i.element as HTMLInputElement).value === "OnlineSyncedProfile")).toBe(true);
+    expect(inputs.map(i => (i.element as HTMLInputElement).value)).toEqual(["CS", "2023级"]);
+    expect(inputs.every(i => (i.element as HTMLInputElement).disabled)).toBe(true);
     profOfflineWrap.unmount();
     expect(gen).toBeGreaterThan(0);
   });

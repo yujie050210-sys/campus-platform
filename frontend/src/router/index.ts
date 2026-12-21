@@ -9,7 +9,7 @@ import { useAuth } from "../stores/auth";
 import { isEffectiveOnline } from "../offline/network";
 
 const VALID_SETTINGS_TABS = new Set([
-  "profile",
+  "academic", "general", "map", "library",
   "term",
   "study",
   "ai",
@@ -24,7 +24,7 @@ function normalizeSettingsRedirect(to: { query: LocationQuery; hash: string }) {
   const tab =
     typeof rawTab === "string" && VALID_SETTINGS_TABS.has(rawTab)
       ? rawTab
-      : "profile";
+      : rawTab === "profile" ? "academic" : "general";
   return {
     path: `/settings/${tab}`,
     query: restQuery,
@@ -33,6 +33,8 @@ function normalizeSettingsRedirect(to: { query: LocationQuery; hash: string }) {
   };
 }
 
+const initialRoot = typeof window !== 'undefined' && location.pathname === '/'
+let firstNavigation = true
 const routes: RouteRecordRaw[] = [
   {
     path: "/motion",
@@ -50,6 +52,11 @@ const routes: RouteRecordRaw[] = [
         name: "today",
         component: () => import("../views/TodayPage.vue"),
         meta: { title: "今日", rail: true, offline: true },
+      },
+      {
+        path: "campus", name: "campus",
+        component: () => import("../views/TodayPage.vue"),
+        meta: { title: "校园地图", offline: true, immersive: true },
       },
       {
         path: "onboarding",
@@ -301,6 +308,17 @@ router.beforeEach(async (to, from) => {
     await auth.bootstrap();
   }
 
+  if (firstNavigation) {
+    firstNavigation = false
+    if (initialRoot && to.redirectedFrom?.path === "/" && auth.user) {
+      const { useCampusPreferences } = await import("../campus/preferences")
+      const { start } = useCampusPreferences()
+      if (start !== "/today") return { path:start, replace:true }
+    }
+  }
+  if (to.name === "settings" && !VALID_SETTINGS_TABS.has(String(to.params.tab))) {
+    return { path: to.params.tab === "profile" ? "/settings/academic" : "/settings/general", query:to.query, replace:true }
+  }
   if (to.meta.public) {
     return true;
   }

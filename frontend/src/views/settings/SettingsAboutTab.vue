@@ -10,6 +10,7 @@ import {
   type DesktopUpdateStatus,
 } from "../../api/desktop";
 import { useAuth } from "../../stores/auth";
+import { version } from "../../../package.json";
 
 const auth = useAuth();
 const isDesktop = computed(() => isTauriRuntime());
@@ -50,7 +51,7 @@ async function resetDemoWorkspace() {
 const runtimeLabel = computed(() =>
   isDesktop.value
     ? "桌面客户端（Tauri 2 薄壳 · 静态前端 + 本地离线缓存）"
-    : "Web 浏览器（联网服务 + 本地离线缓存）",
+    : "Web 浏览器 · 本地离线缓存",
 );
 
 const apiBaseDisplay = computed(() => {
@@ -109,9 +110,9 @@ onMounted(async () => {
     <header class="row-between">
       <div>
         <h2 class="tagline">关于 {{ auth.appName }}</h2>
-        <p class="caption">本地优先（Local-First）高校学业规划、课表联动与可追溯知识服务平台。</p>
+        <p class="caption">为重庆文理学院学生提供课程安排、校园地图与资料检索。</p>
       </div>
-      <span class="tag tag-blue">{{ isDesktop ? "M4-A 桌面端" : "M3-B" }}</span>
+      <span class="tag tag-blue">前端 v{{ version }}</span>
     </header>
 
     <dl class="about-list">
@@ -132,15 +133,15 @@ onMounted(async () => {
         <dd data-testid="about-update-status">{{ updateDisplay }}</dd>
       </div>
       <div class="about-row">
-        <dt>默认目标学校</dt>
+        <dt>学校</dt>
         <dd>{{ auth.school }}</dd>
       </div>
       <div class="about-row">
         <dt>当前工作区模式</dt>
-        <dd>{{ auth.isDemo ? "本机示例工作区（学习 + 治理）" : "本机个人工作区（学习 + 治理）" }}</dd>
+        <dd>{{ auth.isDemo ? "独立示例工作区" : "本机工作区" }}</dd>
       </div>
       <div class="about-row">
-        <dt>默认后端模型模式</dt>
+        <dt>后端默认模型</dt>
         <dd>{{ auth.provider }}（{{ auth.generationModel.model }}）</dd>
       </div>
       <div class="about-row">
@@ -156,14 +157,14 @@ onMounted(async () => {
     <section v-if="isDesktop" aria-labelledby="about-desktop-migration-heading">
       <h3 id="about-desktop-migration-heading">桌面端存储与安全说明</h3>
       <p class="caption">
-        桌面端采用固定静态源 <code>http://tauri.localhost</code>，会话令牌仅保存于 Windows Credential Manager（卸载时自动清理）；升级自旧版内嵌本地服务时，旧动态端口浏览器缓存不会迁移，需重新登录并从云端同步，旧版数据目录保持完整不被删除。
+        桌面端采用固定静态源 <code>http://tauri.localhost</code>，会话令牌仅保存于 Windows Credential Manager（卸载时自动清理）；升级自旧版内嵌本地服务时，旧动态端口浏览器缓存不会迁移，请保留原工作区并按部署与恢复手册核对数据。
       </p>
     </section>
 
     <section aria-labelledby="about-import-heading">
       <h3 id="about-import-heading">课表与成绩导入指引</h3>
-      <p class="caption">课表导入：进入学业中心的课表页，选择导入入口，按页面支持的格式提供课表，预览课程与节次后再确认导入。</p>
-      <p class="caption">成绩导入：在课表页打开“导入课表 / 成绩”，选择成绩类型，上传文件或粘贴文本，预览并核对课程、学分与成绩后确认；随后到“成绩与毕业自查”查看。请仅使用本人有权处理的材料。</p>
+      <p class="caption">课表导入：在「学期与课表」下载模板，填写后核对周次与地点再确认。课表不支持 PDF。</p>
+      <p class="caption">成绩导入：在「学期与课表」选择「导入成绩」，核对课程、学分与分数。仅部分带文本表格的成绩 PDF 可解析，暂不支持扫描件。</p>
     </section>
 
     <section aria-labelledby="about-ai-heading">
@@ -171,11 +172,23 @@ onMounted(async () => {
       <p class="caption">Mock：内置确定性演示回答，不调用商业模型。离线资料检索仍受本地缓存范围限制。</p>
       <p class="caption">BYOK：使用你提供的服务商密钥，由服务端加密保存；请求会将所需问题与上下文发送给所选服务商，请先确认其隐私政策。密钥明文不会写入本地缓存。</p>
       <p class="caption">本机网关（local_gateway）：桌面端经由 Rust 受限环回网关连接固定预设（Magpie / Ollama / LM Studio）；在线校园问答走分体检索票据核验，离线仅在内存展示临时回答且不入同步队列。</p>
-      <p class="caption">本页帮助内容保存在客户端，完全离线可读。云端同步与在线 AI 服务需要联网；如需清理本机数据，可在「隐私与数据」中按范围确认执行。</p>
+      <p class="caption">本页帮助内容保存在客户端，完全离线可读。设备与本机服务重新连接后可同步修改。清理工作区前请阅读「数据与隐私」中的范围说明。</p>
     </section>
 
+    <details>
+      <summary>开源许可与第三方来源</summary>
+      <p>项目源代码采用 MIT 许可，版权归 YU（2026）所有。完整条款见仓库 LICENSE。</p>
+      <p>界面使用 Vue、Pinia、Vue Router、Element Plus 与 Lucide 图标，三维场景由 Three.js 渲染，离线存储使用 Dexie，文档阅读使用 PDF.js。依赖的版本和许可见 THIRD_PARTY_NOTICES.md。</p>
+      <p>校园场景基于红河、星湖 Blender 工程。地图数据 © <a class="text-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>（ODbL）。模型、地图和学校资料的授权范围单独核对，详见 ASSET_LICENSES.md。</p>
+    </details>
+    <details>
+      <summary>独立示例工作区</summary>
+      <p>仅在需要体验合成资料时使用。先关闭当前服务，在 backend 目录运行下方命令。示例库和日常使用的数据分开保存。</p>
+      <pre>python -m app.cli serve --demo</pre>
+      <p>退出时停止示例服务，再运行 <code>python -m app.cli serve</code>。仅在示例库内可重置示例。</p>
+    </details>
     <div class="row wrap">
-      <RouterLink to="/onboarding" class="btn btn-secondary btn-sm">重新打开首启引导</RouterLink>
+      <RouterLink to="/onboarding" class="btn btn-secondary btn-sm">使用指南</RouterLink>
       <button
         v-if="auth.canDemoReset"
         type="button"
@@ -199,6 +212,7 @@ onMounted(async () => {
 }
 .about-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 8px;

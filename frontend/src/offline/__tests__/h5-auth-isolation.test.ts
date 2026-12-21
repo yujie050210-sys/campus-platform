@@ -786,8 +786,10 @@ describe("h5: Workspace session expiry, runtime epoch, generation/workspace Dexi
     await router.push("/privacy");
     const wrapper = mount(PrivacyPage, { global: { plugins: [pinia, router] } });
 
+    for (const input of wrapper.findAll(".scope-list input")) await input.setValue(true);
     const confirmCheckbox = wrapper.findAll('input[type="checkbox"]').at(-1)!;
     await confirmCheckbox.setValue(true);
+    await wrapper.find("button.btn-danger").trigger("click");
     await wrapper.find("button.btn-danger").trigger("click");
     await vi.waitFor(() => {
       expect(auth.generation).toBe(2);
@@ -919,8 +921,10 @@ describe("h5: Workspace session expiry, runtime epoch, generation/workspace Dexi
     await router.push("/");
     const wrapper = mount(PrivacyPage, { global: { plugins: [pinia, router] } });
 
+    for (const input of wrapper.findAll(".scope-list input")) await input.setValue(true);
     const confirmCheckbox = wrapper.findAll('input[type="checkbox"]').at(-1)!;
     await confirmCheckbox.setValue(true);
+    await wrapper.find("button.btn-danger").trigger("click");
     await wrapper.find("button.btn-danger").trigger("click");
     await deleteStarted;
 

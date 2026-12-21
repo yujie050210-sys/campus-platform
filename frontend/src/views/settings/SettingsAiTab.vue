@@ -95,8 +95,17 @@ const baseUrl = ref("");
 const modelName = ref("");
 /** Ephemeral plaintext input: strictly kept in component memory and wiped aggressively. */
 const apiKeyInput = ref("");
+const keyRevision = ref(0);
+const canReuseKey = computed(() =>
+  saved.value.has_key && saved.value.mode === "byok" &&
+  baseUrl.value.trim() === saved.value.base_url.trim(),
+);
+// A previously saved or typed key must never follow a change of endpoint.
+watch(baseUrl, () => { apiKeyInput.value = ""; }, { flush: "sync" });
+watch(apiKeyInput, () => { keyRevision.value++; }, { flush: "sync" });
 
 const loadingLlm = ref(true);
+const loadedLlm = ref(false);
 const savingLlm = ref(false);
 const testingLlm = ref(false);
 const resettingLlm = ref(false);
@@ -111,8 +120,6 @@ const localModels = ref<string[]>([]);
 
 // QA preferences
 const defaultRagScope = ref<"all" | "campus" | "personal">(preferences.prefs.default_rag_scope);
-const webSearchPolicy = ref<"ask" | "always" | "never">(preferences.prefs.web_search_policy);
-const answerStyle = ref<"concise" | "detailed">(preferences.prefs.answer_style);
 const savingQa = ref(false);
 
 let unmounted = false;
@@ -154,8 +161,6 @@ watch(
   () => preferences.prefs,
   (next) => {
     defaultRagScope.value = next.default_rag_scope;
-    webSearchPolicy.value = next.web_search_policy;
-    answerStyle.value = next.answer_style;
   },
   { deep: true },
 );
@@ -166,7 +171,7 @@ const currentSignature = computed(() =>
     providerPreset.value,
     baseUrl.value.trim(),
     modelName.value.trim(),
-    apiKeyInput.value ? "has-new-key" : "no-new-key",
+    keyRevision.value,
   ]),
 );
 
@@ -233,6 +238,7 @@ function selectLocalPreset(preset: LlmLocalPreset) {
 }
 
 function applyLoaded(data: LlmSettings) {
+  loadedLlm.value = true;
   saved.value = data;
   mode.value = data.mode;
   providerPreset.value = data.provider_preset;
@@ -242,6 +248,7 @@ function applyLoaded(data: LlmSettings) {
 }
 
 async function loadLlm() {
+  loadedLlm.value = false;
   if (!isEffectiveOnline()) {
     loadingLlm.value = false;
     return;
@@ -331,7 +338,11 @@ async function refreshLocalModels() {
   }
 }
 
-function validateByokWhitespace(): boolean {
+function validateByokKey(): boolean {
+  if (mode.value === "byok" && !canReuseKey.value && !apiKeyInput.value.trim()) {
+    ElMessage.warning("首次使用或更改服务地址后，请填写当前服务的 API 密钥。");
+    return false;
+  }
   if (mode.value === "byok" && apiKeyInput.value.length > 0 && apiKeyInput.value.trim() === "") {
     ElMessage.warning("API 密钥不能仅包含空白字符");
     return false;
@@ -344,7 +355,7 @@ async function runTest() {
     ElMessage.warning("联网后才可执行模型连通性测试");
     return;
   }
-  if (!validateByokWhitespace()) return;
+  if (!validateByokKey()) return;
 
   const gen = getAuthSessionGen();
   const sig = currentSignature.value;
@@ -430,15 +441,11 @@ async function saveLlm() {
     ElMessage.warning("离线模式下无法修改模型接入配置");
     return;
   }
-  if (!validateByokWhitespace()) return;
+  if (!validateByokKey()) return;
 
   if (mode.value === "byok") {
     if (!modelName.value.trim()) {
       ElMessage.warning("请填写模型名称");
-      return;
-    }
-    if (!saved.value.has_key && !apiKeyInput.value.trim()) {
-      ElMessage.warning("首次保存 BYOK 模式时请填写 API 密钥");
       return;
     }
   }
@@ -524,13 +531,14 @@ async function resetToDefaultMock() {
       return;
     }
     apiKeyInput.value = "";
+    loadedLlm.value = false;
     const fresh = await fetchLlmSettings();
     if (unmounted || getAuthSessionGen() !== gen || auth.user?.id !== uid) {
       apiKeyInput.value = "";
       return;
     }
     applyLoaded(fresh);
-    ElMessage.success("已重置为默认内置模型");
+    ElMessage.success("已重置为内置演示模式");
   } catch (err) {
     if (unmounted || isSessionStaleError(err) || getAuthSessionGen() !== gen || auth.user?.id !== uid) {
       apiKeyInput.value = "";
@@ -551,8 +559,6 @@ async function saveQaPreferences() {
     const res = await preferences.updatePreferences(
       {
         default_rag_scope: defaultRagScope.value,
-        web_search_policy: webSearchPolicy.value,
-        answer_style: answerStyle.value,
       },
       {
         userId: auth.user.id,
@@ -586,7 +592,7 @@ onMounted(() => {
           <p class="caption">支持内置演示模型、自带远程 API 密钥（BYOK）或连接本机模型网关。</p>
         </div>
         <span class="tag tag-blue">
-          当前：{{ mode === "mock" ? "内置演示" : mode === "byok" ? "BYOK" : "本机网关" }}
+          {{ loadingLlm ? "读取中…" : !loadedLlm ? "配置未知" : saved.mode === "mock" ? "已保存 · 内置演示" : saved.mode === "byok" ? "已保存 · BYOK" : "已保存 · 本机网关" }}
         </span>
       </header>
 
@@ -594,11 +600,16 @@ onMounted(() => {
         离线模式：模型配置查看与保存需联网进行。
       </p>
 
-      <div class="settings-preset-grid" role="radiogroup" aria-label="模型接入模式">
+      <p class="caption" v-if="mode === 'byok'">测试连接会向所选服务商发送测试请求。保存后，问答可能提交你的问题、相关上下文及检索到的资料片段。请先核对服务地址与隐私政策。</p>
+      <p class="caption" v-else-if="mode === 'mock'">内置演示通过本地规则抽取内容，不调用外部生成服务。无需密钥即可检索和阅读资料。</p>
+      <p class="caption" v-else>本机网关需要另行启动相应的模型服务。只有测试通过才能确认此刻可连接。</p>
+      <button v-if="online && !loadingLlm && !loadedLlm" type="button" class="btn btn-secondary" @click="loadLlm">重新读取配置</button>
+      <div class="settings-preset-grid" role="group" aria-label="模型接入模式">
         <button
           type="button"
           class="theme-card"
           :class="{ 'is-active': mode === 'mock' }"
+          :aria-pressed="mode === 'mock'"
           @click="selectMode('mock')"
         >
           <span class="theme-text">
@@ -610,6 +621,7 @@ onMounted(() => {
           type="button"
           class="theme-card"
           :class="{ 'is-active': mode === 'byok' }"
+          :aria-pressed="mode === 'byok'"
           @click="selectMode('byok')"
         >
           <span class="theme-text">
@@ -621,6 +633,7 @@ onMounted(() => {
           type="button"
           class="theme-card"
           :class="{ 'is-active': mode === 'local_gateway' }"
+          :aria-pressed="mode === 'local_gateway'"
           @click="selectMode('local_gateway')"
         >
           <span class="theme-text">
@@ -673,7 +686,7 @@ onMounted(() => {
         <label class="field">
           <span>
             API 密钥
-            <template v-if="saved.has_key && saved.api_key_mask">
+            <template v-if="canReuseKey && saved.api_key_mask">
               （已保存：{{ saved.api_key_mask }}）
             </template>
           </span>
@@ -683,10 +696,10 @@ onMounted(() => {
             type="password"
             autocomplete="new-password"
             spellcheck="false"
-            :placeholder="saved.has_key ? '留空则继续使用已保存密钥' : '请输入 API Key'"
+            :placeholder="canReuseKey ? '留空则继续使用已保存密钥' : '请输入 API Key'"
             :disabled="!online"
           />
-          <span class="hint">密钥仅加密保存于服务端，不在本地缓存或浏览历史中保留明文。</span>
+          <span class="hint">密钥加密保存于本机服务。更改服务地址后需要重新填写。</span>
         </label>
       </div>
 
@@ -797,7 +810,7 @@ onMounted(() => {
         <button
           type="button"
           class="btn btn-secondary"
-          :disabled="testingLlm || !online || loadingLlm"
+          :disabled="testingLlm || !online || loadingLlm || !loadedLlm"
           @click="runTest"
         >
           {{ testingLlm ? "测试中…" : "测试连接" }}
@@ -805,7 +818,7 @@ onMounted(() => {
         <button
           type="button"
           class="btn btn-primary"
-          :disabled="savingLlm || !online || loadingLlm"
+          :disabled="savingLlm || !online || loadingLlm || !loadedLlm"
           @click="saveLlm"
         >
           {{ savingLlm ? "保存中…" : "保存模型配置" }}
@@ -813,7 +826,7 @@ onMounted(() => {
         <button
           type="button"
           class="btn btn-quiet"
-          :disabled="resettingLlm || !online || loadingLlm"
+          :disabled="resettingLlm || !online || loadingLlm || !loadedLlm"
           @click="resetToDefaultMock"
         >
           {{ resettingLlm ? "重置中…" : "重置为默认模型" }}
@@ -825,7 +838,7 @@ onMounted(() => {
       <header class="row-between">
         <div>
           <h2 class="tagline">默认问答偏好</h2>
-          <p class="caption">配置进入 AI 助手时默认使用的资料检索范围与回答风格。</p>
+          <p class="caption">选择新问答的默认检索范围。</p>
         </div>
       </header>
 
@@ -834,30 +847,15 @@ onMounted(() => {
           <label class="field">
             <span>默认知识检索范围</span>
             <select v-model="defaultRagScope" class="input">
-              <option value="all">全部资料（校园 + 个人）</option>
+              <option v-if="defaultRagScope === 'all'" value="all" disabled>沿用助手默认（校园资料）</option>
               <option value="campus">仅校园公开资料</option>
-              <option value="personal">仅我的个人资料</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>联网检索策略</span>
-            <select v-model="webSearchPolicy" class="input">
-              <option value="ask">按需询问确认</option>
-              <option value="always">允许自动补充检索</option>
-              <option value="never">仅限本地知识库</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>回答详略风格</span>
-            <select v-model="answerStyle" class="input">
-              <option value="concise">精简直接</option>
-              <option value="detailed">详细拆解</option>
+              <option value="personal">仅个人资料</option>
             </select>
           </label>
         </div>
 
         <div class="row">
-          <button class="btn btn-primary" type="submit" :disabled="savingQa">
+          <button class="btn btn-primary" type="submit" :disabled="savingQa || defaultRagScope === 'all'">
             {{ savingQa ? "保存中…" : "保存问答偏好" }}
           </button>
         </div>

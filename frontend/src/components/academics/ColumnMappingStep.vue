@@ -61,6 +61,10 @@ watch(() => props.mapping, initFromAuto);
 const missingRequired = computed(() =>
   props.mapping.required_fields.filter((f) => selected[f] === undefined || selected[f].trim() === ""),
 );
+const hasDuplicate = computed(() => {
+  const columns = Object.values(selected).filter(Boolean);
+  return new Set(columns).size !== columns.length;
+});
 
 function fieldLabel(field: string): string {
   return FIELD_LABELS[field] ? `${FIELD_LABELS[field]} (${field})` : field;
@@ -76,7 +80,7 @@ function sampleCell(row: Record<string, unknown> | string[], idx: number, header
 }
 
 function handleConfirm() {
-  if (missingRequired.value.length > 0 || props.submitting) return;
+  if (missingRequired.value.length > 0 || hasDuplicate.value || props.submitting) return;
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(selected)) {
     if (v !== undefined && v.trim() !== "") {
@@ -150,6 +154,7 @@ function handleConfirm() {
       </div>
     </div>
 
+    <p v-if="hasDuplicate" role="alert" class="req-star">同一列只能对应一个字段，请检查重复选择的列。</p>
     <div class="mapping-actions">
       <button type="button" class="btn btn-quiet btn-sm" :disabled="submitting" @click="emit('back')">
         返回修改文件
@@ -157,7 +162,7 @@ function handleConfirm() {
       <button
         type="button"
         class="btn btn-primary btn-sm"
-        :disabled="submitting || missingRequired.length > 0"
+        :disabled="submitting || missingRequired.length > 0 || hasDuplicate"
         data-testid="mapping-confirm-btn"
         @click="handleConfirm"
       >
@@ -181,7 +186,7 @@ function handleConfirm() {
 
 .mapping-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -198,9 +203,12 @@ function handleConfirm() {
 .mapping-table {
   font-size: 12px;
 }
+.mapping-step .select { min-width: 0; max-width: 100%; }
+.mapping-step .field { min-width: 0; }
 
 .mapping-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }

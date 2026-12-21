@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { meetingPlace } from "./meetingPlace";
 import type {
   AcademicGradeRecord,
   AcademicImportPreviewedResponse,
@@ -46,6 +47,17 @@ const previewData = computed<AcademicImportPreviewedResponse>(() =>
 );
 
 const isSchedule = computed(() => previewData.value.kind === "schedule");
+const locations = computed(() => {
+  const resolved = new Map<string | null, ReturnType<typeof meetingPlace>>();
+  if (isSchedule.value) {
+    for (const record of previewData.value.records) {
+      const { location } = asSchedule(record);
+      if (!resolved.has(location)) resolved.set(location, meetingPlace(location));
+    }
+  }
+  return resolved;
+});
+const unresolved = computed(() => [...locations.value.values()].filter(place => place.needsReview).length);
 const hasMultiTerms = computed(
   () =>
     (previewData.value.terms?.length ?? 0) > 1 ||
@@ -86,8 +98,8 @@ function toggleDetail(displayIndex: number) {
 }
 
 function formatKind(kind: string): string {
-  if (kind === "schedule") return "课表 (schedule)";
-  if (kind === "grades") return "成绩 (grades)";
+  if (kind === "schedule") return "课表";
+  if (kind === "grades") return "成绩";
   return kind;
 }
 
@@ -95,11 +107,6 @@ function formatScope(scope: string): string {
   if (scope === "partial") return "合并更新 (partial)";
   if (scope === "full") return "整批替换 (full)";
   return scope;
-}
-
-function formatIdentityStatus(status: string): string {
-  if (status === "user_attested") return "手工声明·用户自证 (user_attested)";
-  return status;
 }
 
 function formatRaw(value: unknown): string {
@@ -169,25 +176,13 @@ function detailFields(record: AcademicImportRecord): { label: string; value: str
       </div>
       <div class="meta-item">
         <span class="meta-label">学期</span>
-        <span class="meta-value raw-pre">{{ previewData.term }}</span>
+        <span class="meta-value raw-pre">{{ hasMultiTerms ? '多学期' : previewData.term }}</span>
       </div>
       <div class="meta-item">
         <span class="meta-label">写入范围</span>
         <span class="meta-value" :class="{ 'is-full': previewData.scope === 'full' }">
           {{ formatScope(previewData.scope) }}
         </span>
-      </div>
-      <div class="meta-item">
-        <span class="meta-label">身份来源</span>
-        <span class="meta-value">{{ formatIdentityStatus(previewData.identity_status) }}</span>
-      </div>
-      <div class="meta-item">
-        <span class="meta-label">模板 / 格式</span>
-        <span class="meta-value mono">{{ sourceProfile }} / {{ sourceFormat }}</span>
-      </div>
-      <div class="meta-item">
-        <span class="meta-label">适配器版本</span>
-        <span class="meta-value mono">{{ previewData.adapter_version }}</span>
       </div>
       <div class="meta-item">
         <span class="meta-label">服务端计数</span>
@@ -200,6 +195,15 @@ function detailFields(record: AcademicImportRecord): { label: string; value: str
         </span>
       </div>
     </div>
+    <details class="fine-print">
+      <summary>解析信息</summary>
+      {{ sourceProfile }} / {{ sourceFormat }} · {{ previewData.adapter_version }}
+      <span v-if="previewData.identity_status !== 'user_attested'">{{ previewData.identity_status }}</span>
+    </details>
+
+    <p v-if="unresolved" class="preview-mismatch" role="status">
+      {{ unresolved }} 种地点缺失或无法唯一匹配。仍可导入，之后点课表中的课程可纠正地点。
+    </p>
 
     <div v-if="hasMultiTerms" class="term-groups-bar" data-testid="preview-term-groups">
       <span class="caption">已识别多学期成绩单（{{ previewData.terms?.length ?? termGroups.length }} 个学期）：</span>
@@ -283,7 +287,10 @@ function detailFields(record: AcademicImportRecord): { label: string; value: str
                 <span class="cell-truncate" :title="titleText(asSchedule(row.record).teacher)">{{ formatRaw(asSchedule(row.record).teacher) }}</span>
               </td>
               <td>
-                <span class="cell-truncate" :title="titleText(asSchedule(row.record).location)">{{ formatRaw(asSchedule(row.record).location) }}</span>
+                <span v-if="asSchedule(row.record).location" class="cell-truncate" :title="titleText(asSchedule(row.record).location)">{{ formatRaw(asSchedule(row.record).location) }}</span>
+                <small class="place-label" :class="{ 'needs-review': locations.get(asSchedule(row.record).location)?.needsReview }">
+                  {{ locations.get(asSchedule(row.record).location)?.label }}
+                </small>
               </td>
               <td>{{ formatWeekday(asSchedule(row.record).weekday) }}</td>
               <td class="num">{{ formatRaw(asSchedule(row.record).section_start) }}</td>
@@ -364,11 +371,17 @@ function detailFields(record: AcademicImportRecord): { label: string; value: str
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+
+.place-label { display: block; color: var(--ink-2); white-space: nowrap; }
+.needs-review { color: var(--color-warning); }
+.preview-table { min-width: 690px; }
 
 .meta-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 8px 12px;
   padding: 10px 12px;
   border: 1px solid var(--color-hairline);

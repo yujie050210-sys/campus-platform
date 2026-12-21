@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { getActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
@@ -195,7 +196,7 @@ const SAMPLE_EVAL_REPORT: EvalReportDocument = {
   },
 };
 
-describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Readonly Eval Report", () => {
+describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding & Readonly Eval Report", () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(async () => {
@@ -208,7 +209,7 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     await cleanupOfflineTestEnv([7]);
   });
 
-  it("renders A-shell left icon rail, right rail, dark theme toggle, profile editing drawer, and hides demo controls in personal workspace", async () => {
+  it("renders primary navigation without identity controls and updates academic filters through settings", async () => {
     const auth = seedOwner({ isDemo: false, demoReset: false });
     setNavigatorOnline(true);
 
@@ -221,16 +222,19 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
         return new Response(
           JSON.stringify({
             username: "local-owner",
-            display_name: body.display_name,
+            display_name: auth.profile?.display_name,
             department: body.department,
             grade: body.grade,
-            major: body.major,
-            graduation_year: body.graduation_year,
+            major: auth.profile?.major,
+            graduation_year: auth.profile?.graduation_year,
             school_id: 3442,
             school_name: "重庆文理学院",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+      if (url.endsWith("/api/v1/settings/profile")) {
+        return new Response(JSON.stringify(auth.profile), { status: 200 });
       }
       if (url.endsWith("/api/v1/today")) {
         return new Response(
@@ -300,41 +304,16 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(wrapper.find('[data-testid="rail-demo-badge"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="demo-reset-btn"]').exists()).toBe(false);
 
-    // Empty library shows upload CTA in TodayPage overview hairline grid (folded from right rail)
-    expect(wrapper.find('[data-testid="rail-empty-upload-btn"]').exists()).toBe(true);
-
-    // Theme toggle switches to dark
-    expect(document.documentElement.dataset.theme).toBe("light");
-    await wrapper.find('[data-testid="theme-toggle-btn"]').trigger("click");
-    expect(document.documentElement.dataset.theme).toBe("dark");
-
-    // Clicking right-rail avatar opens ProfileDrawer, school is readonly, grade change bumps profileGen
+    expect(wrapper.find('[data-testid="rail-profile-trigger"]').exists()).toBe(false);
+    expect(document.body.querySelector('[data-testid="profile-drawer"]')).toBeNull();
     const beforeProfileGen = auth.profileGen;
-    await wrapper.find('[data-testid="rail-profile-trigger"]').trigger("click");
+    await router.push("/settings/academic");
     await flushPromises();
-
-    const drawer = document.body.querySelector('[data-testid="profile-drawer"]');
-    expect(drawer).not.toBeNull();
-    const schoolInput = drawer!.querySelector('[data-testid="profile-school-readonly"]') as HTMLInputElement;
-    expect(schoolInput.readOnly).toBe(true);
-    expect(schoolInput.value).toBe("重庆文理学院");
-
-    const gradeInput = drawer!.querySelector('[data-testid="profile-grade"]') as HTMLInputElement;
-    gradeInput.value = "2024级";
-    gradeInput.dispatchEvent(new Event("input"));
-    const form = drawer!.querySelector("form")!;
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    const gradeInput = wrapper.findAll(".settings-detail form input")[1];
+    await gradeInput.setValue("2024级");
+    await wrapper.find(".settings-detail form").trigger("submit.prevent");
     await flushPromises();
-
-    expect(patchPayloads).toEqual([
-      {
-        display_name: "林同学",
-        department: "人工智能学院",
-        grade: "2024级",
-        major: "软件工程",
-        graduation_year: 2027,
-      },
-    ]);
+    expect(patchPayloads).toEqual([{ department: "人工智能学院", grade: "2024级" }]);
     expect("school_id" in patchPayloads[0]).toBe(false);
     expect(auth.user?.grade).toBe("2024级");
     expect(auth.profileGen).toBe(beforeProfileGen + 1);
@@ -438,71 +417,22 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     wrapper.unmount();
   });
 
-  it("supports skippable 3-step OnboardingWizard (profile -> upload/demo guide -> ask/today)", async () => {
-    seedOwner({ isDemo: false });
+  it("skips the optional guide without changing academic filters", async () => {
+    const auth = seedOwner({ isDemo: false });
     setNavigatorOnline(true);
-
-    const patches: unknown[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/api/v1/settings/profile") && init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body || "{}"));
-        patches.push(body);
-        return new Response(
-          JSON.stringify({
-            username: "local-owner",
-            ...body,
-            school_id: 3442,
-            school_name: "重庆文理学院",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-
+    const gen = auth.profileGen;
     await router.push("/onboarding");
     await router.isReady();
-
-    const wrapper = mount(OnboardingWizard, {
-      global: { plugins: [router, ElementPlus] },
-    });
+    const wrapper = mount(OnboardingWizard, { global: { plugins: [router, ElementPlus] } });
+    expect(wrapper.find('[data-testid="ob-grade"]').exists()).toBe(false);
+    expect(wrapper.find('a[href="/timetable?import=schedule"]').exists()).toBe(true);
+    expect(wrapper.find('a[href="/campus"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="onboarding-skip-btn"]').trigger("click");
     await flushPromises();
-
-    // Step 1: update department & grade
-    await wrapper.find('[data-testid="ob-department"]').setValue("计算机学院");
-    await wrapper.find('[data-testid="ob-grade"]').setValue("2024级");
-    await wrapper.find('[data-testid="ob-save-profile-btn"]').trigger("click");
-    await flushPromises();
-
-    expect(patches).toHaveLength(1);
-    expect(wrapper.find('[data-testid="onboarding-step-2"]').exists()).toBe(true);
-
-    // Step 2: expand load demo guide
-    await wrapper.find('[data-testid="ob-load-demo-btn"]').trigger("click");
-    expect(wrapper.find('[data-testid="ob-demo-guide"]').text()).toContain("python -m app.cli serve --demo");
-
-    // Step 3: finish into /today
-    await wrapper.find('[data-testid="ob-step2-next-btn"]').trigger("click");
-    expect(wrapper.find('[data-testid="onboarding-step-3"]').exists()).toBe(true);
-    await wrapper.find('[data-testid="onboarding-finish-btn"]').trigger("click");
-    await flushPromises();
-
     expect(router.currentRoute.value.path).toBe("/today");
     expect(localStorage.getItem("campus.onboarding.done.ws-personal-1")).toBe("1");
+    expect(auth.profileGen).toBe(gen);
     wrapper.unmount();
-
-    // Skip button also works immediately on step 1
-    localStorage.clear();
-    await router.push("/onboarding");
-    const skipWrap = mount(OnboardingWizard, {
-      global: { plugins: [router, ElementPlus] },
-    });
-    await skipWrap.find('[data-testid="onboarding-skip-btn"]').trigger("click");
-    await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/today");
-    expect(localStorage.getItem("campus.onboarding.done.ws-personal-1")).toBe("1");
-    skipWrap.unmount();
   });
 
   it("renders EvalReportPanel empty state when /eval-report.json is missing (404) and full A2 report when present", async () => {
@@ -673,65 +603,14 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     esWrap.unmount();
   });
 
-  it("P1-1 regression: survives App.vue keyed RouterView remount when Onboarding step 1 updates department/grade on /onboarding and embedded /today", async () => {
+  it("opens the guide through App.vue without restoring an obsolete identity form", async () => {
     const auth = seedOwner({ isDemo: false });
+    const before = auth.profileGen;
     setNavigatorOnline(true);
-
-    const emptyTodayPayload = {
-      date: "2026-12-15",
-      weekday: "周二",
-      tasks: [],
-      unplanned: [],
-      plans: [],
-      focus: null,
-      checkin: null,
-      deadlines: [],
-      summary: {
-        start: "2026-12-14",
-        end: "2026-12-20",
-        days: [],
-        totals: {
-          focus_seconds: 0,
-          tasks_done: 0,
-          full_pomodoros: 0,
-          checkin_days: 0,
-          todo_tasks: 0,
-          active_plans: 0,
-        },
-        streak: 0,
-      },
-    };
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/api/v1/settings/profile") && init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body || "{}"));
-        return new Response(
-          JSON.stringify({
-            username: "local-owner",
-            ...body,
-            school_id: 3442,
-            school_name: "重庆文理学院",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/api/v1/today")) {
-        return new Response(JSON.stringify(emptyTodayPayload), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(JSON.stringify({ items: [], days: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }) as typeof fetch;
-
-    // Case A: Standalone /onboarding mounted through real App.vue (<RouterView :key="viewKey" />)
+    sessionStorage.setItem("campus.onboarding.state.ws-personal-1", JSON.stringify({ step: 1 }));
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ items: [], days: [] }))) as typeof fetch;
     await router.push("/onboarding");
     await router.isReady();
-
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
@@ -740,49 +619,18 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
       },
     });
     await flushPromises();
-
-    const genBefore = auth.profileGen;
-    expect(appWrap.find('[data-testid="onboarding-step-1"]').exists()).toBe(true);
-    await appWrap.find('[data-testid="ob-department"]').setValue("数学与大数据学院");
-    await appWrap.find('[data-testid="ob-grade"]').setValue("2024级");
-    await appWrap.find('[data-testid="ob-save-profile-btn"]').trigger("click");
-    await flushPromises();
-
-    // profileGen incremented -> App.vue remounted RouterView -> wizard MUST stay on step 2
-    expect(auth.profileGen).toBe(genBefore + 1);
-    expect(appWrap.find('[data-testid="onboarding-step-2"]').exists()).toBe(true);
-    expect(appWrap.find('[data-testid="onboarding-step-1"]').exists()).toBe(false);
+    expect(appWrap.find('[data-testid="onboarding-wizard"]').exists()).toBe(true);
+    expect(appWrap.find('[data-testid="ob-display-name"]').exists()).toBe(false);
+    expect(appWrap.find('[data-testid="ob-grade"]').exists()).toBe(false);
+    expect(auth.profileGen).toBe(before);
     appWrap.unmount();
-
-    // Case B: Embedded empty-workspace /today mounted through real App.vue
-    sessionStorage.clear();
-    localStorage.clear();
-    await router.push("/today");
-    await router.isReady();
-
-    const todayAppWrap = mount(App, {
-      attachTo: document.body,
-      global: {
-        plugins: [router, ElementPlus],
-        stubs: { DesktopTitleBar: true, NotificationBell: true, NotificationDrawer: true, SyncConflictDrawer: true },
-      },
-    });
-    await flushPromises();
-
-    const genBeforeToday = auth.profileGen;
-    expect(todayAppWrap.find('[data-testid="onboarding-step-1"]').exists()).toBe(true);
-    await todayAppWrap.find('[data-testid="ob-grade"]').setValue("2025级");
-    await todayAppWrap.find('[data-testid="ob-save-profile-btn"]').trigger("click");
-    await flushPromises();
-
-    expect(auth.profileGen).toBe(genBeforeToday + 1);
-    expect(todayAppWrap.find('[data-testid="onboarding-step-2"]').exists()).toBe(true);
-    // Completing onboarding clears transient step storage and sets done flag
-    await todayAppWrap.find('[data-testid="onboarding-skip-btn"]').trigger("click");
-    await flushPromises();
+    const embedded = mount(OnboardingWizard, { props: { embedded: true }, global: { plugins: [router, ElementPlus] } });
+    expect(embedded.find("input").exists()).toBe(false);
+    await embedded.find('[data-testid="onboarding-skip-btn"]').trigger("click");
+    expect(embedded.emitted("skip")).toHaveLength(1);
     expect(sessionStorage.getItem("campus.onboarding.state.ws-personal-1")).toBeNull();
     expect(localStorage.getItem("campus.onboarding.done.ws-personal-1")).toBe("1");
-    todayAppWrap.unmount();
+    embedded.unmount();
   });
 
   it("P2-3 regression: CommandPalette demo reset requires ElMessageBox confirmation before executing", async () => {
@@ -953,7 +801,7 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     wrap.unmount();
   });
 
-  it("R9 regression: mounts un-stubbed FocusBar inside .app-stage (never as a sibling column in .shell) and renders breadcrumb + 6 KPI cells", async () => {
+  it("R9 regression: mounts un-stubbed FocusBar inside .app-stage (never as a sibling column in .shell) and renders breadcrumb + compact statistics", async () => {
     seedOwner({ isDemo: false, demoReset: false });
     setNavigatorOnline(true);
 
@@ -1027,7 +875,7 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [getActivePinia()!, router, ElementPlus],
         stubs: { CommandPalette: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
@@ -1046,19 +894,17 @@ describe("Delta R3: A-shell IA, ProfileDrawer, Demo badge/reset, Onboarding & Re
     expect(crumb.text()).toContain("今日");
     expect(appWrap.find('[data-testid="rail-nav-today"]').attributes("aria-current")).toBe("page");
 
-    // 3x2 KPI grid renders 6 real cells
-    const kpiGrid = appWrap.find('[data-testid="today-kpi-grid"]');
-    expect(kpiGrid.exists()).toBe(true);
-    expect(kpiGrid.findAll(".kpi-cell")).toHaveLength(6);
-    expect(kpiGrid.text()).toContain("30");
-    expect(kpiGrid.text()).toContain("连续打卡");
-
+    // The campus scene replaces the standalone six-cell KPI grid.
+    expect(appWrap.find(".atlas").exists()).toBe(true);
+    expect(appWrap.find(".day-stats").text()).toContain("30");
+    expect(appWrap.find(".day-stats").text()).toContain("连续打卡");
+    expect(appWrap.find('[data-testid="rail-profile-trigger"]').exists()).toBe(false);
     // R10 shell & TodayPage visual foundation contracts
     expect(appWrap.find(".shell-mesh").exists()).toBe(true);
     expect(appWrap.find(".topbar-inner").exists()).toBe(true);
     expect(appWrap.find(".app-main__inner").exists()).toBe(true);
     expect(appWrap.find(".topbar-search-pill").exists()).toBe(true);
-    expect(appWrap.find('[data-testid="today-hero-tile"]').exists()).toBe(true);
+    expect(appWrap.find('.day-intro').exists()).toBe(true);
     expect(stage.classes()).not.toContain("app-stage--wide");
 
     // Navigating to wide route (/timetable) enables full-width stage

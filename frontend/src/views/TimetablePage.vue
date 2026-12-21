@@ -1,20 +1,27 @@
 <script setup lang="ts">
 /**
  * 课表：基于后端真实已提交排课（GET /api/v1/academics/timetable）渲染 16×7 节次网格。
- * 显式输入学期后查询；不猜学期、不推算本地日期、不硬编作息钟点。
+ * 从设置加载当前学期，也允许手动查询其他学期。无校历或开学周一时只展示原始排课。
  */
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { getActivePinia } from "pinia";
+import { routeLocationKey, routerKey } from "vue-router";
+import { ElDialog, ElMessage } from "element-plus";
 import { AlertTriangle, Calendar, Clock, LoaderCircle, MapPin, RefreshCw, Upload, User } from "lucide-vue-next";
 import PageHeader from "../components/PageHeader.vue";
 import ImportDialog from "../components/academics/ImportDialog.vue";
 import { ApiError } from "../api/client";
-import { fetchAcademicTimetable } from "../api/academics";
-import { getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
-import { isBrowserOnline, isNetworkError, isOnlineRef } from "../offline/network";
+import { fetchAcademicTimetable, fetchGrades, fetchGraduation } from "../api/academics";
+import { assertWriteGate, getActiveLocalDb, getActiveOfflineUserId, getRuntimeAuthEpoch } from "../offline/db";
+import { getAuthSessionGen, isBrowserOnline, isNetworkError, isOnlineRef } from "../offline/network";
 import { getSnapshot, saveSnapshot } from "../offline/repository";
+import { usePreferences } from "../stores/preferences";
+import { addBizDays, computeDateWeekInfo, resolvePeriodTimes } from "../utils/timeline";
+import { meetingPlace } from "../components/academics/meetingPlace";
 import type {
-  AcademicBellSection,
   AcademicCalendarOffDay,
+  AcademicImportCommitResponse,
+  AcademicImportKind,
   AcademicTimetableMeeting,
   AcademicTimetableResponse,
 } from "../api/types";
@@ -66,6 +73,47 @@ const state = ref<TimetableState>("idle");
 const timetable = ref<AcademicTimetableResponse | null>(null);
 const errorInfo = ref<TimetableErrorInfo | null>(null);
 const importOpen = ref(false);
+const importKind = ref<AcademicImportKind>("schedule");
+const correction = ref<AcademicTimetableMeeting | null>(null);
+const selected = ref<AcademicTimetableMeeting | null>(null);
+const route = inject(routeLocationKey, null);
+const router = inject(routerKey, null);
+const preferences = getActivePinia() ? usePreferences() : null;
+const page = ref<HTMLElement>();
+const capturedSession = getAuthSessionGen();
+const currentTerm = computed(() => preferences?.prefs.current_term?.trim() || "");
+const termMonday = computed(() => activeTerm.value === currentTerm.value
+  ? preferences?.prefs.term_start_monday : null);
+const calendarStart = computed(() => termMonday.value || timetable.value?.term_start_date);
+const currentWeek = computed(() => {
+  const data = timetable.value;
+  if (!data) return null;
+  if (!termMonday.value) return data.current_week;
+  return computeDateWeekInfo(data.today, termMonday.value, null).weekNumber;
+});
+
+function openImport(kind: AcademicImportKind, meeting: AcademicTimetableMeeting | null = null) {
+  correction.value = meeting;
+  importKind.value = kind;
+  selected.value = null;
+  importOpen.value = true;
+}
+
+watch(() => route?.query.import, (value) => {
+  if (value !== "schedule" && value !== "grades") return;
+  if (!isOnlineRef.value) {
+    ElMessage.warning("请先恢复本机工作区连接再导入。");
+    return;
+  }
+  openImport(value);
+}, { immediate: true });
+
+watch(importOpen, open => {
+  if (!open && route?.query.import) {
+    const { import: _import, ...query } = route.query;
+    void router?.replace({ query });
+  }
+});
 
 let requestSeq = 0;
 let activeController: AbortController | null = null;
@@ -85,15 +133,15 @@ function classifyTimetableError(error: unknown): TimetableErrorInfo {
     if (error.status === 401) {
       return {
         code: error.code || "UNAUTHORIZED",
-        title: "登录状态已失效",
-        message: error.message || "当前登录状态已失效，请重新登录后查看课表。",
+        title: "本机连接已失效",
+        message: "请从启动器重新连接本机工作区。",
       };
     }
     if (error.status === 403) {
       return {
         code: error.code || "FORBIDDEN",
         title: "无权限查看课表",
-        message: error.message || "当前账号无权查看学生课表，请使用学生账号登录后重试。",
+        message: "工作区访问受限，请检查本机连接。",
       };
     }
     if (error.status === 422) {
@@ -140,11 +188,13 @@ async function loadTimetable(rawTerm: string, rawCampus?: string | null) {
   errorInfo.value = null;
   timetable.value = null;
   const db = getActiveLocalDb();
-  const snapKey = `timetable:${normalizedTerm}`;
+  const snapKey = normalizedCampus
+    ? `timetable:campus:${JSON.stringify([normalizedTerm, normalizedCampus])}`
+    : `timetable:${normalizedTerm}`;
 
   if (!isBrowserOnline() && db) {
     const snap = await getSnapshot<AcademicTimetableResponse>(db, snapKey);
-    if (isUnmounted || seq !== requestSeq) return;
+    if (isUnmounted || seq !== requestSeq || capturedSession !== getAuthSessionGen()) return;
     activeController = null;
     if (snap?.data) {
       timetable.value = snap.data;
@@ -168,13 +218,13 @@ async function loadTimetable(rawTerm: string, rawCampus?: string | null) {
       controller.signal,
       normalizedCampus,
     );
-    if (isUnmounted || seq !== requestSeq || controller.signal.aborted) return;
+    if (isUnmounted || seq !== requestSeq || controller.signal.aborted || capturedSession !== getAuthSessionGen()) return;
     activeController = null;
     timetable.value = response;
     if (db && capturedUid != null) {
       void saveSnapshot(db, snapKey, response, capturedUid, capturedEpoch).catch(() => {});
     }
-    if (response.current_week === null) {
+    if (currentWeek.value === null) {
       weekFilter.value = "all";
     } else if (weekFilter.value !== "all" && weekFilter.value !== "current") {
       const parsedWeek = Number(weekFilter.value);
@@ -188,10 +238,11 @@ async function loadTimetable(rawTerm: string, rawCampus?: string | null) {
     }
     state.value = "ready";
   } catch (error) {
-    if (isUnmounted || seq !== requestSeq || controller.signal.aborted) return;
+    if (isUnmounted || seq !== requestSeq || controller.signal.aborted || capturedSession !== getAuthSessionGen()) return;
     activeController = null;
     if (isNetworkError(error) && db) {
       const snap = await getSnapshot<AcademicTimetableResponse>(db, snapKey);
+      if (isUnmounted || seq !== requestSeq || controller.signal.aborted || capturedSession !== getAuthSessionGen()) return;
       if (snap?.data) {
         timetable.value = snap.data;
         state.value = "ready";
@@ -214,10 +265,57 @@ function refreshActiveTerm() {
   void loadTimetable(activeTerm.value, activeCampus.value);
 }
 
-function handleImportCommitted() {
-  // @committed 仅包含 {committed, record_count, revision}，不假定其携带 term；只刷新当前正在查询的学期。
-  if (!activeTerm.value) return;
-  void loadTimetable(activeTerm.value, activeCampus.value);
+async function handleImportCommitted(_result: AcademicImportCommitResponse,
+  context?: { kind: AcademicImportKind; term: string; setCurrent: boolean }) {
+  if (!context) return refreshActiveTerm();
+  if (capturedSession !== getAuthSessionGen()) return;
+  const { kind, term, setCurrent } = context;
+  const db = getActiveLocalDb();
+  const uid = getActiveOfflineUserId();
+  const epoch = getRuntimeAuthEpoch();
+  if (kind === "schedule") {
+    termInput.value = term;
+    weekFilter.value = "all";
+    if (setCurrent && preferences?.ownerUserId != null && term !== currentTerm.value) {
+      try {
+        await preferences.updatePreferences({ current_term: term }, {
+          userId: preferences.ownerUserId, role: preferences.ownerRole ?? "student", authGen: capturedSession,
+        });
+      } catch {
+        ElMessage.warning("课表已保存，当前学期未切换。请在设置中核对学期和开学周一。");
+      }
+    }
+  }
+  if (capturedSession !== getAuthSessionGen()) return;
+  if (db && uid != null) {
+    try {
+      await db.transaction("rw", [db.cached_snapshots, db.sync_meta], async () => {
+        await assertWriteGate(db, uid, epoch);
+        const keys = kind === "grades" ? ["grades", "graduation"] : [
+          `timetable:${term}`,
+          ...await db.cached_snapshots.where("cache_key").startsWith(
+            `timetable:campus:[${JSON.stringify(term)},`,
+          ).primaryKeys(),
+        ];
+        await db.cached_snapshots.bulkDelete(keys);
+      });
+      if (capturedSession !== getAuthSessionGen()) return;
+      if (kind === "grades") {
+        const [grades, graduation] = await Promise.all([fetchGrades(), fetchGraduation()]);
+        await Promise.all([saveSnapshot(db, "grades", grades, uid, epoch), saveSnapshot(db, "graduation", graduation, uid, epoch)]);
+      }
+    } catch {
+      if (capturedSession === getAuthSessionGen()) ElMessage.warning("数据已导入，离线缓存未能刷新。请重新打开对应页面。");
+    }
+  }
+  if (capturedSession !== getAuthSessionGen()) return;
+  if (kind === "schedule") {
+    campusInput.value = "";
+    await loadTimetable(term);
+  }
+  if (capturedSession === getAuthSessionGen()) {
+    window.dispatchEvent(new CustomEvent("academics:changed", { detail: { kind, term } }));
+  }
 }
 
 onBeforeUnmount(() => {
@@ -227,26 +325,27 @@ onBeforeUnmount(() => {
 });
 
 function isToday(weekday: number): boolean {
-  return state.value === "ready" && timetable.value?.weekday === weekday;
+  return state.value === "ready" && timetable.value?.weekday === weekday &&
+    (selectedWeekNumber.value === null || selectedWeekNumber.value === currentWeek.value);
 }
 
-const isWeekFilterDisabled = computed(() => !timetable.value || timetable.value.current_week === null);
+const isWeekFilterDisabled = computed(() => currentWeek.value === null);
 
 const weekOptions = computed<number[]>(() => {
   const current = timetable.value;
-  if (!current || current.current_week === null) return [];
+  if (!current || currentWeek.value === null) return [];
   const total =
     current.total_weeks !== null && current.total_weeks > 0
       ? current.total_weeks
-      : Math.max(current.current_week, 16);
+      : Math.max(currentWeek.value, 16, ...current.meetings.map(m => Math.max(...m.weeks)));
   return Array.from({ length: total }, (_, index) => index + 1);
 });
 
 const selectedWeekNumber = computed<number | null>(() => {
   const current = timetable.value;
-  if (!current || current.current_week === null) return null;
+  if (!current || currentWeek.value === null) return null;
   if (weekFilter.value === "all") return null;
-  if (weekFilter.value === "current") return current.current_week;
+  if (weekFilter.value === "current") return currentWeek.value;
   const parsed = Number(weekFilter.value);
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
 });
@@ -257,14 +356,68 @@ const visibleMeetings = computed<AcademicTimetableMeeting[]>(() => {
   if (targetWeek === null) return meetings;
   return meetings.filter((meeting) => meeting.weeks.includes(targetWeek));
 });
+const meetingIndices = computed(() => new Map(visibleMeetings.value.map((meeting, index) => [meeting, index])));
 
-const sectionMap = computed<Map<number, AcademicBellSection>>(() => {
-  const map = new Map<number, AcademicBellSection>();
-  for (const item of timetable.value?.sections ?? []) {
-    map.set(item.section_no, item);
-  }
-  return map;
+const courseDate = computed(() => {
+  const meeting = selected.value;
+  const start = calendarStart.value;
+  const data = timetable.value;
+  if (!meeting || !start || !data) return null;
+  const week = selectedWeekNumber.value;
+  const dates = (week ? [week] : meeting.weeks)
+    .filter(n => termMonday.value || !data.total_weeks || n <= data.total_weeks)
+    .map(n => addBizDays(start, (n - 1) * 7 + meeting.weekday - 1))
+    .filter(day => !data.off_days.some(event => event.date === day))
+    .sort();
+  return dates.find(day => day >= data.today) ?? dates.at(-1) ?? null;
 });
+
+function openMap() {
+  const meeting = selected.value;
+  if (!meeting || !router || !meeting.location || !meetingPlace(meeting.location).matched) return;
+  const main = page.value?.closest("main");
+  const grid = page.value?.querySelector(".tt-wrap");
+  // Vue Router preserves the current history entry when navigating back from the map.
+  window.history.replaceState({ ...window.history.state, timetableReturn: {
+    session: capturedSession, uid: getActiveOfflineUserId(), term: activeTerm.value,
+    campus: activeCampus.value, week: weekFilter.value,
+    index: meetingIndices.value.get(meeting), scrollTop: main?.scrollTop, scrollLeft: grid?.scrollLeft,
+  } }, "");
+  void router.push({ path: "/campus", query: {
+    date: courseDate.value || undefined, location: meeting.location, course: meeting.course_name,
+  } });
+}
+
+onMounted(async () => {
+  const saved = router && window.history.state?.timetableReturn;
+  if (saved && saved.session === capturedSession && saved.uid === getActiveOfflineUserId() && saved.term) {
+    window.history.replaceState({ ...window.history.state, timetableReturn: null }, "");
+    termInput.value = saved.term;
+    campusInput.value = saved.campus || "";
+    await loadTimetable(saved.term, saved.campus);
+    if (isUnmounted || activeTerm.value !== saved.term || state.value !== "ready") return;
+    weekFilter.value = saved.week;
+    await nextTick();
+    const main = page.value?.closest("main");
+    const grid = page.value?.querySelector(".tt-wrap");
+    if (main) main.scrollTop = saved.scrollTop ?? 0;
+    if (grid) grid.scrollLeft = saved.scrollLeft ?? 0;
+    const cards = page.value?.querySelectorAll<HTMLElement>("[data-meeting-index]");
+    Array.from(cards ?? []).find(card => Number(card.dataset.meetingIndex) === saved.index &&
+      card.getClientRects().length > 0)?.focus({ preventScroll: true });
+  } else if (currentTerm.value) {
+    termInput.value = currentTerm.value;
+    await loadTimetable(currentTerm.value);
+  }
+});
+
+watch(currentTerm, term => {
+  if (!term || activeTerm.value || termInput.value || importOpen.value) return;
+  termInput.value = term;
+  void loadTimetable(term);
+});
+
+const sectionMap = computed(() => resolvePeriodTimes(preferences?.prefs.custom_period_times_json, timetable.value?.sections));
 
 function formatSectionClock(sectionNo: number): string {
   const item = sectionMap.value.get(sectionNo);
@@ -298,11 +451,12 @@ function parseIsoDateDays(iso: string | null | undefined): number | null {
 const currentWeekOffDayByWeekday = computed<Map<number, AcademicCalendarOffDay>>(() => {
   const map = new Map<number, AcademicCalendarOffDay>();
   const current = timetable.value;
-  if (!current || current.current_week === null || !current.term_start_date) return map;
-  const startDays = parseIsoDateDays(current.term_start_date);
+  const week = selectedWeekNumber.value ?? currentWeek.value;
+  if (!current || week === null || !calendarStart.value) return map;
+  const startDays = parseIsoDateDays(calendarStart.value);
   if (startDays === null) return map;
 
-  const weekStart = startDays + (current.current_week - 1) * 7;
+  const weekStart = startDays + (week - 1) * 7;
   const weekEnd = weekStart + 6;
   for (const event of current.off_days ?? []) {
     const eventDays = parseIsoDateDays(event.date);
@@ -495,19 +649,18 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
 </script>
 
 <template>
-  <div class="page">
+  <div ref="page" class="page">
     <div class="container">
       <PageHeader
-        eyebrow="Timetable"
         title="课表"
-        subtitle="按学期查询已提交的课程安排。课程与「一周安排」里的任务分开维护，不再混排在同一张周视图里。"
+        subtitle="点选课程，查看时间、纠正地点或在校园地图中定位。"
       >
         <template #actions>
           <button
             class="btn btn-primary btn-sm"
             type="button"
             :disabled="!isOnlineRef"
-            @click="importOpen = true"
+            @click="openImport('schedule')"
           >
             <Upload :size="13" /> 导入课表 / 成绩
           </button>
@@ -531,7 +684,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
             v-model="campusInput"
             class="input term-form__input term-form__input--campus"
             type="text"
-            placeholder="可选，如 A校区"
+            placeholder="可选，如红河"
             autocomplete="off"
           />
           <button class="btn btn-secondary btn-sm" type="submit" :disabled="!trimmedTermInput">
@@ -556,14 +709,14 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
             {{ selectedWeekNumber === null ? `${timetable.meetings.length} 条排课` : `${visibleMeetings.length} / ${timetable.meetings.length} 条排课` }}
           </span>
           <span
-            v-if="timetable.current_week === null"
+            v-if="currentWeek === null"
             class="tag tag-warning"
             data-testid="week-status"
           >
             当前周次未知
           </span>
           <span v-else class="tag tag-blue" data-testid="week-status">
-            第 {{ timetable.current_week }} 周
+            第 {{ currentWeek }} 周
           </span>
           <label class="week-filter" for="timetable-week-filter">
             <span class="caption">周次筛选</span>
@@ -575,8 +728,8 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
               :disabled="isWeekFilterDisabled"
             >
               <option value="all">全部周次</option>
-              <option v-if="timetable.current_week !== null" value="current">
-                本周（第 {{ timetable.current_week }} 周）
+              <option v-if="currentWeek !== null" value="current">
+                本周（第 {{ currentWeek }} 周）
               </option>
               <option v-for="weekNo in weekOptions" :key="weekNo" :value="String(weekNo)">
                 第 {{ weekNo }} 周
@@ -586,7 +739,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
           <span class="tag" data-testid="clock-status">
             <Clock :size="11" />
             {{
-              timetable.sections.length > 0
+              sectionMap.size > 0
                 ? `作息已配置（${timetable.campus || "default"}）`
                 : "作息未配置"
             }}
@@ -622,8 +775,14 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
           <section class="tt-state-card" role="status" data-testid="state-idle">
             <h3>请先选择学期</h3>
             <p class="caption">
-              在上方输入学年学期（如 <code>2025-2026-1</code>）并点击「查询课表」，即可查看已提交的课程安排。
+              输入学期后点击「查询课表」。第一次使用时，可导入文件、粘贴表格或手动补录。
             </p>
+            <div class="tt-state-card__actions">
+              <button class="btn btn-primary btn-sm" :disabled="!isOnlineRef" type="button" @click="openImport('schedule')">
+                <Upload :size="13" /> 导入课表
+              </button>
+              <button class="btn btn-quiet btn-sm" :disabled="!isOnlineRef" type="button" @click="openImport('grades')">导入成绩</button>
+            </div>
           </section>
         </template>
 
@@ -677,7 +836,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
               学期「{{ timetable.term }}」尚未导入任何排课记录，你可以先通过上方或下方入口导入课表。
             </p>
             <div class="tt-state-card__actions">
-              <button class="btn btn-primary btn-sm" type="button" @click="importOpen = true">
+              <button class="btn btn-primary btn-sm" :disabled="!isOnlineRef" type="button" @click="openImport('schedule')">
                 <Upload :size="13" /> 立即导入课表
               </button>
             </div>
@@ -749,10 +908,14 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
                     :style="{ gridRow: String(section), gridColumn: '1 / -1' }"
                   />
 
-                  <article
+                  <button
                     v-for="(item, index) in dayLayout.items"
                     :key="meetingKey(item.meeting, index)"
                     class="tt-course"
+                    type="button"
+                    :data-meeting-index="meetingIndices.get(item.meeting)"
+                    :title="[item.meeting.course_name, item.meeting.location].filter(Boolean).join(' · ')"
+                    @click="selected = item.meeting"
                     :data-weekday="item.meeting.weekday"
                     :data-section-start="item.sectionStart"
                     :data-section-end="item.sectionEnd"
@@ -768,6 +931,9 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
                     }"
                   >
                     <b>{{ item.meeting.course_name }}</b>
+                    <span class="tt-course__detail">
+                      <MapPin :size="10" /> {{ item.meeting.location || "地点待确认" }}
+                    </span>
                     <span class="tt-course__meta num">
                       {{ formatSectionRange(item.meeting.section_start, item.meeting.section_end) }} ·
                       {{ formatWeeks(item.meeting.weeks, item.meeting.weeks_csv) }}
@@ -781,10 +947,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
                     <span v-if="item.meeting.teacher" class="tt-course__detail">
                       <User :size="10" /> {{ item.meeting.teacher }}
                     </span>
-                    <span v-if="item.meeting.location" class="tt-course__detail">
-                      <MapPin :size="10" /> {{ item.meeting.location }}
-                    </span>
-                  </article>
+                  </button>
                 </div>
               </div>
             </div>
@@ -812,10 +975,13 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
                 </header>
 
                 <div v-if="group.meetings.length > 0" class="tt-list">
-                  <article
+                  <button
                     v-for="(meeting, index) in group.meetings"
                     :key="meetingKey(meeting, index)"
                     class="tt-mobile-card"
+                    type="button"
+                    :data-meeting-index="meetingIndices.get(meeting)"
+                    @click="selected = meeting"
                     :style="{ '--c': courseColorVar(meeting) }"
                   >
                     <div class="tt-mobile-time">
@@ -839,7 +1005,7 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
                         <MapPin :size="11" /> {{ meeting.location }}
                       </span>
                     </div>
-                  </article>
+                  </button>
                 </div>
                 <p v-else class="tt-empty">当日无课</p>
               </section>
@@ -849,15 +1015,58 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
       </div>
 
       <p class="fine-print tt-note">
-        课程、教学日历与作息时间均来自服务端配置与已提交课表导入；未配置对应节次作息时显示「作息未配置」。
+        <template v-if="!isOnlineRef">离线时可查看已缓存的课表。恢复本机连接后可导入或纠正地点。</template>
+        <template v-else>可在设置中调整开学周一与节次作息。</template>
+        <button v-if="router" class="btn btn-quiet btn-sm" type="button" @click="router.push('/settings/academic')">学期与课表设置</button>
       </p>
     </div>
 
-    <ImportDialog v-model="importOpen" default-profile="flexible_v1" @committed="handleImportCommitted" />
+    <ElDialog
+      v-if="selected" :model-value="true" :title="selected.course_name" align-center
+      width="min(460px, calc(100vw - 24px))" @update:model-value="selected = null"
+    >
+      <div class="meeting-summary">
+        <p>{{ courseDate || (calendarStart ? "所选周次没有有效上课日期" : "开学周一待设置") }}
+          · 周{{ "一二三四五六日"[selected.weekday - 1] }} · {{ formatSectionRange(selected.section_start, selected.section_end) }}</p>
+        <p>{{ formatMeetingClock(selected.section_start, selected.section_end) }} · {{ formatWeeks(selected.weeks, selected.weeks_csv) }}</p>
+        <p v-if="selected.teacher">{{ selected.teacher }}</p>
+        <strong><MapPin :size="14" /> {{ selected.location || "地点待确认" }}</strong>
+        <p v-if="selected.location">{{ meetingPlace(selected.location).label }}</p>
+      </div>
+      <template #footer>
+        <div class="meeting-actions">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="!isOnlineRef"
+            @click="openImport('schedule', selected)">纠正地点</button>
+          <button v-if="meetingPlace(selected.location).matched" type="button" class="btn btn-primary btn-sm"
+            @click="openMap">在地图中查看</button>
+        </div>
+      </template>
+    </ElDialog>
+    <ImportDialog v-model="importOpen" default-profile="flexible_v1" :default-kind="importKind"
+      :default-term="correction ? activeTerm ?? '' : trimmedTermInput || currentTerm"
+      :correct-meeting="correction" @committed="handleImportCommitted" />
   </div>
 </template>
 
 <style scoped>
+.tt-course, .tt-mobile-card {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.tt-course:focus-visible, .tt-mobile-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .tt-course:hover, .tt-mobile-card:hover { outline: 1px solid var(--c); outline-offset: -1px; }
+}
+.tt-course b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex-shrink: 0; }
+.meeting-summary { display: grid; gap: 8px; line-height: 1.55; overflow-wrap: anywhere; }
+.meeting-summary strong { color: var(--ink); }
+.meeting-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.term-form, .term-form__input { max-width: 100%; min-width: 0; }
 /* ---------- 查询条 ---------- */
 .strip {
   display: flex;
@@ -1117,7 +1326,6 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
 }
 
 .tt-course b {
-  display: block;
   font-size: 13px;
   font-weight: 650;
   line-height: 1.35;
@@ -1166,6 +1374,8 @@ function courseColorVar(meeting: AcademicTimetableMeeting): string {
 
 /* ---------- 移动端：按星期分组的卡片列表 ---------- */
 @media (max-width: 833px) {
+  .term-form { display: grid; grid-template-columns: auto minmax(0, 1fr); width: 100%; }
+  .term-form__input { width: 100%; }
   .tt-wrap:not(.tt-wrap--header-only) {
     display: none;
   }

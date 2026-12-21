@@ -130,6 +130,8 @@ def _file_preview_records(
     envelope: dict[str, Any], data: bytes, user_id: int
 ) -> tuple[list[tuple[dict[str, Any], str]], list[str]]:
     source_format = envelope["source_format"]
+    if source_format == "pdf" and envelope["kind"] != "grades":
+        raise AppError("INVALID_LAYOUT", "暂不支持课表 PDF，请改用课表模板或粘贴表格。", 422)
     if envelope["source_profile"] == schemas.FLEXIBLE_SOURCE_PROFILE:
         guard_file_signature(source_format, data)
         if source_format == "xlsx":

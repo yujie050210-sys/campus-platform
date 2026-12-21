@@ -1,0 +1,58 @@
+.day-page{color:var(--ink);font-variant-numeric:tabular-nums}
+.day-heading,.day-heading>div,.date-rail,.day-group header,.day-group footer,.day-group h2,.day-group footer>a,.day-group footer>span,.day-link,.day-actions,.day-button,.study-bar,.day-eyebrow,.micro-week,.course-row,.task-line,.day-intro p{display:flex;align-items:center;gap:10px}
+.day-heading,.day-group header,.day-group footer{justify-content:space-between}
+.day-heading{margin:8px 0 21px}
+.day-heading h1{font-size:34px;font-weight:750;line-height:1.12;letter-spacing:-.045em;margin:0}
+.day-heading span{font-size:15px;color:var(--muted-campus);margin-left:8px}
+.day-heading .date-rail{gap:3px}
+.day-chip,.day-link,.day-button,.course-row,.task-state{background:none;color:inherit;font:inherit;border:0;cursor:pointer}
+.day-chip{display:grid;place-items:center;min-width:40px;min-height:45px;font-size:15px;font-weight:620;border-radius:15px;padding:4px 7px}
+.day-chip small{font-size:11px;font-weight:500;color:var(--muted-campus)}
+.day-chip:hover,.course-row:hover{background:var(--paper)}
+.day-chip[aria-pressed=true]{background:#1966cf;color:#fff;box-shadow:inset 0 1px 2px #ffffff46,0 4px 12px #235bbe29}
+.day-chip[aria-pressed=true] small{color:#fff}
+.day-intro{position:absolute;inset:0 auto 0 0;width:38%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:clamp(24px,3.25vw,58px);padding-right:0;pointer-events:none;animation:enter-course .32s both}
+.day-intro:before{content:"";position:absolute;inset:0 -20% 0 0;z-index:-1;background:linear-gradient(95deg,#f5fbffed 15%,#eaf6ffb0 63%,transparent)}
+[data-theme=dark] .day-intro:before{background:linear-gradient(95deg,#142537fa,#1c3349c9 65%,transparent)}
+.day-eyebrow{font-size:14px;color:var(--sea);font-weight:650}
+.day-eyebrow i{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px #2277dc21}
+.day-intro h2{font-size:clamp(26px,2.55vw,44px);letter-spacing:-.035em;font-weight:730;line-height:1.28;margin:14px 0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.day-intro p{font-size:15px;line-height:1.7;max-width:310px;color:var(--muted-campus);margin:1px 0;overflow-wrap:anywhere}
+.day-actions{pointer-events:auto;flex-wrap:wrap;margin-top:24px}
+.day-button{padding:0 17px;min-height:40px;border-radius:21px;background:var(--paper);box-shadow:0 1px 3px #1a3f6815;display:inline-flex;justify-content:center;font-weight:600!important;font-size:13px!important;white-space:nowrap}
+.day-button.primary{background:#1265ce;color:white;box-shadow:inset 0 1px 1px #ffffff30,0 5px 12px #0d60cf29}
+.day-button:disabled{opacity:.65;cursor:default}
+.day-link,.day-group footer>a{font-weight:550;font-size:13px;gap:4px;display:inline-flex;color:var(--sea)}
+.day-link svg,.day-group footer>a svg{width:15px;height:15px}
+.day-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin:22px 0;gap:20px}
+.day-group{padding:20px 21px 18px;background:var(--paper);border-radius:24px;min-width:0;box-shadow:0 1px 3px #243b5c08}
+.day-group header{margin-bottom:14px}
+.day-group h2{font-size:17px;letter-spacing:-.01em;margin:0;font-weight:670}
+.day-group h2 svg,.day-group footer>span svg{width:18px;height:18px;color:var(--sea)}
+.day-empty{border-radius:15px;background:color-mix(in srgb,var(--land) 70%,var(--paper));padding:18px 16px}
+.day-empty p{font-size:14px;color:var(--muted-campus);margin:0 0 8px}
+.day-group footer{margin-top:14px;border-top:1px solid var(--line);padding-top:13px;font-size:13px}
+.course-row,.task-line{width:100%;padding:10px 8px;text-align:left;border-radius:16px;min-height:57px;font-size:14px}
+.course-row>span,.task-line>div{min-width:0;flex:1;font-weight:600;overflow-wrap:anywhere}
+.course-row time{font-weight:600;font-size:14px;min-width:52px;border-right:2px solid var(--line);padding-right:8px}
+.course-row small,.task-line small{display:block;font-weight:450;color:var(--muted-campus);font-size:12px;margin-top:3px}
+.course-row[aria-pressed=true],.course-row:hover{background:var(--mist);color:var(--sea)}
+.course-row[aria-pressed=true] time{border-color:var(--sea)}
+.task-state{width:21px;height:21px;border:1.5px solid var(--muted-campus);border-radius:50%;background:var(--paper);padding:0;display:grid;place-items:center}
+.task-state:has(svg){border-color:#1668cd;background:#1668cd;color:white;animation:check-in .28s}
+.checked b{color:var(--muted-campus);text-decoration:line-through}
+.study-bar{flex-wrap:wrap}
+.study-bar .day-button:not(.primary){background:var(--mist);color:var(--sea)}
+.micro-week{margin-top:11px;font-size:12px;color:var(--muted-campus);gap:4px;flex-wrap:wrap}
+.micro-week span{margin-right:auto}
+.micro-week i{width:9px;height:22px;background:linear-gradient(to top,var(--sea) var(--pct),var(--mist) var(--pct));border-radius:4px}
+.micro-week.flash{animation:check-in .4s}
+.reading{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:10px}
+.favorites{grid-column:1/-1}
+.favorites .day-button{margin:0 8px 8px 0;background:var(--mist)}
+.day-detail{display:grid;gap:10px}
+@keyframes enter-course{from{opacity:0;translate:-9px 0}}
+@keyframes check-in{50%{scale:1.06}}
+@media(max-width:1140px){.day-columns{gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,249px),1fr))}.day-group{padding:16px}.day-intro{padding-left:27px}.day-heading .day-chip{min-width:32px}.day-intro p{font-size:14px}.day-actions{gap:7px;margin-top:15px}.day-button{padding:0 13px}.day-heading span{font-size:13px;margin:0}}
+@media(max-width:890px){.day-heading{flex-wrap:wrap}.day-heading h1{font-size:26px}.day-page .atlas:not(.whole){height:495px;display:flex;flex-direction:column}.day-intro{position:relative;width:100%;padding:18px 22px;display:block;background:var(--paper)}.day-intro h2{font-size:24px;margin:6px 0}.day-intro:before{display:none}.atlas:not(.whole) .atlas-view,.atlas:not(.whole) .preview{position:relative;order:2;flex:1;min-height:0}.atlas-home-actions{z-index:1}.day-heading .date-rail{gap:0;justify-content:space-between}.day-chip{padding:4px}.day-heading>div:first-child{flex-wrap:wrap}}
+@media(max-width:650px){.day-heading .date-rail{width:100%}.day-heading .day-chip{min-width:26px}.day-group{border-radius:19px}.day-columns{margin-top:14px;grid-template-columns:1fr}.day-intro p{font-size:13px}.day-heading{margin:0 0 12px}.day-heading span{font-size:12px}}

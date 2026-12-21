@@ -29,10 +29,12 @@ import type {
   AcademicImportPreviewedResponse,
   AcademicImportScope,
   AcademicImportSourceProfile,
+  AcademicTimetableMeeting,
 } from "../../api/types";
 import { usePreferences } from "../../stores/preferences";
 import ColumnMappingStep from "./ColumnMappingStep.vue";
 import ImportPreview from "./ImportPreview.vue";
+import { meetingPlace } from "./meetingPlace";
 import { classifyImportError, type ClassifiedImportError } from "./importErrors";
 
 export type ImportPhase =
@@ -55,6 +57,8 @@ const props = withDefaults(
     modelValue: boolean;
     defaultProfile?: AcademicImportSourceProfile;
     defaultKind?: AcademicImportKind;
+    defaultTerm?: string;
+    correctMeeting?: AcademicTimetableMeeting | null;
   }>(),
   {
     defaultProfile: "p1_template",
@@ -64,13 +68,33 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (event: "update:modelValue", value: boolean): void;
-  (event: "committed", result: AcademicImportCommitResponse): void;
+  (event: "committed", result: AcademicImportCommitResponse, context: {
+    kind: AcademicImportKind; term: string; setCurrent: boolean;
+  }): void;
 }>();
 
 const preferences = getActivePinia() ? usePreferences() : null;
 const phase = ref<ImportPhase>("idle");
-const inputMode = ref<"file" | "text">("file");
+type InputMode = "file" | "text" | "manual";
+const inputMode = ref<InputMode>("file");
 const activeProfile = ref<AcademicImportSourceProfile>(props.defaultProfile);
+const setCurrent = ref(false);
+const manual = reactive({ course: "", weekday: "1", section: "", weeks: "", location: "", teacher: "",
+  campus: "", score: "", credit: "", gpa: "", courseKind: "", attempt: "正考" });
+
+function resetForm() {
+  form.kind = props.defaultKind;
+  form.scope = "partial";
+  form.textFormat = "json";
+  form.rawText = "";
+  form.term = props.defaultTerm?.trim() || preferences?.prefs.current_term?.trim() || "";
+  inputMode.value = props.correctMeeting ? "manual" : "file";
+  activeProfile.value = props.defaultProfile;
+  setCurrent.value = !props.correctMeeting && !preferences?.prefs.current_term?.trim();
+  Object.assign(manual, { course: "", weekday: "1", section: "", weeks: "",
+    location: props.correctMeeting?.location ?? "", teacher: "", campus: "",
+    score: "", credit: "", gpa: "", courseKind: "", attempt: "正考" });
+}
 
 const form = reactive<{
   kind: AcademicImportKind;
@@ -80,14 +104,12 @@ const form = reactive<{
   rawText: string;
 }>({
   kind: props.defaultKind,
-  term:
-    props.defaultProfile === "flexible_v1"
-      ? (preferences?.prefs.current_term?.trim() ?? "")
-      : "",
+  term: "",
   scope: "partial",
   textFormat: "json",
   rawText: "",
 });
+resetForm();
 
 const termSuggestions = computed<string[]>(() => {
   const year = new Date().getFullYear();
@@ -103,12 +125,13 @@ const termSuggestions = computed<string[]>(() => {
   return list;
 });
 
-const acceptAttr = computed(() =>
-  activeProfile.value === "flexible_v1" ? FLEXIBLE_ACCEPT_ATTR : ACADEMIC_ACCEPT_ATTR,
-);
+const acceptAttr = computed(() => {
+  const formats = activeProfile.value === "flexible_v1" ? FLEXIBLE_ACCEPT_ATTR : ACADEMIC_ACCEPT_ATTR;
+  return form.kind === "schedule" ? formats.replace(",.pdf", "") : formats;
+});
 
 const allowEmptyTerm = computed(
-  () => activeProfile.value === "flexible_v1" && form.kind === "grades",
+  () => activeProfile.value === "flexible_v1" && form.kind === "grades" && inputMode.value !== "manual",
 );
 
 const templateDownloadUrl = computed(() => getAcademicTemplateUrl(form.kind));
@@ -187,7 +210,7 @@ const remainingText = computed(() => {
 
 const kindLabel = computed(() => {
   const kind = previewResult.value?.kind ?? form.kind;
-  return kind === "schedule" ? "课表 (schedule)" : "成绩 (grades)";
+  return kind === "schedule" ? "课表" : "成绩";
 });
 
 const canConfirmSameKey = computed(
@@ -249,9 +272,7 @@ function cleanupAndReset() {
   selectedFile.value = null;
   detectedFileFormat.value = null;
   dragging.value = false;
-  activeProfile.value = props.defaultProfile;
-  form.kind = props.defaultKind;
-  form.rawText = "";
+  resetForm();
   if (fileInputRef.value) {
     fileInputRef.value.value = "";
   }
@@ -272,6 +293,7 @@ watch(
   () => props.modelValue,
   (open, wasOpen) => {
     if (open && !wasOpen) {
+      resetForm();
       nextTick(focusFirstControl);
     } else if (!open && wasOpen) {
       cleanupAndReset();
@@ -302,9 +324,10 @@ function markPicking() {
   cancelNotice.value = "";
 }
 
-function switchInputMode(mode: "file" | "text") {
+function switchInputMode(mode: InputMode) {
   if (isPreviewInFlight.value || isCommitInFlight.value || mode === inputMode.value) return;
   inputMode.value = mode;
+  if (mode === "manual") form.scope = "partial";
   localError.value = "";
   markPicking();
   errorState.value = null;
@@ -321,7 +344,7 @@ function switchProfile(profile: AcademicImportSourceProfile) {
   localError.value = "";
   errorState.value = null;
   if (selectedFile.value) {
-    const check = validateAcademicFile(selectedFile.value, activeProfile.value);
+    const check = validateAcademicFile(selectedFile.value, activeProfile.value, form.kind);
     if (!check.ok) {
       localError.value = check.message;
       selectedFile.value = null;
@@ -335,7 +358,7 @@ function switchProfile(profile: AcademicImportSourceProfile) {
 function acceptFile(file: File) {
   markPicking();
   errorState.value = null;
-  const check = validateAcademicFile(file, activeProfile.value);
+  const check = validateAcademicFile(file, activeProfile.value, form.kind);
   if (!check.ok) {
     localError.value = check.message;
     selectedFile.value = null;
@@ -348,6 +371,11 @@ function acceptFile(file: File) {
   detectedFileFormat.value = check.format;
   phase.value = "picking";
 }
+
+watch(() => form.kind, () => {
+  form.scope = "partial";
+  if (selectedFile.value) acceptFile(selectedFile.value);
+});
 
 function acceptFileList(files: FileList | null | undefined) {
   if (!files || files.length === 0) return;
@@ -369,6 +397,7 @@ function acceptFileList(files: FileList | null | undefined) {
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
   acceptFileList(input.files);
+  input.value = "";
 }
 
 function onDropFile(event: DragEvent) {
@@ -386,6 +415,29 @@ function buildPreviewRequest(
     return null;
   }
   const profile = activeProfile.value;
+  if (inputMode.value === "manual") {
+    const common = { kind: form.kind, term: trimmedTerm, scope: "partial" as const, source_profile: profile };
+    if (props.correctMeeting) {
+      const { weeks_csv: _csv, ...meeting } = props.correctMeeting;
+      return { ...common, mode: "json", records: [
+        { ...meeting, term: trimmedTerm, location: manual.location.trim() || null },
+      ] };
+    }
+    const schedule = form.kind === "schedule";
+    const required = schedule ? [manual.course, manual.section, manual.weeks] : [manual.course, manual.score];
+    if (required.some(value => !value.trim())) {
+      localError.value = schedule ? "请填写课程名称、节次和周次。" : "请填写课程名称和成绩。";
+      return null;
+    }
+    const headers = schedule ? ["课程名称", "星期", "节次", "周次", "教室", "教师", "校区"]
+      : ["课程名称", "成绩", "学分", "绩点", "课程性质", "考核方式"];
+    const cells = schedule
+      ? [manual.course, manual.weekday, manual.section, manual.weeks, manual.location, manual.teacher, manual.campus]
+      : [manual.course, manual.score, manual.credit, manual.gpa, manual.courseKind, manual.attempt];
+    // Reuse the table parser for ranges, parity, score validation and attempt identity.
+    const row = cells.map(value => '"' + value.replaceAll('"', '""') + '"').join("\t");
+    return { ...common, mode: "text", source_format: "tsv", raw_text: headers.join("\t") + "\n" + row };
+  }
   const mappingPart =
     profile === "flexible_v1" && columnMapping && Object.keys(columnMapping).length > 0
       ? { column_mapping: columnMapping }
@@ -393,13 +445,10 @@ function buildPreviewRequest(
 
   if (inputMode.value === "file") {
     if (!selectedFile.value) {
-      localError.value =
-        profile === "flexible_v1"
-          ? "请先选择要导入的文件（.xlsx / .xls / .html / .csv / .tsv / .pdf / .json）"
-          : "请先选择要导入的文件（.xlsx / .csv / .tsv / .pdf / .json）";
+      localError.value = "请先选择要导入的文件";
       return null;
     }
-    const check = validateAcademicFile(selectedFile.value, profile);
+    const check = validateAcademicFile(selectedFile.value, profile, form.kind);
     if (!check.ok) {
       localError.value = check.message;
       return null;
@@ -526,6 +575,11 @@ function cancelPreview() {
 
 function startFreshRepreview() {
   if (isCommitInFlight.value) return;
+  if (phase.value === "committed") {
+    resetForm();
+    selectedFile.value = null;
+    detectedFileFormat.value = null;
+  }
   stopCountdown();
   previewResult.value = null;
   previewSnapshot.value = null;
@@ -568,6 +622,7 @@ function closeCommitConfirm() {
   if (isCommitInFlight.value) return;
   // 取消二次确认绝不销毁当前预览批次
   confirmOpen.value = false;
+  cancelNotice.value = "已取消提交，预览仍然保留，已有课表与成绩未更改。";
 }
 
 async function executeCommit(target: PendingCommitState) {
@@ -584,7 +639,10 @@ async function executeCommit(target: PendingCommitState) {
     pendingCommit.value = null;
     stopCountdown();
     phase.value = "committed";
-    emit("committed", response);
+    if (previewResult.value) {
+      const { kind, term } = previewResult.value;
+      emit("committed", response, { kind, term, setCurrent: kind === "schedule" && setCurrent.value });
+    }
   } catch (error) {
     if (isUnmounted || epoch !== requestEpoch || !props.modelValue) return;
     const classified = classifyImportError(error, "commit");
@@ -681,8 +739,8 @@ function humanSize(bytes: number): string {
 <template>
   <ElDialog
     :model-value="modelValue"
-    title="导入课表 / 成绩"
-    width="880px"
+    :title="correctMeeting ? '纠正上课地点' : '导入' + kindLabel"
+    width="min(840px, calc(100vw - 24px))"
     align-center
     :close-on-click-modal="!isCommitInFlight"
     :close-on-press-escape="!isCommitInFlight && !confirmOpen"
@@ -693,12 +751,9 @@ function humanSize(bytes: number): string {
     @opened="focusFirstControl"
   >
     <div v-if="modelValue" class="import-dialog" :data-phase="phase">
-      <div class="phase-strip">
-        <span class="tag tag-blue">状态：{{ phase }}</span>
-        <span class="caption">
-          来源模板：{{ activeProfile }}（{{ activeProfile === "flexible_v1" ? "通用智能识别" : "手工声明 · 用户自证" }}）
-        </span>
-        <div v-if="defaultProfile === 'flexible_v1'" class="profile-switcher" data-testid="profile-switcher">
+      <div v-if="showInputForm && !correctMeeting" class="phase-strip">
+        <span class="caption">仅在本机工作区解析，确认提交后更新{{ kindLabel }}。</span>
+        <div v-if="defaultProfile === 'flexible_v1' && inputMode !== 'manual'" class="profile-switcher" data-testid="profile-switcher">
           <button
             type="button"
             class="btn btn-xs"
@@ -718,6 +773,7 @@ function humanSize(bytes: number): string {
             严格标准模板
           </button>
         </div>
+        <span v-else-if="defaultProfile === 'p1_template'" class="caption">严格标准模板 · p1_template</span>
       </div>
 
       <div v-if="cancelNotice" class="notice-banner" role="status">
@@ -747,10 +803,10 @@ function humanSize(bytes: number): string {
       </div>
 
       <template v-if="phase === 'committed' && commitResult">
-        <section class="commit-success" aria-label="导入提交完成">
+        <section class="commit-success" role="status" aria-label="导入提交完成">
           <div class="commit-success__head">
             <CheckCircle2 :size="20" />
-            <h3>导入已提交并落库</h3>
+            <h3>{{ correctMeeting ? "地点已更新" : kindLabel + "已导入" }}</h3>
           </div>
           <dl class="commit-facts">
             <div>
@@ -758,21 +814,25 @@ function humanSize(bytes: number): string {
               <dd class="num">{{ commitResult.record_count }} 条</dd>
             </div>
             <div>
-              <dt>数据版本 (revision)</dt>
+              <dt>学期</dt>
+              <dd>{{ previewResult?.terms?.join("、") || previewResult?.term }}</dd>
+            </div>
+            <div>
+              <dt>数据版本</dt>
               <dd class="num">{{ commitResult.revision }}</dd>
             </div>
           </dl>
           <p class="caption">
-            数据已持久化保存。若已在课表页查询对应学期，课表将自动刷新；否则请在课表页输入学期后查询查看。
+            数据已持久化保存。<template v-if="form.kind === 'schedule'">课表将自动刷新。请在设置中核对开学周一与作息，以便今日和校园地图按时段显示课程。</template>
           </p>
         </section>
       </template>
 
       <template v-else-if="showInputForm">
         <div class="stack-sm">
-          <div class="grid-3">
+          <div v-if="!correctMeeting" class="grid-3">
             <label class="field">
-              <span>数据类型 (kind)</span>
+              <span>数据类型</span>
               <select
                 ref="firstFocusRef"
                 v-model="form.kind"
@@ -780,17 +840,18 @@ function humanSize(bytes: number): string {
                 :disabled="isPreviewInFlight"
                 @change="markPicking"
               >
-                <option value="schedule">课表 (schedule)</option>
-                <option value="grades">成绩 (grades)</option>
+                <option value="schedule">课表</option>
+                <option value="grades">成绩</option>
               </select>
             </label>
 
             <label class="field">
-              <span>{{ allowEmptyTerm ? "学年学期 (term，多学期总成绩单可留空)" : "学年学期 (term，必填)" }}</span>
+              <span>{{ allowEmptyTerm ? "学期 · 表内已填可留空" : "学年学期 · 必填" }}</span>
               <input
                 v-model="form.term"
                 class="input"
                 type="text"
+                maxlength="32"
                 list="academic-term-suggestions"
                 :placeholder="allowEmptyTerm ? '留空自动分学期识别，或填 2026-2027-1' : '例如：2026-2027-1'"
                 :disabled="isPreviewInFlight"
@@ -802,20 +863,20 @@ function humanSize(bytes: number): string {
             </label>
 
             <label class="field">
-              <span>写入范围 (scope)</span>
+              <span>写入范围</span>
               <select
                 v-model="form.scope"
                 class="select"
-                :disabled="isPreviewInFlight"
+                :disabled="isPreviewInFlight || inputMode === 'manual'"
                 @change="markPicking"
               >
-                <option value="partial">合并更新 (partial)</option>
-                <option value="full">整批替换 (full)</option>
+                <option value="partial">合并更新</option>
+                <option value="full">按学期整批替换</option>
               </select>
             </label>
           </div>
 
-          <div class="mode-bar">
+          <div v-if="!correctMeeting" class="mode-bar">
             <div class="segmented" role="tablist" aria-label="输入方式">
               <button
                 type="button"
@@ -839,16 +900,16 @@ function humanSize(bytes: number): string {
               >
                 粘贴文本
               </button>
+              <button
+                v-if="activeProfile === 'flexible_v1'"
+                type="button" role="tab" :aria-selected="inputMode === 'manual'"
+                :class="{ active: inputMode === 'manual' }"
+                :disabled="isPreviewInFlight || inputMode === 'manual'"
+                @click="switchInputMode('manual')"
+              >手动补录</button>
             </div>
-            <span class="fine-print">
-              <template v-if="activeProfile === 'flexible_v1'">
-                支持正方/强智/青果等导出表（.xlsx / 伪 .xls HTML / .html / .csv / .tsv / .pdf / .json）。
-              </template>
-              <template v-else>
-                PDF 仅支持 P1 合成标准成绩单模板（TAB 分隔 4 列），不支持课表 PDF 或任意学校成绩单。
-              </template>
-            </span>
             <a
+              v-if="inputMode !== 'manual'"
               :href="templateDownloadUrl"
               download
               class="btn btn-quiet btn-xs"
@@ -860,6 +921,13 @@ function humanSize(bytes: number): string {
           </div>
 
           <div v-if="inputMode === 'file'" class="stack-sm">
+            <p class="caption">
+              <template v-if="activeProfile === 'flexible_v1'">支持 XLSX、CSV、TSV、JSON 和 HTML 表格。仅接受内容为 HTML 的 .xls 文件。</template>
+              <template v-else>支持标准列名的 XLSX、CSV、TSV 或规范 JSON。严格模式下请删除模板的「填写说明」页，每批只填一个学期。</template>
+              <template v-if="form.kind === 'schedule'">暂不支持课表 PDF。</template>
+              <template v-else-if="activeProfile === 'flexible_v1'">仅部分带文本表格的成绩 PDF 可解析，不支持扫描件。</template>
+              <template v-else>PDF 仅支持制表符分隔的四列标准成绩单。</template>
+            </p>
             <input
               ref="fileInputRef"
               type="file"
@@ -891,7 +959,7 @@ function humanSize(bytes: number): string {
               </template>
               <template v-else>
                 <p class="dropzone__title">拖入文件，或点击 / 按回车选择</p>
-                <p class="caption">支持 .xlsx / .csv / .tsv / .pdf / .json，单文件 ≤ 10 MiB</p>
+                <p class="caption">一次一个文件，最大 10 MiB。使用模板前请删除示例行。</p>
               </template>
             </div>
             <div>
@@ -906,7 +974,7 @@ function humanSize(bytes: number): string {
             </div>
           </div>
 
-          <div v-else class="stack-sm">
+          <div v-else-if="inputMode === 'text'" class="stack-sm">
             <label class="field">
               <span>文本格式</span>
               <select
@@ -921,7 +989,7 @@ function humanSize(bytes: number): string {
               </select>
             </label>
             <label class="field">
-              <span>粘贴内容（上传时保留原文与首尾空格）</span>
+              <span>粘贴内容 · 从电子表格复制时请选择 TSV 并保留表头</span>
               <textarea
                 v-model="form.rawText"
                 class="textarea raw-pre"
@@ -932,6 +1000,50 @@ function humanSize(bytes: number): string {
               />
             </label>
           </div>
+
+          <fieldset v-else class="manual-grid" :disabled="isPreviewInFlight" @input="markPicking">
+            <p v-if="correctMeeting" class="manual-note">
+              {{ form.term }} · {{ correctMeeting.course_name }} · 周{{ "一二三四五六日"[correctMeeting.weekday - 1] }}
+              第 {{ correctMeeting.section_start }}–{{ correctMeeting.section_end }} 节。仅更改此条排课全部适用周次的地点。
+            </p>
+            <label v-else class="field">课程名称 *
+              <input v-model="manual.course" class="input" maxlength="200" placeholder="请输入课程全称" />
+            </label>
+            <template v-if="form.kind === 'schedule'">
+              <template v-if="!correctMeeting">
+                <label class="field">星期 *
+                  <select v-model="manual.weekday" class="select">
+                    <option v-for="(day, i) in '一二三四五六日'" :key="day" :value="String(i + 1)">周{{ day }}</option>
+                  </select>
+                </label>
+                <label class="field">节次 * · 1–16<input v-model="manual.section" class="input" placeholder="如 1-2" /></label>
+                <label class="field">周次 * · 1–30<input v-model="manual.weeks" class="input" placeholder="如 1-16(单) 或 1-8,10" /></label>
+                <label class="field">教师<input v-model="manual.teacher" class="input" maxlength="100" /></label>
+                <label class="field">校区<input v-model="manual.campus" class="input" maxlength="64" /></label>
+              </template>
+              <label class="field">地点<input v-model="manual.location" class="input" maxlength="200" placeholder="如 知津楼 D405 或 线上" />
+                <small aria-live="polite">{{ meetingPlace(manual.location).label }}</small>
+              </label>
+            </template>
+            <template v-else>
+              <label class="field">成绩 *<input v-model="manual.score" maxlength="32" class="input" placeholder="分数或等级" /></label>
+              <label class="field">学分<input v-model="manual.credit" class="input" inputmode="decimal" /></label>
+              <label class="field">绩点<input v-model="manual.gpa" class="input" inputmode="decimal" /></label>
+              <label class="field">课程性质<input v-model="manual.courseKind" class="input" maxlength="32" /></label>
+              <label class="field">考核性质<select v-model="manual.attempt" class="select">
+                <option>正考</option><option>补考</option><option>重修</option>
+              </select></label>
+            </template>
+          </fieldset>
+          <p v-if="!correctMeeting" class="caption" :class="{ 'confirm-full-danger': form.scope === 'full' }">
+            <template v-if="form.scope === 'full'">将替换预览学期内的全部{{ kindLabel }}，缺失的记录也会删除。只补充部分数据请选合并更新。</template>
+            <template v-else-if="form.kind === 'schedule'">同学期的课程名、星期、起始节次和周次均相同时更新原记录，其他记录保留。</template>
+            <template v-else>同学期的课程名与考核标识均相同时更新原成绩，其他记录保留。</template>
+          </p>
+          <label v-if="preferences && form.kind === 'schedule' && !correctMeeting && preferences.prefs.current_term?.trim() !== form.term.trim()"
+            class="make-current">
+            <input v-model="setCurrent" type="checkbox" :disabled="isPreviewInFlight" /> 导入后将此学期设为当前学期，供今日和地图使用
+          </label>
 
           <div v-if="isPreviewInFlight" class="inflight-bar" role="status">
             <LoaderCircle :size="15" class="spin" />
@@ -968,7 +1080,7 @@ function humanSize(bytes: number): string {
         v-if="confirmOpen && previewResult"
         :model-value="confirmOpen"
         title="确认提交学业导入"
-        width="520px"
+        width="min(520px, calc(100vw - 32px))"
         align-center
         :close-on-click-modal="false"
         :close-on-press-escape="!isCommitInFlight"
@@ -984,7 +1096,7 @@ function humanSize(bytes: number): string {
             </div>
             <div>
               <dt>学年学期</dt>
-              <dd class="raw-pre">{{ previewResult.term }}</dd>
+              <dd class="raw-pre">{{ previewResult.terms?.join("、") || previewResult.term }}</dd>
             </div>
             <div>
               <dt>记录数量</dt>
@@ -994,14 +1106,11 @@ function humanSize(bytes: number): string {
               <dt>写入范围</dt>
               <dd>
                 <span v-if="previewResult.scope === 'partial'">
-                  合并更新 (partial)：按稳定业务键增量更新或新增，不删除同范围既有其他记录。
+                  合并更新。与已有记录重复时更新，其他记录保留。
                 </span>
                 <span v-else class="confirm-full-danger">
-                  [整批替换警示] 整批替换 (full)：将替换当前用户在「{{ kindLabel }}」与学期「{{
-                    previewResult.terms && previewResult.terms.length > 1
-                      ? previewResult.terms.join("、")
-                      : previewResult.term
-                  }}」下的全部事实记录；替换范围仅限该用户该 {{ previewResult.kind }} 与上述学期，不跨类型、不删除另一类课表或成绩数据，也不删除其他学期的历史记录。
+                  整批替换 (full) 将覆盖上述学期的全部{{ kindLabel }}，未包含的记录会被删除。
+                  不跨类型、不删除另一类课表或成绩数据，也不影响其他学期。
                 </span>
               </dd>
             </div>
@@ -1034,7 +1143,7 @@ function humanSize(bytes: number): string {
     <template #footer>
       <div class="dialog-footer">
         <template v-if="phase === 'committed'">
-          <button type="button" class="btn btn-quiet btn-sm" @click="startFreshRepreview">继续导入</button>
+          <button v-if="!correctMeeting" type="button" class="btn btn-quiet btn-sm" @click="startFreshRepreview">继续导入</button>
           <button type="button" class="btn btn-primary btn-sm" @click="requestClose">关闭</button>
         </template>
 
@@ -1112,6 +1221,38 @@ function humanSize(bytes: number): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.import-dialog .field, .import-dialog .input, .import-dialog .select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.manual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.manual-note { grid-column: 1 / -1; }
+.make-current { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.profile-switcher { display: flex; flex-wrap: wrap; gap: 4px; }
+.import-dialog .segmented { max-width: 100%; flex-wrap: wrap; }
+.import-dialog .segmented button { min-height: 34px; }
+.import-dialog .segmented button.active { opacity: 1; }
+.import-dialog .dropzone { border-radius: 12px; border-color: var(--accent-line); }
+.dropzone__title { max-width: 100%; }
+
+@media (max-width: 680px) {
+  .import-dialog .grid-3 { grid-template-columns: 1fr; }
+  .import-dialog .segmented button { padding-inline: 8px; }
+  .dialog-footer { gap: 4px; }
 }
 
 .phase-strip {

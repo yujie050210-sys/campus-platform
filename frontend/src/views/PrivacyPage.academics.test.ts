@@ -297,7 +297,7 @@ async function previewViaDialog(kind: "schedule" | "grades", courseName: string)
   const dialog = mount(ImportDialog, {
     attachTo: document.body,
     props: { modelValue: true },
-    global: { stubs: { Teleport: true } },
+    global: { plugins: [createPinia()], stubs: { Teleport: true } },
   });
   mountedWrappers.push(dialog);
   await settle();
@@ -358,7 +358,7 @@ afterEach(() => {
 });
 
 describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
-  it("renders fourth 'academics' checkbox checked by default alongside existing three scopes and updated copy", async () => {
+  it("renders fourth 'academics' checkbox unchecked by default alongside existing three scopes and updated copy", async () => {
     const page = await mountPrivacyPage();
     const scopeChecks = page.findAll('.scope-list input[type="checkbox"]');
     expect(scopeChecks).toHaveLength(4);
@@ -369,14 +369,43 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
       "academics",
     ]);
     for (const check of scopeChecks) {
-      expect((check.element as HTMLInputElement).checked).toBe(true);
+      expect((check.element as HTMLInputElement).checked).toBe(false);
     }
     expect(page.find('input[type="password"]').exists()).toBe(false);
-    expect(page.text()).toContain("学业与课表数据（academics）");
+    expect(page.text()).toContain("学业与课表数据");
     expect(page.text()).toContain("课表与成绩事实记录");
     expect(page.text()).toContain("个人 Wiki");
     expect(page.text()).toContain("个人模型配置");
     expect(page.text()).toContain("历史兼容目标");
+  });
+
+  it("never submits without review and clears confirmation when the selection changes or is canceled", async () => {
+    const page = await mountPrivacyPage();
+    expect(page.find("button.btn-danger").attributes("disabled")).toBeDefined();
+    await page.find("input[value=study]").setValue(true);
+    await page.findAll('input[type="checkbox"]')[4].setValue(true);
+    await page.find("button.btn-danger").trigger("click");
+    expect(page.find(".confirmation").text()).toContain("学习与打卡记录");
+    await page.find(".confirmation button.btn-secondary").trigger("click");
+    expect(page.find(".confirmation").exists()).toBe(false);
+    await page.findAll('input[type="checkbox"]')[4].setValue(true);
+    await page.find("button.btn-danger").trigger("click");
+    await page.find("input[value=academics]").setValue(true);
+    expect(page.find(".confirmation").exists()).toBe(false);
+    expect(page.find("button.btn-danger").attributes("disabled")).toBeDefined();
+    expect(backend.requests.some(r => r.path.includes("delete-request"))).toBe(false);
+  });
+
+  it("discards a pending confirmation if the workspace generation changes", async () => {
+    const page = await mountPrivacyPage();
+    await page.find("input[value=study]").setValue(true);
+    await page.findAll('input[type="checkbox"]')[4].setValue(true);
+    await page.find("button.btn-danger").trigger("click");
+    useAuth().generation++;
+    await page.find(".confirmation button.btn-danger").trigger("click");
+    await settle();
+    expect(page.find(".confirmation").exists()).toBe(false);
+    expect(backend.requests.some(r => r.path.includes("delete-request"))).toBe(false);
   });
 
   it("leaves academic facts, batches, payloads, export, and pending batches intact when 'academics' is unchecked", async () => {
@@ -386,11 +415,12 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
 
     const page = await mountPrivacyPage();
     const academicsCheck = page.find('input[type="checkbox"][value="academics"]');
-    await academicsCheck.setValue(false);
+    for (const input of page.findAll(".scope-list input").slice(0, 3)) await input.setValue(true);
     expect((academicsCheck.element as HTMLInputElement).checked).toBe(false);
 
     await page.findAll('input[type="checkbox"]')[4].setValue(true);
 
+    await page.find("button.btn-danger").trigger("click");
     const beforeReqCount = backend.requests.length;
     await page.findAll("button").find((b) => b.text().includes("执行清理"))!.trigger("click");
     await settle();
@@ -405,10 +435,10 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
 
     // 页面回显三范围计数与 academics 本次未选择
     const resultText = page.find(".delete-result").text();
-    expect(resultText).toContain("个人资料与 Wiki（personal_documents）");
-    expect(resultText).toContain("问答会话与模型配置（conversations）");
-    expect(resultText).toContain("学习计划、任务、专注与打卡（study）");
-    expect(resultText).toContain("学业数据（academics）");
+    expect(resultText).toContain("个人资料与 Wiki");
+    expect(resultText).toContain("问答会话与模型配置");
+    expect(resultText).toContain("学习计划、任务、专注与打卡");
+    expect(resultText).toContain("学业数据");
     expect(resultText).toContain("本次未选择（未清理）");
 
     // 学业事实、批次与暂存行均完整保留
@@ -437,10 +467,12 @@ describe("PrivacyPage v4 academics end-to-end privacy loop", () => {
     const beforeExport = await api<{ grade_attempts: { course_name: string }[] }>("/privacy/export");
     expect(beforeExport.grade_attempts.map((g) => g.course_name)).toEqual(["高等代数-闭环清理"]);
 
-    // 2. 通过真实 PrivacyPage 默认全选（含 academics）执行清理（无口令）
+    // 2. 通过真实 PrivacyPage 主动全选（含 academics）执行清理（无口令）
     const page = await mountPrivacyPage();
+    for (const input of page.findAll(".scope-list input")) await input.setValue(true);
     await page.findAll('input[type="checkbox"]')[4].setValue(true);
 
+    await page.find("button.btn-danger").trigger("click");
     const beforeReqCount = backend.requests.length;
     await page.findAll("button").find((b) => b.text().includes("执行清理"))!.trigger("click");
     await settle();

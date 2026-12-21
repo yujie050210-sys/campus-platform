@@ -35,6 +35,7 @@ import { attachNetworkListeners, isBrowserOnline, isNetworkError, isOnlineRef } 
 import { createTaskLocal } from "../offline/repository";
 import { triggerPushDebounced } from "../offline/syncEngine";
 import { getActivePinia } from "pinia";
+import { usePreferences } from "../stores/preferences";
 import { useAuth } from "../stores/auth";
 import { renderBlocks } from "../utils/render";
 import { extractDeadlineClues, type ExtractedDeadlineClue } from "../utils/timeline";
@@ -68,7 +69,7 @@ const activeModelBadge = computed(() => {
   return { label: `实际模型 · ${modelName}`, isMock: false };
 });
 
-const scope = ref<Scope>("campus");
+const scope = ref<Scope>(getActivePinia() && usePreferences().prefs.default_rag_scope === "personal" ? "personal" : "campus");
 const conversations = ref<Conversation[]>([]);
 const messages = ref<Message[]>([]);
 const currentId = ref<number | null>(null);
@@ -227,8 +228,8 @@ const CITATION_REASON_LABELS: Record<string, string> = {
   expired: "已过期",
   source_not_effective: "未生效",
   not_effective: "未生效",
-  source_not_applicable: "不适用当前画像",
-  not_applicable: "不适用当前画像",
+  source_not_applicable: "不符合所选适用条件",
+  not_applicable: "不符合所选适用条件",
   source_school_unavailable: "校园知识库不可用",
   school_unavailable: "校园知识库不可用",
   source_unlinked: "来源未关联",
@@ -1551,11 +1552,10 @@ onMounted(async () => {
     scope.value = route.query.scope as Scope;
   }
   if (route.query.citation) sourceCitation.value = Number(route.query.citation);
-  // 问 AI 交接：/assistant?q=… 预填输入框并走既有 send 路径自动提问一次
+  // 问 AI 交接：/assistant?q=… 预填输入框，由学生确认发送
   const handoff = route.query.q;
   if (typeof handoff === "string" && handoff.trim()) {
     draft.value = handoff;
-    void send();
   }
 });
 </script>

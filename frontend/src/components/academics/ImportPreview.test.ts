@@ -91,7 +91,8 @@ describe("ImportPreview", () => {
     const tds = scheduleWrapper.findAll("tbody tr:first-child td").map((td) => td.text());
     expect(tds[0]).toBe("1");
     expect(tds[2]).toBe("—");
-    expect(tds[3]).toBe("—");
+    expect(tds[3]).toBe("地点待确认");
+    expect(scheduleWrapper.text()).toContain("无法唯一匹配");
     expect(tds[4]).toBe("9");
 
     const gradesWrapper = mountPreview(

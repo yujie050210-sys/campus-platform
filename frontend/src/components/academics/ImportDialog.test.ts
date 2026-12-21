@@ -187,6 +187,54 @@ describe("TimetablePage import entry", () => {
 });
 
 describe("ImportDialog state machine & lifecycle", () => {
+  it("rejects a dropped schedule PDF and allows a manual schedule with parity and quoted text", async () => {
+    const wrapper = mount(ImportDialog, {
+      props: { modelValue: true, defaultProfile: "flexible_v1", defaultTerm: "2026-2027-1" },
+      global: { stubs: { Teleport: true } },
+    });
+    mountedWrappers.push(wrapper);
+    await flushPromises();
+    await wrapper.get(".dropzone").trigger("drop", { dataTransfer: { files: [new File(["test"], "a.pdf")] } });
+    expect(wrapper.get('[role="alert"]').text()).toContain("暂不支持课表 PDF");
+    expect(mockedApi).not.toHaveBeenCalled();
+    await wrapper.findAll('[role="tab"]')[2].trigger("click");
+    const fields = wrapper.findAll(".manual-grid input");
+    await fields[0].setValue('测"试');
+    await fields[1].setValue("1-2");
+    await fields[2].setValue("1-16(单)");
+    await fields[5].setValue("知津楼 D405");
+    expect(wrapper.get(".manual-grid small").text()).toContain("知津楼");
+    mockedApi.mockResolvedValueOnce(makePreview());
+    await wrapper.get(".dialog-footer .btn-primary").trigger("click");
+    await flushPromises();
+    expect(mockedApi.mock.calls[0][1]?.body).toMatchObject({
+      source_format: "tsv", source_profile: "flexible_v1", scope: "partial",
+      raw_text: expect.stringContaining('"测""试"\t"1"\t"1-2"\t"1-16(单)"\t"知津楼 D405"'),
+    });
+    expect(wrapper.get(".import-preview").text()).toContain("未匹配");
+  });
+
+  it("uses the same business key and all original fields for a location correction", async () => {
+    const meeting = { course_name: "保留原课", weekday: 2, teacher: "教师", campus: "红河",
+      location: "旧地点", section_start: 5, section_end: 6, weeks: [1, 3], weeks_csv: "1,3" };
+    const wrapper = mount(ImportDialog, {
+      props: { modelValue: true, defaultProfile: "flexible_v1", defaultTerm: "2026-2027-1", correctMeeting: meeting },
+      global: { stubs: { Teleport: true } },
+    });
+    mountedWrappers.push(wrapper);
+    await flushPromises();
+    expect(wrapper.find("select").exists()).toBe(false);
+    await wrapper.get(".manual-grid input").setValue("恪勤楼");
+    mockedApi.mockResolvedValueOnce(makePreview());
+    await wrapper.get(".dialog-footer .btn-primary").trigger("click");
+    await flushPromises();
+    const { weeks_csv: _csv, ...record } = meeting;
+    expect(mockedApi.mock.calls[0][1]?.body).toEqual({
+      kind: "schedule", term: "2026-2027-1", scope: "partial", source_format: "json",
+      source_profile: "flexible_v1", records: [{ ...record, term: "2026-2027-1", location: "恪勤楼" }],
+    });
+  });
+
   it("completes full happy path idle -> picking -> previewing -> previewed -> committing -> committed", async () => {
     let resolvePreview!: (value: AcademicImportPreviewResponse) => void;
     let resolveCommit!: (value: AcademicImportCommitResponse) => void;
@@ -454,7 +502,7 @@ describe("ImportDialog state machine & lifecycle", () => {
       const w = await mountDialog(true);
       await fillJsonAndPreview(w);
       expect(w.find('[role="alert"]').text()).toContain(code);
-      expect(w.find('[role="alert"]').text()).toContain(msg);
+      expect(w.find('[role="alert"]').text()).toContain(status === 401 ? "当前工作区会话已过期" : msg);
       expect(w.find('[role="alert"]').text()).toContain(reqId);
       expect(w.text()).not.toContain("同键确认提交");
     }
@@ -946,7 +994,8 @@ describe("ImportDialog state machine & lifecycle", () => {
     const w401 = await mountDialog(true);
     await fillJsonAndPreview(w401);
     const text401 = w401.find('[role="alert"]').text();
-    expect(text401).toContain("请先完成登录/刷新会话后再重试");
+    expect(text401).toContain("从启动器重新连接本机工作区");
+    expect(text401).not.toContain("登录");
     expect(text401).toContain("需重新填写");
     expect(text401).not.toContain("已保留当前输入");
 

@@ -1,0 +1,58 @@
+:root {
+  --sea:#1260ca;--mist:#e5efff;--muted-campus:#546579;--land:#edf3f8;--paper:#fff;
+  --frost:.72;--chrome:250 253 255;--sheen:.44;--content-max:1390px;
+  --gutter:clamp(18px,2.65vw,52px);--nav-height:58px;
+}
+:root[data-theme=dark] {
+  --sea:#8bc5ff;--mist:#193853;--muted-campus:#b2c3d5;--land:#111b25;--paper:#192532;
+  --chrome:24 35 49;--sheen:.13;
+}
+:root[data-contrast=high]{--muted-campus:var(--ink);--line:color-mix(in srgb,var(--ink) 45%,transparent);--ink-3:var(--ink)}
+.shell {background:var(--land)}
+.shell-mesh{opacity:1;background:radial-gradient(ellipse at 8% 8%,color-mix(in srgb,var(--sea) 8%,transparent),transparent 62%),var(--land)}
+.lens,.app-topbar{
+  --rim:blur(0px);
+  color:var(--ink);
+  background: radial-gradient(125px 80px at var(--shine-x,20%) var(--shine-y,0%),rgb(255 255 255 / var(--sheen)),transparent),rgb(var(--chrome) / calc(1 - var(--frost) * .51));
+  backdrop-filter:var(--rim) blur(calc(3px + 10px * var(--frost))) saturate(1.55);
+  border:1px solid rgb(255 255 255 / var(--sheen));
+  box-shadow:inset 1px 1px 1px rgb(255 255 255 / var(--sheen)),inset -1px -1px 1.5px #52678025,0 4px 16px #18335314,0 1px 3px #143e6312;
+}
+.app-topbar{box-shadow:none;border:0;border-bottom:1px solid var(--line)}
+.sidebar-item.is-active,.sidebar-brand__icon{background:#155ecb;color:white}
+.sidebar-item.is-active .sidebar-item__ico{color:white}
+.sidebar-item__chev{display:none}
+.sidebar-item{border-radius:14px}
+.sidebar-brand__icon{box-shadow:inset 0 1px 3px #ffffff89,0 3px 10px #16499b28}
+.shell :is(.sidebar-item,.nav-icon-btn,.day-button,.map-btn,.map-pin,.day-chip,.course-row,.place-row,.topbar-search-pill){
+  transition:background-color .18s,color .18s,box-shadow .18s,scale .25s cubic-bezier(.2,.9,.32,1.45),translate .18s
+}
+.shell :is(.sidebar-item,.day-button,.map-btn,.day-chip,.course-row,.place-row):hover{translate:0 -1px}
+.shell :is(.sidebar-item,.nav-icon-btn,.day-button,.map-btn,.map-pin,.day-chip,.course-row,.place-row,.topbar-search-pill):active{scale:.955;transition-duration:110ms}
+.shell :focus-visible {outline:3px solid var(--sea);outline-offset:2px}
+@media(min-width:861px){
+  .shell{--sidebar-w:96px}
+  .app-sidebar{margin:14px 0 14px 14px;top:calc(var(--desktop-titlebar-h,0px) + 14px);height:calc(100dvh - var(--desktop-titlebar-h,0px) - 28px);border-radius:28px}
+  .sidebar-brand{justify-content:center;padding:0;border:none;height:68px;flex-basis:68px}
+  .sidebar-brand__icon{width:38px;height:38px;border-radius:14px}
+  .sidebar-brand__icon svg,.sidebar-item svg.sidebar-item__ico{width:21px;height:21px}
+  .sidebar-brand__name,.sidebar-group__title{display:none}
+  .sidebar-scroll,.sidebar-footer{gap:8px;padding:7px 10px}
+  .sidebar-group{gap:5px}
+  .sidebar-group+.sidebar-group{border-top:1px solid var(--line);padding-top:8px}
+  .sidebar-item{flex-direction:column;gap:4px;height:59px;justify-content:center;padding:5px;flex:none}
+  .sidebar-item__label,.sidebar-status__text{font-size:12px;flex:none;line-height:16px}
+  .sidebar-status{gap:5px;padding:0;justify-content:center}
+  .sidebar-footer{padding-bottom:14px}
+  .with-campus .app-topbar{background:none;backdrop-filter:none;border:none;position:relative;height:64px}
+  .with-campus .breadcrumb{display:none}
+  .with-campus .app-main{padding-top:0}
+  .with-campus .topbar-inner:before{content:"重庆文理学院";font-size:14px;font-weight:650;letter-spacing:.09em}
+  .with-campus .topbar-left{margin-right:auto}
+}
+@media(min-width:861px) and (max-height:790px){.sidebar-item{height:49px;gap:1px}.sidebar-brand{flex-basis:48px}.sidebar-scroll{gap:4px}}
+@media(max-width:860px){.shell .app-sidebar{background:var(--paper)}}
+:is(html[data-transparency=off],html[data-glass=off],html[data-contrast=high]) :is(.lens,.app-topbar){backdrop-filter:none;background:var(--paper);border-color:var(--line)}
+@media(prefers-reduced-transparency:reduce){.lens,.app-topbar{backdrop-filter:none!important;background:var(--paper)!important}}
+@media(prefers-reduced-motion:reduce){.shell *{animation:none!important;transition:none!important}}
+html[data-motion=off] .shell *{animation:none!important;transition:none!important}

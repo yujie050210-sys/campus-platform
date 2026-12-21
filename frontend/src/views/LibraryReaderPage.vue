@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { getActivePinia } from "pinia";
+import { useCampusPreferences } from "../campus/preferences";
+
 import { computed, nextTick, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ArrowLeft, RefreshCw } from "lucide-vue-next";
@@ -48,6 +51,10 @@ const offlineReadOnlyNotice = ref(false);
 const pdfFallbackNotice = ref("");
 
 const docId = computed(() => Number(route.params.docId));
+const campusPrefs=getActivePinia()?useCampusPreferences():null
+watch(doc,value=>{
+  if(campusPrefs && value && docId.value)campusPrefs.reading=[docId.value,...campusPrefs.reading.filter(n=>n!==docId.value)].slice(0,15)
+})
 const selectedVersionId = computed(() => {
   const raw = Array.isArray(route.query.version) ? route.query.version[0] : route.query.version;
   const parsed = Number(raw);
