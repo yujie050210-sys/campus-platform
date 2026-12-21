@@ -285,6 +285,42 @@ def _drift(db_path: Path, statement: str) -> None:
         raw.commit()
 
 
+def _load_python_sqlite():
+    """载入与标准库 ``sqlite3`` 同一版本的 SQLite 动态库。
+
+    macOS 的 ``ctypes.util.find_library("sqlite3")`` 返回系统自带的
+    ``/usr/lib/libsqlite3.dylib``，版本可能低于 Python 的 ``sqlite3``；
+    旧库在 ``writable_schema=ON`` 后仍拒绝改写 ``sqlite_master``。优先选
+    报告版本与 ``sqlite3.sqlite_version`` 相同的候选库，找不到时回退原查找。
+    """
+    import ctypes
+    import ctypes.util
+
+    found = ctypes.util.find_library("sqlite3")
+    candidates = [found] if found else []
+    candidates += [
+        "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
+        "/opt/homebrew/lib/libsqlite3.dylib",
+        "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
+        "/usr/local/lib/libsqlite3.dylib",
+    ]
+    fallback = None
+    for candidate in candidates:
+        try:
+            library = ctypes.CDLL(candidate)
+            library.sqlite3_libversion.restype = ctypes.c_char_p
+            version = library.sqlite3_libversion().decode("ascii", "replace")
+        except (OSError, AttributeError):
+            continue
+        if version == sqlite3.sqlite_version:
+            return library
+        if fallback is None:
+            fallback = library
+    if fallback is not None:
+        return fallback
+    return ctypes.CDLL(found or "sqlite3.dll")
+
+
 def _replace_ddl(db_path: Path, expression: str) -> None:
     """改写 ``sqlite_master.sql`` 制造约束类漂移（列/类型/nullable/FK/唯一）。
 
@@ -297,9 +333,8 @@ def _replace_ddl(db_path: Path, expression: str) -> None:
     对「唯一约束」用例选不产生自动索引的表（见 DRIFT_CASES 注释）。
     """
     import ctypes
-    import ctypes.util
 
-    library = ctypes.CDLL(ctypes.util.find_library("sqlite3") or "sqlite3.dll")
+    library = _load_python_sqlite()
     library.sqlite3_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
     library.sqlite3_exec.argtypes = [
         ctypes.c_void_p,
