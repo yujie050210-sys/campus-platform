@@ -18,7 +18,7 @@ import { cleanupOfflineTestEnv, setNavigatorOnline, trackTestUserId } from "./te
 
 const DEFAULT_SAMPLE_PATH = path.resolve(
   __dirname,
-  "../../../../tmp/m3a-20261124-1725-evidence/h9a-real-replay-sample.json",
+  "fixtures/h9a-real-replay-sample.json",
 );
 
 const studentUser = {

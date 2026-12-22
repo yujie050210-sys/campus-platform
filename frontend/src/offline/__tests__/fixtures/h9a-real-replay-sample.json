@@ -1,0 +1,84 @@
+{
+  "stale_client_op": {
+    "op_id": "01a29ba1-7808-733e-9479-1c3527a06d70",
+    "entity": "study_plan",
+    "client_uuid": "01a29ba1-7806-7004-9930-4d5db8da8f8c",
+    "action": "upsert",
+    "client_updated_at": "2020-01-01T00:00:00.000Z",
+    "payload": {
+      "title": "离线落后待重放修改",
+      "daily_minutes": 45
+    },
+    "base_version": 1
+  },
+  "raw_replay_push_response": {
+    "results": [
+      {
+        "op_id": "01a29ba1-7808-733e-9479-1c3527a06d70",
+        "entity": "study_plan",
+        "client_uuid": "01a29ba1-7806-7004-9930-4d5db8da8f8c",
+        "status": "replayed",
+        "server_id": 1,
+        "sync_seq": 2,
+        "server_version": 2
+      }
+    ],
+    "cursor": null
+  },
+  "targeted_pull_cursor": 1,
+  "raw_targeted_pull_response": {
+    "items": [
+      {
+        "entity": "study_plan",
+        "client_uuid": "01a29ba1-7806-7004-9930-4d5db8da8f8c",
+        "server_id": 1,
+        "version": 2,
+        "sync_seq": 2,
+        "deleted": false,
+        "payload": {
+          "title": "其他设备胜出V2",
+          "goal": "",
+          "start_date": "2026-12-22",
+          "end_date": "2026-12-22",
+          "daily_minutes": 120,
+          "status": "active",
+          "created_at": "2026-12-22T02:44:39.901730Z",
+          "updated_at": "2026-12-22T02:44:39.907138Z"
+        }
+      },
+      {
+        "entity": "user_preference",
+        "client_uuid": null,
+        "server_id": 1,
+        "version": 1,
+        "sync_seq": 2,
+        "deleted": false,
+        "payload": {
+          "current_term": "",
+          "term_start_monday": null,
+          "gpa_scale": "4.0",
+          "custom_period_times_json": [],
+          "weekly_focus_target_minutes": 150,
+          "pomodoro_minutes": 25,
+          "short_break_minutes": 5,
+          "long_break_minutes": 15,
+          "auto_start_break": false,
+          "sound_enabled": true,
+          "default_task_minutes": 30,
+          "conflict_alert_enabled": true,
+          "theme_mode": "system",
+          "ui_density": "comfortable",
+          "notify_before_class_minutes": 15,
+          "notify_ddl_enabled": true,
+          "default_rag_scope": "all",
+          "web_search_policy": "ask",
+          "answer_style": "concise"
+        }
+      }
+    ],
+    "next_cursor": 2,
+    "has_more": false,
+    "next_entity": "user_preference",
+    "next_id": 1
+  }
+}
