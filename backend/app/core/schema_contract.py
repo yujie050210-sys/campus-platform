@@ -30,19 +30,19 @@ HEAD_REVISION = APPROVED_REVISIONS[-1]
 HEAD_TABLE_COUNT = 45
 # 0009 introduced school ownership. Revisions before 0015 have no workspace
 # UUID, generation or demo flag, so only personal copies can be activated.
-SERVE_UPGRADE_REVISIONS = APPROVED_REVISIONS[8:-1]
+SERVE_UPGRADE_REVISIONS = APPROVED_REVISIONS[APPROVED_REVISIONS.index("0009_m1_foundation"):-1]
 
 # Normalized reflections of the frozen migrations. Admission reads these
 # expectations directly, including on cold starts with an empty process cache.
-SCHEMA_FINGERPRINTS = dict(zip(APPROVED_REVISIONS[8:], (
-    "b795146721786a8c01ef395b7c5dd5ddb68e92681e2de614c3aba0fc51981c68",
-    "8b4d4c39122a3197ada413d702e74fe9eead80d025a0d83c4ebaf8660bf3ed0c",
-    "a8550dee56c73fe2c8904d2eb15ef0610e55b127899435bfb1a3570d8c3cadc1",
-    "7f29c99b4de5cb7b8bd9e38d1e16a5fea9f281b52a5566e0d0e2e2d079d28b1a",
-    "9b4f64b489eaaa66c32e790e7929e586990cf743ecf462f09216a2a07f0e62f5",
-    "268135ea6344ebbad93f6143936500d27dc42afbec7d5b572c08e737f8fcee2d",
-    "b8f6d79c9ac2e4c62de77fe4024e8c5347df9612a0351da571b5a950da94ec20",
-), strict=True))
+SCHEMA_FINGERPRINTS = {
+    "0009_m1_foundation": "b795146721786a8c01ef395b7c5dd5ddb68e92681e2de614c3aba0fc51981c68",
+    "0010_m2a_rag_ingestion": "8b4d4c39122a3197ada413d702e74fe9eead80d025a0d83c4ebaf8660bf3ed0c",
+    "0011_m2b_hybrid_rag": "a8550dee56c73fe2c8904d2eb15ef0610e55b127899435bfb1a3570d8c3cadc1",
+    "0012_m3b_notifications": "7f29c99b4de5cb7b8bd9e38d1e16a5fea9f281b52a5566e0d0e2e2d079d28b1a",
+    "0013_m3d_personal_wiki": "9b4f64b489eaaa66c32e790e7929e586990cf743ecf462f09216a2a07f0e62f5",
+    "0014_m4b_community": "268135ea6344ebbad93f6143936500d27dc42afbec7d5b572c08e737f8fcee2d",
+    "0015_remove_community": "b8f6d79c9ac2e4c62de77fe4024e8c5347df9612a0351da571b5a950da94ec20",
+}
 
 
 @dataclass(frozen=True)

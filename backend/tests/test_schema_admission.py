@@ -96,6 +96,12 @@ def launcher(tmp_path, monkeypatch):
     engine.dispose()
 
 
+@pytest.mark.parametrize("revision", (*schema_contract.SERVE_UPGRADE_REVISIONS, HEAD))
+def test_schema_fingerprint_matches_frozen_migrations(revision):
+    actual = migrations._schema_fingerprint(migrations._reference_schema(revision))
+    assert actual == schema_contract.SCHEMA_FINGERPRINTS[revision], f"Schema fingerprint drift for {revision}"
+
+
 @pytest.mark.parametrize("existing", ["missing", "zero-byte", "empty-sqlite"])
 def test_empty_workspace_initializes(launcher, existing):
     if existing != "missing":
@@ -183,7 +189,7 @@ def test_legacy_migration_rolls_back_if_binding_write_fails(launcher, monkeypatc
 
 
 @pytest.mark.parametrize("revision", [LEGACY, HEAD])
-def test_package_and_readiness_never_invoke_migration(launcher, tmp_path, monkeypatch, revision):
+def test_package_never_invokes_migration(launcher, tmp_path, monkeypatch, revision):
     build_workspace(launcher.db, revision)
     launcher.files.mkdir()
     before = launcher.db.read_bytes()
@@ -191,13 +197,36 @@ def test_package_and_readiness_never_invoke_migration(launcher, tmp_path, monkey
     package_error = "OWNER_IMPORT_REQUIRED" if revision == LEGACY else "PACKAGE_IO_ERROR"
     with pytest.raises(ValueError, match=package_error):
         cli.package_command(Namespace(package_action="import", path=str(tmp_path / "absent.zip")))
+    assert launcher.db.read_bytes() == before
+    assert not launcher.backups.exists()
+    for writer in writers:
+        writer.assert_not_called()
 
+
+@pytest.mark.parametrize(("revision", "mutation", "status"), [
+    pytest.param(LEGACY, None, 503, id="legacy"),
+    pytest.param(HEAD, None, 200, id="current"),
+    pytest.param(HEAD, 'ALTER TABLE "user" ADD COLUMN unexpected TEXT', 503, id="schema-drift"),
+    pytest.param(
+        HEAD, 'UPDATE "user" SET workspace_id = \'27a504b2-09ce-4c62-88a6-d32831bfb1fb\'',
+        503, id="binding-mismatch",
+    ),
+])
+def test_readiness_never_invokes_migration(launcher, monkeypatch, revision, mutation, status):
+    build_workspace(launcher.db, revision)
+    launcher.files.mkdir()
+    if mutation:
+        sql(launcher.db, mutation)
+    before = launcher.db.read_bytes()
+    writers = spy_on_migration(monkeypatch)
     application = main.create_app(startup_context={"testing": True, "port": 8000})
     application.state.ready = True
     application.state.binding = Binding(OWNER_ID, WORKSPACE_ID, SCHOOL, False)
     application.state.export_subsystem_degraded = False
     response = TestClient(application, base_url="http://127.0.0.1:8000").get("/health/ready")
-    assert response.status_code == (503 if revision == LEGACY else 200)
+    assert response.status_code == status
+    if status == 503:
+        assert response.json() == {"status": "unavailable"}
     assert launcher.db.read_bytes() == before
     assert not launcher.backups.exists()
     for writer in writers:
@@ -210,10 +239,13 @@ def test_package_and_readiness_never_invoke_migration(launcher, tmp_path, monkey
     "UPDATE alembic_version SET version_num = 'unknown_revision'",
     None,
 ])
-def test_serve_rechecks_inside_lock(launcher, monkeypatch, mutation):
+def test_serve_rechecks_inside_lock(launcher, tmp_path, monkeypatch, mutation):
     # With no mutation, a competing process finishes first start before we lock.
     if mutation:
         build_workspace(launcher.db, HEAD)
+    else:
+        competing_db = tmp_path / "competing.db"
+        build_workspace(competing_db, HEAD)
     lock = cli.workspace_lock
 
     @contextmanager
@@ -221,18 +253,16 @@ def test_serve_rechecks_inside_lock(launcher, monkeypatch, mutation):
         if mutation:
             sql(launcher.db, mutation)
         else:
-            build_workspace(launcher.db, HEAD)
+            competing_db.replace(launcher.db)
         with lock(root):
             yield
 
     monkeypatch.setattr(cli, "workspace_lock", lock_after_change)
-    writers = spy_on_migration(monkeypatch) if mutation else None
+    writers = spy_on_migration(monkeypatch)
     if mutation:
         with pytest.raises(ValueError, match="OWNER_IMPORT_REQUIRED"):
             cli.serve(Namespace(demo=False, port=8000))
         assert not launcher.backups.exists()
-        for writer in writers:
-            writer.assert_not_called()
     else:
         run = uvicorn.Server.run
 
@@ -244,6 +274,8 @@ def test_serve_rechecks_inside_lock(launcher, monkeypatch, mutation):
         monkeypatch.setattr(uvicorn.Server, "run", assert_existing)
         cli.serve(Namespace(demo=False, port=8000))
         assert sql(launcher.db, 'SELECT workspace_id FROM "user"') == [(WORKSPACE_ID,)]
+    for writer in writers:
+        writer.assert_not_called()
 
 
 def test_package_rechecks_current_schema_inside_lock(launcher, tmp_path, monkeypatch):
