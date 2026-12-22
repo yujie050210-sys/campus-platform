@@ -50,7 +50,7 @@ def context_options(
     project_id: int, actor: Owner, db: Database,
     q: str | None = Query(default=None, max_length=160),
     kinds: list[str] | None = Query(default=None, max_length=3),
-    cursor: str | None = Query(default=None, max_length=64),
+    cursor: str | None = Query(default=None, max_length=128),
     limit: int = Query(default=25, ge=1, le=100),
 ):
     service.owned_project(db, actor, project_id)

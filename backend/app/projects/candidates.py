@@ -1,15 +1,18 @@
 """Live authorization and metadata for project source selection."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
+import hmac
+import json
 import re
+import secrets
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from app.auth.service import effective_school_id
 from app.core.clock import clock, iso
 from app.core.errors import invalid
-from app.db.models import Conversation, Document, DocumentVersion, School
+from app.db.models import Conversation, Document, DocumentVersion, Message, School
 from app.knowledge.sources import knowledge_access_reason
 from app.projects.schemas import SOURCE_KINDS
 
@@ -17,6 +20,8 @@ from app.projects.schemas import SOURCE_KINDS
 _PACK_PATH = re.compile(r"packages/([0-9a-f]{32})/[0-9a-f]{32}\.(pdf|docx|md|markdown|txt)")
 _PACK_ID = re.compile(r"[0-9a-f]{32}")
 _ROW_ID = re.compile(r"[1-9][0-9]{0,9}")
+# The local launcher serves one process. Pagination restarts after a process restart.
+_CURSOR_KEY = secrets.token_bytes(32)
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,8 @@ class Candidate:
     source_id: str
     version: str
     title: str
+    scope: str
+    preview: str
 
 
 def ref(item):
@@ -33,6 +40,14 @@ def ref(item):
 
 def _row_ids(values):
     return [int(value) for value in values if _ROW_ID.fullmatch(value) and int(value) < 2**31]
+
+
+def _file_preview(version):
+    publisher = re.sub(r"<[^>]*>", "", version.publisher or "")
+    publisher = "".join(char for char in publisher if (char.isprintable() or char.isspace()) and char not in "<>")
+    publisher = " ".join(publisher.split())
+    label = f"版本 {version.version_no}"
+    return f"{publisher[:120 - len(label) - 3]} · {label}" if publisher else label
 
 
 def _document_candidates(actor, db, kinds, identities, *, lock):
@@ -68,7 +83,8 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
             actor, db, document, version, today=today, school=school,
         ) is None
         if usable and "file" in kinds:
-            yield Candidate("file", str(document.id), str(version.id), document.title)
+            yield Candidate("file", str(document.id), str(version.id), document.title,
+                            document.scope, _file_preview(version))
         if "pack" in kinds and (match := _PACK_PATH.fullmatch(version.file_path)):
             packs[match[1]].append((version.id, document.id, document.title, local_campus and usable))
 
@@ -82,7 +98,7 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
         title = members[0][2]
         if len(documents) > 1:
             title = f"{title}等 {len(documents)} 份资料"
-        yield Candidate("pack", batch, version, title)
+        yield Candidate("pack", batch, version, title, "campus", f"含 {len(documents)} 份资料")
 
 
 def _available(actor, db, project_id, kinds, identities=None, *, lock=False):
@@ -96,10 +112,18 @@ def _available(actor, db, project_id, kinds, identities=None, *, lock=False):
         )
         if identities is not None:
             stmt = stmt.where(Conversation.id.in_(_row_ids(identities["session"])))
-        if lock:
-            stmt = stmt.with_for_update(read=True)
-        for session in db.scalars(stmt.execution_options(populate_existing=True)):
-            yield Candidate("session", str(session.id), iso(session.last_message_at), session.title)
+            if lock:
+                stmt = stmt.with_for_update(read=True)
+            for session in db.scalars(stmt.execution_options(populate_existing=True)):
+                yield Candidate("session", str(session.id), iso(session.last_message_at), session.title, "project", "")
+            return
+        count = select(func.count(Message.id)).where(
+            Message.conversation_id == Conversation.id,
+            Message.role.in_(("user", "assistant")), Message.reason_code != "rag_pending",
+        ).scalar_subquery()
+        for session, messages in db.execute(stmt.add_columns(count).execution_options(populate_existing=True)):
+            yield Candidate("session", str(session.id), iso(session.last_message_at), session.title,
+                            "project", f"{messages} 条消息")
 
 
 def for_intents(actor, db, project_id, items, *, lock=False):
@@ -109,22 +133,33 @@ def for_intents(actor, db, project_id, items, *, lock=False):
     return {ref(option) for option in _available(actor, db, project_id, identities, identities, lock=lock)}
 
 
+def _cursor_token(position, binding):
+    payload = json.dumps([position, binding], ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    signature = hmac.digest(_CURSOR_KEY, payload, "sha256").hex()
+    return f"{position}.{signature}"
+
+
 def context_options(actor, db, project_id, *, q, kinds, cursor, limit):
+    """Page authorized matches by lexical (kind, source_id) order."""
     kinds = set(SOURCE_KINDS) if kinds is None else {part.strip() for value in kinds for part in value.split(",")}
     if not kinds <= set(SOURCE_KINDS):
         raise invalid("未知的项目来源类型")
+    needle = (q or "").strip().casefold()
+    binding = (actor.user_id, actor.workspace_id, actor.generation, project_id, sorted(kinds), needle)
     after = ()
-    if cursor:
-        kind, sep, ident = cursor.partition(":")
-        if not sep or kind not in SOURCE_KINDS or not (_PACK_ID if kind == "pack" else _ROW_ID).fullmatch(ident):
+    if cursor is not None:
+        position = cursor.partition(".")[0]
+        kind, sep, ident = position.partition(":")
+        if (not sep or kind not in kinds or not (_PACK_ID if kind == "pack" else _ROW_ID).fullmatch(ident)
+                or not cursor.isascii() or not hmac.compare_digest(cursor, _cursor_token(position, binding))):
             raise invalid("来源分页游标无效")
         after = (kind, ident)
-    needle = (q or "").strip().casefold()
     latest = {}
     for option in _available(actor, db, project_id, kinds):
         # The file query orders eligible versions newest first per document.
         latest.setdefault((option.kind, option.source_id), option)
     page = [key for key in sorted(latest) if key > after and needle in latest[key].title.casefold()][:limit + 1]
-    items = [{"kind": item.kind, "source_id": item.source_id, "version": item.version, "title": item.title}
-             for item in (latest[key] for key in page[:limit])]
-    return {"items": items, "next_cursor": ":".join(page[limit - 1]) if len(page) > limit else None}
+    return {
+        "items": [asdict(latest[key]) for key in page[:limit]],
+        "next_cursor": _cursor_token(":".join(page[limit - 1]), binding) if len(page) > limit else None,
+    }

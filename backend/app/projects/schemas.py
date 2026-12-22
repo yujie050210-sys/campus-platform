@@ -30,8 +30,8 @@ class SourceIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: SourceKind
-    source_id: str
-    version: str
+    source_id: str = Field(max_length=64)
+    version: str = Field(max_length=96)
     mode: Literal["default", "fixed"] = "default"
 
 

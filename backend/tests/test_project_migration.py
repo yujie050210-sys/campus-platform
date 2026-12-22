@@ -113,3 +113,44 @@ def test_admission_rejects_drift_in_context_check_literal(old_db):
         conn.exec_driver_sql("PRAGMA writable_schema=OFF")
     with pytest.raises(m.SchemaMismatchError, match="ck_conversation_context_mode drift"):
         m.ensure_current(conn)
+
+
+def test_0015_upgraded_conversation_is_available_at_legacy_api(old_db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app import main
+    from app.core import database_lifecycle, db
+    from tests.conftest import owner_session
+
+    with old_db.begin():
+        old_db.exec_driver_sql('DELETE FROM "user" WHERE id=19')
+        old_db.exec_driver_sql("""
+            UPDATE "user" SET username='local-owner', school_id=3442,
+                workspace_id='f93804d6-a212-4cca-acd0-5e6ce9cd340b'
+            WHERE id=4
+        """)
+    engine = old_db.engine
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(main, "SessionLocal", sessions)
+    monkeypatch.setattr(db, "SessionLocal", sessions)
+    monkeypatch.setattr(main, "init_db", lambda: database_lifecycle.initialize_database(engine))
+    app = main.create_app(startup_context={"testing": True, "port": 8000, "demo": False, "allow_create": False})
+    origin = "http://127.0.0.1:8000"
+    with TestClient(app, base_url=origin, headers={"Origin": origin}) as client:
+        owner_session(client)
+        project, = client.get("/api/v1/projects").json()["items"]
+        assert project["is_default"]
+        response = client.get("/api/v1/conversations")
+        assert response.status_code == 200, response.text
+        conversation, = response.json()["items"]
+        assert conversation == {
+            "id": 17, "scope": "study", "title": "旧学习会话",
+            "project_id": project["id"], "context_mode": "legacy",
+            "created_at": "2026-11-01T00:00:00Z", "last_message_at": "2026-11-05T00:00:00Z",
+            "message_count": None,
+        }
+        detail = client.get("/api/v1/conversations/17")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["conversation"] == conversation
+        assert detail.json()["messages"][0]["content"] == "旧消息"

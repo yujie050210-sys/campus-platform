@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, audit
+from app.conversations.snapshots import require_legacy_context
 from app.core.clock import clock, iso
 from app.core.config import settings
 from app.core.errors import conflict, invalid, not_found
@@ -151,7 +152,11 @@ def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | No
     if not text:
         raise invalid("请输入你的学习需求")
 
-    # 幂等判定先于业务上下文校验（B03-02 冻结 §2.2：幂等键是请求级契约）：
+    conversation = _visible_conversation(actor, db, conversation_id) if conversation_id is not None else None
+    if conversation is not None:
+        require_legacy_context(conversation)
+
+    # 保留 B03-02 §2.2 的顺序，幂等键判定先于来源不可访问的 404。
     # 已有同 key 记录时先按指纹/状态裁决（指纹不符 → 409 MUTATION_KEY_CONFLICT；
     # status != active（含隐私清理后 invalidated）→ 409 MUTATION_KEY_INVALID），
     # 不能被来源会话的 404 掩盖。未命中不写任何行（澄清要求零写入）。
@@ -162,10 +167,8 @@ def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | No
             if cached:
                 return cached
 
-    if conversation_id is not None:
-        conversation = db.get(Conversation, conversation_id)
-        if conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None:
-            raise not_found("会话不存在或已不可访问")
+    if conversation_id is not None and conversation is None:
+        raise not_found("会话不存在或已不可访问")
 
     today = clock.local_date()
     summary = study_summary(actor, db, today - timedelta(days=6), today)
@@ -336,23 +339,29 @@ def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | No
     return result
 
 
-def _ensure_action_context(actor: Actor, db: Session, action: AgentAction) -> None:
-    """来源会话必须可访问（B06-01 §2.3）。
+def _visible_conversation(actor: Actor, db: Session, conversation_id: int) -> Conversation | None:
+    if not 0 < conversation_id < 2**63:
+        return None
+    return db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == actor.user_id,
+            Conversation.deleted_at.is_(None),
+        ).execution_options(populate_existing=True)
+    )
 
-    action → run → conversation_id 非空时，来源会话必须属于本人且未清理；已删 /
-    不存在 / 非本人统一返回同一 409，不泄露存在性差异。此检查放在任何业务写入
-    之前，失败由路由回滚，action 保持 pending。conversation_id 为 None 时保持
-    原有行为。
-    """
+
+def _ensure_action_context(actor: Actor, db: Session, action: AgentAction, *, replaying=False) -> None:
+    """Check the legacy mode of any visible source before executing or replaying an action."""
     if action.run_id is None:
         return
-    run = db.get(AgentRun, action.run_id)
-    if run is None:
-        raise conflict("来源会话已清理，该操作已失效", "ACTION_CONTEXT_UNAVAILABLE")
-    if run.conversation_id is None:
+    run = db.get(AgentRun, action.run_id, populate_existing=True)
+    if run is not None and run.conversation_id is None:
         return
-    conversation = db.get(Conversation, run.conversation_id)
-    if conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None:
+    conversation = _visible_conversation(actor, db, run.conversation_id) if run is not None else None
+    if conversation is not None:
+        require_legacy_context(conversation)
+    elif not replaying:
         raise conflict("来源会话已清理，该操作已失效", "ACTION_CONTEXT_UNAVAILABLE")
 
 
@@ -399,6 +408,9 @@ def confirm_action(actor: Actor, db: Session, action_id: int, preview_hash: str,
         current = _judge_existing(record, _fingerprint(payload_key, target))
         if not isinstance(current.result, dict) or current.result.get("scrubbed"):
             raise conflict("幂等结果已清理，请重新发起", "MUTATION_KEY_INVALID")
+        action = db.get(AgentAction, action_id, populate_existing=True)
+        if action is not None and action.user_id == actor.user_id:
+            _ensure_action_context(actor, db, action, replaying=True)
         return current.result
 
     action = db.get(AgentAction, action_id, populate_existing=True)

@@ -131,6 +131,7 @@ def _sources_view(project, items):
 
 
 def get_sources(actor, db, project_id):
+    """Return saved intents, silently omitting sources whose access or version is no longer valid."""
     # Read the revision and its intents in the same statement snapshot.
     rows = db.execute(
         select(Project, ProjectSource).outerjoin(ProjectSource)

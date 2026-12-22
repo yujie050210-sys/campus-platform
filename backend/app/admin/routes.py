@@ -548,7 +548,8 @@ def list_conversations(
     db: Session = Depends(get_db),
 ):
     stmt = select(Conversation).join(User, User.id == Conversation.user_id).where(
-        Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
+        Conversation.scope == "campus", Conversation.context_mode == "legacy",
+        Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
         func.coalesce(User.school_id, 3442) == effective_school_id(actor),
     )
     if q:
@@ -590,7 +591,8 @@ def list_conversations(
 @router.get("/messages/{conversation_id}")
 def get_conversation(conversation_id: int, actor: Actor = Depends(_admin), db: Session = Depends(get_db)):
     conversation = db.scalar(select(Conversation).join(User, User.id == Conversation.user_id).where(
-        Conversation.id == conversation_id, Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
+        Conversation.id == conversation_id, Conversation.scope == "campus", Conversation.context_mode == "legacy",
+        Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
         func.coalesce(User.school_id, 3442) == effective_school_id(actor),
     ))
     if conversation is None:
