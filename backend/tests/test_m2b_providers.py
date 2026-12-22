@@ -14,7 +14,7 @@ from tests.test_m2b_retrieval import corpus
 
 @contextmanager
 def stub():
-    state={"status":200,"delay":0,"calls":[],"stream":False}
+    state={"status":200,"delay":0,"calls":[],"stream":False,"stream_done_at":None}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def do_POST(self):
@@ -28,8 +28,9 @@ def stub():
             try:
                 if state["stream"]:
                     for token in ["必须","登记"," [1]"]:
-                        time.sleep(.05)
+                        time.sleep(.15)
                         self.wfile.write(('data: '+json.dumps({"choices":[{"delta":{"content":token}}]})+'\n\n').encode());self.wfile.flush()
+                    state["stream_done_at"]=time.monotonic()
                     self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
                 elif self.path.endswith("embeddings"):
                     self.wfile.write(json.dumps({"data":[{"index":i,"embedding":[1.]+[0.]*255} for i in range(len(body["input"]))]}).encode())
@@ -66,9 +67,12 @@ def test_embedding_http_and_real_sse_parser():
         assert len(provider.embed(["中文"])[0])==256
         state["stream"]=True
         llm=OpenAICompatibleLLMProvider(url,"","stub",2)
-        tick=time.monotonic();stream=llm.generate_stream("system","question")
-        assert next(stream)=="必须" and time.monotonic()-tick<.14
+        stream=llm.generate_stream("system","question")
+        first=next(stream);first_at=time.monotonic()
+        assert first=="必须"
         assert "".join(stream)=="登记 [1]"
+        # 流式：首块须早于服务端写完全部三块到达。用两个时刻的相对先后代替固定 0.14s 阈值，避免慢 runner 抖动。
+        assert first_at<state["stream_done_at"]
         assert state["calls"][-1]["stream"] is True
 
 
