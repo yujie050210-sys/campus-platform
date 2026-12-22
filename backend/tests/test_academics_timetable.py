@@ -50,22 +50,23 @@ MIGRATION_SHA256 = {
     '0008_track_targets.py': 'b3acb9e52fc3ac9d17ff2cf6e69a92361dcd103455311d40420a0685bec0921a',
     '0009_m1_foundation.py': '2226a129bca071395dbdca4dd67c0df545e15ffebe0b109ccbc8b8f75bdcec07',
     '0015_remove_community.py': 'f83f091a809ee540d8325f43a76d9b65172528402ee7594b09319b339f85b157',
+    '0016_project.py': 'ca434019db3a3a174aebe45e404a3b0b96191325213e7ef0bea74b67d0eb692a',
 }
 EXISTING_TEST_SHA256 = {
     'test_academic_import.py': 'bb099ad3bccb806ab9f041cdbcd21f25fd360231b38bf0326e4afbe35ce32ddc',
-    'test_academic_migrations.py': 'f62cf3aca7b4105829c449f6cd68089020b41cbce6d4933c9fca4120c2d62a78',
+    'test_academic_migrations.py': 'fc2d92a9c0abd77ce53444763ae38edcf61a5b0dacfae015657a50aa051d2e65',
     'test_agent_confirm.py': 'e6e55b69e57da612b94e18fd1758008acfc95bc2a704f09146b4f530a8cf019f',
     'test_system_session.py': 'b502544051106a2720f8b4b3c2c6a2c318bfbe0fdf772ce5e12e122b280434d1',
-    'test_database_lifecycle.py': '68f7ae6a3861c36f3708ee7aa028cbda955750018c7e464b10214b4aa075c0f7',
+    'test_database_lifecycle.py': 'eee6cedad0dc9a0c47f93d4893080e33c8205c3d39db992b4eab21164347e871',
     'test_focus_statistics.py': '75c058a25db2e3f33927f18b6e891befd8e85116caacc738b26ac320cb309f28',
     'test_privacy_academics.py': '579ed9fdb837388edf9f4124403311714cd72594ee048366c1d415ae30945ae1',
     'test_privacy_boundaries.py': 'c6c4c3013558493ef934c09c293f965cf1f41015f7e4bd62a9d02cef3cbd5a00',
-    'test_privacy_invalidation.py': '7917cb828104b3e50a794003f051dfb4806cbb3597fca7cfff3d1fbc6d447022',
-    'test_schema_migrations.py': 'd07ce929c9e36c5f168403ac957f6440594a77e1005b7dbcc9c0e7b21c5b315c',
-    'test_task_mutations.py': 'ded4ae9cdbb21f3c80d7dbf00ef904b8012f824e881cd35226722beb76890747',
+    'test_privacy_invalidation.py': '8033b8d35df3ecc9d5488e4be6fd992caad34e27af19091ee3181c470d533ce9',
+    'test_schema_migrations.py': '240616d8c83cedce89541c4a218846b30e65d9a75c9eb8fdbe9300db4580d854',
+    'test_task_mutations.py': '2d47568b2a322760a0eb66c729838e304bb85ac14ca8ebf98bd306a0f719735a',
     'test_test_isolation.py': '37a5f97337a24464d76d95502dd6b78ee118195b6f39eb9a7a4c6f8dcee601e3',
     'test_transaction_boundaries.py': 'f98fabd478f29175bfa6ca74114594cc18622aba93d3a6a6814c800cd2e3facc',
-    'test_transaction_migrations.py': '9ec5bb9121e1454baa9e74be216ad052b81150f3b4a0d43ff7dfda85bc722ffd',
+    'test_transaction_migrations.py': 'b52464dccc1cfa87fd3aa7682f8a3ddbae0285b49158e631f879d64e22d4f8d0',
     'test_upload_content_guard.py': '6284b7dff742fd59da90a20253a95ca2558dc2c8751f31c375d3db64a754ca4f',
     'test_upload_guard.py': '4d5bb9ce6e1f9bbf90ec3952a74dc3676e3a698344a92502f9ce86b85cda5f5a',
     'test_local_workspace.py': '7c6be1ca8901dbabc60c06957bbf8d37119583170802867eabb04e9500f2ca51',
@@ -321,16 +322,16 @@ def test_c10_http_grid_preview_commit_partial_superseded_and_privacy_clear(clien
     assert db_session.scalars(select(CourseMeeting).where(CourseMeeting.user_id == user.id)).all() == []
 
 
-def test_c13_migration_bytes_head_and_31_business_tables_remain_unchanged():
+def test_c13_migration_bytes_head_and_47_business_tables():
     migration_root = PROJECT_ROOT / "backend" / "migrations"
     versions = migration_root / "versions"
     assert {p.name for p in versions.glob("*.py")} == set(MIGRATION_SHA256)
     for filename, expected in MIGRATION_SHA256.items():
         assert hashlib.sha256((versions / filename).read_bytes()).hexdigest() == expected
-    assert ScriptDirectory(str(migration_root)).get_heads() == ["0015_remove_community"]
-    assert len(Base.metadata.tables) == 45
+    assert ScriptDirectory(str(migration_root)).get_heads() == ["0016_project"]
+    assert len(Base.metadata.tables) == 47
     business_tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
-    assert len(business_tables) == 45
+    assert len(business_tables) == 47
     assert business_tables == set(Base.metadata.tables)
 
 

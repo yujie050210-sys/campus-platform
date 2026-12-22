@@ -25,7 +25,7 @@ DEPARTMENT = "合成规则学院"
 GRADE = "2022级"
 TERM = "2025-2026-1"
 PREVIOUS_REVISION = "0006_academic_source_provenance"
-HEAD_REVISION = "0015_remove_community"
+HEAD_REVISION = "0016_project"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 OLD_MIGRATION_SHA256 = {
     "0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
@@ -82,7 +82,7 @@ def test_c1_head_chain_and_six_old_migration_scripts_are_byte_identical():
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == "0014_m4b_community"
+    assert scripts.get_revision(HEAD_REVISION).down_revision == "0015_remove_community"
     for name, expected in OLD_MIGRATION_SHA256.items():
         actual = hashlib.sha256((MIGRATIONS_DIR / "versions" / name).read_bytes()).hexdigest()
         assert actual == expected, name
@@ -101,14 +101,14 @@ def test_c1_ensure_current_upgrades_real_0006_and_downgrade_restores_exact_schem
     try:
         with engine.connect() as connection:
             result = ensure_current(connection)
-        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
+        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 47)
     finally:
         engine.dispose()
 
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == (HEAD_REVISION,)
-        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
-        touched = {"chat_report", "chat_restriction","chat_message", "room_event", "chat_message", "room_event", "academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "user", "document", "chat_room", "academic_term_calendar", "academic_bell_schedule", "study_plan", "study_task", "focus_session", "daily_checkin", "message", "document_section", "document_cross_ref", "document_version", "document_chunk", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }
+        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', 'project', 'project_source', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
+        touched = {"chat_report", "chat_restriction","chat_message", "room_event", "chat_message", "room_event", "academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "user", "document", "chat_room", "academic_term_calendar", "academic_bell_schedule", "study_plan", "study_task", "focus_session", "daily_checkin", "message", "conversation", "document_section", "document_cross_ref", "document_version", "document_chunk", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', 'project', 'project_source', }
         assert [entry for entry in _schema(raw) if entry[2] not in touched] == [entry for entry in old_schema if entry[2] not in touched]
         assert raw.execute("SELECT COUNT(*) FROM academic_graduation_rule").fetchone() == (0,)
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == []

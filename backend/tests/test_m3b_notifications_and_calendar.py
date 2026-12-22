@@ -517,7 +517,7 @@ def test_0011_predecessor_admission_checks_schema_before_upgrade(tmp_path, drift
                 assert "user_notification" not in sa.inspect(conn).get_table_names()
             else:
                 result = migrations.ensure_current(conn)
-                assert (result.action, result.revision, result.tables) == ("upgraded", "0015_remove_community", 45)
+                assert (result.action, result.revision, result.tables) == ("upgraded", "0016_project", 47)
                 assert migrations.ensure_current(conn).action == "unchanged"
     finally:
         engine.dispose()

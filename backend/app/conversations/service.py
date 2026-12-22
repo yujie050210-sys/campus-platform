@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, effective_school_id
-from app.core import db_locks
+from app.core import db_locks, idempotency
 from app.core.clock import clock, iso
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
@@ -35,6 +35,7 @@ from app.rag import retrieval
 from app.rag.answering import MockLLMProvider, OpenAICompatibleLLMProvider, build_answer, validate_citations
 from app.rag.answering import build_prompts, result_from_text, get_llm
 from app.rag import tickets
+from app.projects import service as projects
 from app.conversations import snapshots as inputs
 
 SCOPES = {"campus", "personal", "study"}
@@ -75,6 +76,8 @@ def conversation_view(item: Conversation, message_count: int | None = None) -> d
     return {
         "id": item.id,
         "scope": item.scope,
+        "project_id": item.project_id,
+        "context_mode": item.context_mode,
         "title": item.title,
         "created_at": iso(item.created_at),
         "last_message_at": iso(item.last_message_at),
@@ -147,27 +150,52 @@ def message_view(db: Session, message: Message, actor: Actor | None = None) -> d
     }
 
 
-def list_conversations(actor: Actor, db: Session, scope: str | None = None) -> list[dict]:
+def list_conversations(actor: Actor, db: Session, scope: str | None = None, *, project_id: int | None = None) -> list[dict]:
     stmt = select(Conversation).where(
         Conversation.user_id == actor.user_id, Conversation.deleted_at.is_(None)
     )
+    if project_id is None:
+        stmt = stmt.where(Conversation.context_mode == "legacy")
+    else:
+        projects.owned_project(db, actor, project_id)
+        stmt = stmt.where(Conversation.project_id == project_id)
     if scope:
         stmt = stmt.where(Conversation.scope == scope)
     items = db.scalars(stmt.order_by(Conversation.last_message_at.desc())).all()
     return [conversation_view(i) for i in items]
 
 
-def create_conversation(actor: Actor, db: Session, scope: str, title: str | None) -> dict:
+def create_conversation(
+    actor: Actor, db: Session, scope: str, title: str | None, *,
+    project_id: int | None = None, context_mode: str = "legacy", key: str | None = None,
+) -> dict:
     if scope not in SCOPES:
         raise invalid("未知的会话范围")
-    conversation = Conversation(user_id=actor.user_id, scope=scope, title=(title or "新会话")[:160])
-    db.add(conversation)
-    db.commit()
-    return conversation_view(conversation, 0)
+    if context_mode not in ("legacy", "per_turn") or (project_id is not None) != (context_mode == "per_turn"):
+        raise invalid("显式项目与 per_turn 模式必须同时提供")
+    title = (title or "新会话")[:160]
+    action = "conversation.create"
+    data = {"scope": scope, "title": title, "context_mode": context_mode}
+    with projects.write_transaction(db, actor):
+        project = (projects.owned_project(db, actor, project_id, lock=True) if project_id is not None
+                   else projects.default_project(db, actor))
+        target = f"project:{project.id}"
+        claim = idempotency.claim(db, key, actor.user_id, action, data, target=target)
+        if claim.result is not None:
+            _owned(actor, db, claim.result["id"], project.id)
+            return claim.result
+        conversation = Conversation(
+            user_id=actor.user_id, scope=scope, title=title, project_id=project.id, context_mode=context_mode,
+        )
+        db.add(conversation)
+        db.flush()
+        result = conversation_view(conversation, 0)
+        idempotency.finish(db, key, actor.user_id, action, data, result, target=target)
+        return result
 
 
-def get_conversation(actor: Actor, db: Session, conversation_id: int) -> dict:
-    conversation = _owned(actor, db, conversation_id)
+def get_conversation(actor: Actor, db: Session, conversation_id: int, *, project_id: int | None = None) -> dict:
+    conversation = _owned(actor, db, conversation_id, project_id)
     messages = db.scalars(
         select(Message).where(Message.conversation_id == conversation.id, Message.role.in_(("user", "assistant")),
                               Message.reason_code != "rag_pending").order_by(Message.id)
@@ -188,8 +216,10 @@ def get_conversation(actor: Actor, db: Session, conversation_id: int) -> dict:
     return {"conversation": conversation_view(conversation), "messages": [message_view(db, m, actor=actor) for m in messages], "snapshot": snapshot}
 
 
-def rename_conversation(actor: Actor, db: Session, conversation_id: int, title: str) -> dict:
-    conversation = _owned(actor, db, conversation_id)
+def rename_conversation(
+    actor: Actor, db: Session, conversation_id: int, title: str, *, project_id: int | None = None,
+) -> dict:
+    conversation = _owned(actor, db, conversation_id, project_id)
     if not title.strip():
         raise invalid("标题不能为空")
     conversation.title = title.strip()[:160]
@@ -197,8 +227,8 @@ def rename_conversation(actor: Actor, db: Session, conversation_id: int, title: 
     return conversation_view(conversation)
 
 
-def delete_conversation(actor: Actor, db: Session, conversation_id: int) -> dict:
-    conversation = _owned(actor, db, conversation_id)
+def delete_conversation(actor: Actor, db: Session, conversation_id: int, *, project_id: int | None = None) -> dict:
+    conversation = _owned(actor, db, conversation_id, project_id)
     conversation.deleted_at = clock.now().replace(tzinfo=None)
     db.commit()
     return {"ok": True}
@@ -207,7 +237,7 @@ def delete_conversation(actor: Actor, db: Session, conversation_id: int) -> dict
 def send_message(
     actor: Actor, db: Session, conversation_id: int, content: str, client_request_id: str
 ) -> dict:
-    conversation = _owned(actor, db, conversation_id)
+    conversation = require_legacy_conversation(actor, db, conversation_id)
     text = (content or "").strip()
     if not text:
         raise invalid("请输入问题")
@@ -268,7 +298,7 @@ def send_message(
 
 
 def cancel_message(actor: Actor, db: Session, conversation_id: int, request_id: str) -> dict:
-    conversation = _owned(actor, db, conversation_id)
+    conversation = require_legacy_conversation(actor, db, conversation_id)
     if not isinstance(request_id, str) or not 4 <= len(request_id) <= 64:
         raise invalid("request_id 长度必须为 4–64")
     scope = conversation.scope
@@ -486,7 +516,7 @@ def _request_assistant(db, conversation_id, request_id):
 
 
 def _split_owned(actor, db, conversation_id):
-    conversation = _owned(actor, db, conversation_id)
+    conversation = require_legacy_conversation(actor, db, conversation_id)
     if conversation.scope != "campus":
         raise AppError("SPLIT_PROTOCOL_SCOPE_FORBIDDEN", "该范围不允许分体协议", 403)
     mode = db.scalar(select(UserLlmSetting).where(UserLlmSetting.user_id == actor.user_id))
@@ -721,7 +751,7 @@ def _sse(name, payload):
 
 
 def stream_message(actor, db, conversation_id, content, client_request_id):
-    conversation = _owned(actor, db, conversation_id)
+    conversation = require_legacy_conversation(actor, db, conversation_id)
     scope = conversation.scope
     db.rollback()
     def events():
@@ -856,8 +886,22 @@ def submit_feedback(
     return {"ok": True, "feedback": {"id": record.id, "rating": record.rating, "status": record.status}}
 
 
-def _owned(actor: Actor, db: Session, conversation_id: int) -> Conversation:
-    conversation = db.get(Conversation, conversation_id, populate_existing=True)
-    if conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None:
+def _owned(
+    actor: Actor, db: Session, conversation_id: int, project_id: int | None = None, *, legacy_entry: bool = False,
+) -> Conversation:
+    conversation = db.get(Conversation, conversation_id, populate_existing=True) if 0 < conversation_id < 2**31 else None
+    if (conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None
+            or project_id is not None and conversation.project_id != project_id
+            or conversation.context_mode == "per_turn" and project_id is None and not legacy_entry):
         raise not_found("会话不存在或已不可访问")
+    if project_id is not None:
+        projects.owned_project(db, actor, project_id)
+    return conversation
+
+
+def require_legacy_conversation(
+    actor: Actor, db: Session, conversation_id: int, project_id: int | None = None,
+) -> Conversation:
+    conversation = _owned(actor, db, conversation_id, project_id, legacy_entry=True)
+    inputs.require_legacy_context(conversation)
     return conversation

@@ -10,15 +10,15 @@ from alembic.script import ScriptDirectory
 from app.core import migrations as m
 
 
-def test_empty_database_has_single_head_and_exactly_48_tables(tmp_path):
+def test_empty_database_has_single_head_and_exactly_47_tables(tmp_path):
     engine = sa.create_engine("sqlite:///" + (tmp_path / "empty.db").as_posix())
     try:
         with engine.connect() as conn:
             result = m.ensure_current(conn)
-            assert (result.revision, result.tables) == ("0015_remove_community", 45)
+            assert (result.revision, result.tables) == ("0016_project", 47)
             assert m.ensure_current(conn).action == "unchanged"
-            assert len(set(sa.inspect(conn).get_table_names()) - {"alembic_version"}) == 45
-        assert ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations")).get_heads() == [m.REV_0015]
+            assert len(set(sa.inspect(conn).get_table_names()) - {"alembic_version"}) == 47
+        assert ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations")).get_heads() == [m.REV_0016]
     finally:
         engine.dispose()
 
@@ -42,7 +42,7 @@ def test_exact_0012_upgrade_preserves_data_or_rejects_drift_without_writes(tmp_p
                 assert conn.scalar(sa.text("SELECT version_num FROM alembic_version")) == m.REV_0012
                 assert "personal_wiki_page" not in sa.inspect(conn).get_table_names()
             else:
-                assert m.ensure_current(conn).tables == 45
+                assert m.ensure_current(conn).tables == 47
                 assert conn.scalar(sa.text("SELECT username FROM user WHERE id=1")) == "synthetic"
     finally:
         engine.dispose()

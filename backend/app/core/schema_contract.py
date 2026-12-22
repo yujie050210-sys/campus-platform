@@ -25,11 +25,14 @@ APPROVED_REVISIONS = (
     "0013_m3d_personal_wiki",
     "0014_m4b_community",
     "0015_remove_community",
+    "0016_project",
 )
 HEAD_REVISION = APPROVED_REVISIONS[-1]
-HEAD_TABLE_COUNT = 45
+HEAD_TABLE_COUNT = 47
+WORKSPACE_BINDING_REVISION = "0015_remove_community"
 # 0009 introduced school ownership. Revisions before 0015 have no workspace
 # UUID, generation or demo flag, so only personal copies can be activated.
+UNBOUND_OWNER_REVISIONS = APPROVED_REVISIONS[:APPROVED_REVISIONS.index(WORKSPACE_BINDING_REVISION)]
 SERVE_UPGRADE_REVISIONS = APPROVED_REVISIONS[APPROVED_REVISIONS.index("0009_m1_foundation"):-1]
 
 # Normalized reflections of the frozen migrations. Admission reads these
@@ -42,6 +45,7 @@ SCHEMA_FINGERPRINTS = {
     "0013_m3d_personal_wiki": "9b4f64b489eaaa66c32e790e7929e586990cf743ecf462f09216a2a07f0e62f5",
     "0014_m4b_community": "268135ea6344ebbad93f6143936500d27dc42afbec7d5b572c08e737f8fcee2d",
     "0015_remove_community": "b8f6d79c9ac2e4c62de77fe4024e8c5347df9612a0351da571b5a950da94ec20",
+    "0016_project": "e81df1291688a6f82d6127b1d2938e495d1720b63b485f74fe52edb885f08668",
 }
 
 
@@ -136,7 +140,7 @@ def admit_serve(connection: sa.Connection, *, demo: bool, school_id: int) -> Ser
     schema = inspect_schema(connection, SERVE_POLICY)
     owner = None
     if schema.action != "created":
-        owner = _read_owner(connection, demo=demo, school_id=school_id, legacy=schema.action == "upgraded")
+        owner = _read_owner(connection, demo=demo, school_id=school_id, legacy=schema.revision in UNBOUND_OWNER_REVISIONS)
     return ServeAdmission(schema, owner, demo, school_id)
 
 

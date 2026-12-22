@@ -1,0 +1,130 @@
+"""Live authorization and metadata for project source selection."""
+from collections import defaultdict
+from dataclasses import dataclass
+import hashlib
+import re
+
+from sqlalchemy import and_, or_, select
+
+from app.auth.service import effective_school_id
+from app.core.clock import clock, iso
+from app.core.errors import invalid
+from app.db.models import Conversation, Document, DocumentVersion, School
+from app.knowledge.sources import knowledge_access_reason
+from app.projects.schemas import SOURCE_KINDS
+
+# Existing package imports persist batch membership in managed original keys.
+_PACK_PATH = re.compile(r"packages/([0-9a-f]{32})/[0-9a-f]{32}\.(pdf|docx|md|markdown|txt)")
+_PACK_ID = re.compile(r"[0-9a-f]{32}")
+_ROW_ID = re.compile(r"[1-9][0-9]{0,9}")
+
+
+@dataclass(frozen=True)
+class Candidate:
+    kind: str
+    source_id: str
+    version: str
+    title: str
+
+
+def ref(item):
+    return item.kind, item.source_id, item.version
+
+
+def _row_ids(values):
+    return [int(value) for value in values if _ROW_ID.fullmatch(value) and int(value) < 2**31]
+
+
+def _document_candidates(actor, db, kinds, identities, *, lock):
+    school_id = effective_school_id(actor)
+    personal = and_(Document.scope == "personal", Document.owner_id == actor.user_id)
+    campus = and_(Document.scope == "campus", Document.school_id == school_id)
+    branches = []
+    if "file" in kinds:
+        branch = or_(personal, campus)
+        if identities is not None:
+            branch = and_(branch, Document.id.in_(_row_ids(identities["file"])))
+        branches.append(branch)
+    if "pack" in kinds:
+        if identities is None:
+            branches.append(DocumentVersion.file_path.startswith("packages/"))
+        else:
+            branches.extend(DocumentVersion.file_path.startswith(f"packages/{batch}/")
+                            for batch in identities["pack"] if _PACK_ID.fullmatch(batch))
+    if not branches:
+        return
+    school = db.get(School, school_id, populate_existing=True, with_for_update={"read": True} if lock else None)
+    today = clock.local_date()
+    stmt = (select(Document, DocumentVersion)
+            .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+            .where(or_(*branches)).order_by(Document.id, DocumentVersion.version_no.desc()))
+    if lock:
+        stmt = stmt.with_for_update(read=True)
+    packs = defaultdict(list)
+    for document, version in db.execute(stmt.execution_options(populate_existing=True)):
+        local_campus = document.scope == "campus" and document.school_id == school_id
+        owned_file = document.scope == "personal" and document.owner_id == actor.user_id
+        usable = (local_campus or owned_file) and knowledge_access_reason(
+            actor, db, document, version, today=today, school=school,
+        ) is None
+        if usable and "file" in kinds:
+            yield Candidate("file", str(document.id), str(version.id), document.title)
+        if "pack" in kinds and (match := _PACK_PATH.fullmatch(version.file_path)):
+            packs[match[1]].append((version.id, document.id, document.title, local_campus and usable))
+
+    # A pack selects a whole batch, so a single revoked member hides the pack.
+    for batch, members in packs.items():
+        if not all(member[3] for member in members):
+            continue
+        versions = ",".join(str(ident) for ident in sorted(member[0] for member in members))
+        version = hashlib.sha256(versions.encode("ascii")).hexdigest()
+        documents = {member[1] for member in members}
+        title = members[0][2]
+        if len(documents) > 1:
+            title = f"{title}等 {len(documents)} 份资料"
+        yield Candidate("pack", batch, version, title)
+
+
+def _available(actor, db, project_id, kinds, identities=None, *, lock=False):
+    if "file" in kinds or "pack" in kinds:
+        yield from _document_candidates(actor, db, kinds, identities, lock=lock)
+    if "session" in kinds:
+        stmt = select(Conversation).where(
+            Conversation.user_id == actor.user_id,
+            Conversation.project_id == project_id,
+            Conversation.deleted_at.is_(None),
+        )
+        if identities is not None:
+            stmt = stmt.where(Conversation.id.in_(_row_ids(identities["session"])))
+        if lock:
+            stmt = stmt.with_for_update(read=True)
+        for session in db.scalars(stmt.execution_options(populate_existing=True)):
+            yield Candidate("session", str(session.id), iso(session.last_message_at), session.title)
+
+
+def for_intents(actor, db, project_id, items, *, lock=False):
+    identities = defaultdict(set)
+    for item in items:
+        identities[item.kind].add(item.source_id)
+    return {ref(option) for option in _available(actor, db, project_id, identities, identities, lock=lock)}
+
+
+def context_options(actor, db, project_id, *, q, kinds, cursor, limit):
+    kinds = set(SOURCE_KINDS) if kinds is None else {part.strip() for value in kinds for part in value.split(",")}
+    if not kinds <= set(SOURCE_KINDS):
+        raise invalid("未知的项目来源类型")
+    after = ()
+    if cursor:
+        kind, sep, ident = cursor.partition(":")
+        if not sep or kind not in SOURCE_KINDS or not (_PACK_ID if kind == "pack" else _ROW_ID).fullmatch(ident):
+            raise invalid("来源分页游标无效")
+        after = (kind, ident)
+    needle = (q or "").strip().casefold()
+    latest = {}
+    for option in _available(actor, db, project_id, kinds):
+        # The file query orders eligible versions newest first per document.
+        latest.setdefault((option.kind, option.source_id), option)
+    page = [key for key in sorted(latest) if key > after and needle in latest[key].title.casefold()][:limit + 1]
+    items = [{"kind": item.kind, "source_id": item.source_id, "version": item.version, "title": item.title}
+             for item in (latest[key] for key in page[:limit])]
+    return {"items": items, "next_cursor": ":".join(page[limit - 1]) if len(page) > limit else None}

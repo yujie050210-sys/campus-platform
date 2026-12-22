@@ -82,6 +82,8 @@ def reset_demo_data(db, user, session_id):
     if not user.workspace_is_demo:
         raise RuntimeError('Cannot reset a personal workspace')
     from app.core.db import Base
+    from app.db.models import DEFAULT_PROJECT_NAME, Project
+
     # Reverse FK order; retain identity, school dictionary, current session and reset receipts.
     for table in reversed(Base.metadata.sorted_tables):
         if table.name not in {'user', 'school', 'user_session', 'mutation_record'}:
@@ -92,5 +94,6 @@ def reset_demo_data(db, user, session_id):
     user.display_name, user.department, user.grade, user.major = '同学', '', '', ''
     user.graduation_year, user.target_track = None, ''
     db.add(UserPreference(user_id=user.id))
+    db.add(Project(owner_id=user.id, name=DEFAULT_PROJECT_NAME, is_default=True))
     db.flush()
     seed_demo_data(db)

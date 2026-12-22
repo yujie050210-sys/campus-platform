@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.db_locks import begin_write_tx
 from app.core.errors import AppError
 from app.core.schema_contract import has_owner_credentials, has_workspace_binding
-from app.db.models import School, User, UserPreference
+from app.db.models import DEFAULT_PROJECT_NAME, Project, School, User, UserPreference
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,7 @@ def initialize_owner(db, mode, *, allow_create=False):
         db.add(user)
         db.flush()
         db.add(UserPreference(user_id=user.id))
+        db.add(Project(owner_id=user.id, name=DEFAULT_PROJECT_NAME, is_default=True))
         users = [user]
     if len(users) != 1:
         db.rollback()

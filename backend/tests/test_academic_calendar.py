@@ -27,10 +27,10 @@ TERM = "2026-2027-1"
 START = date(2026, 9, 7)
 TOTAL_WEEKS = 20
 PREVIOUS_REVISION = "0004_academic_import"
-HEAD_REVISION = "0015_remove_community"
+HEAD_REVISION = "0016_project"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 NEW_TABLES = {
-    "feed_share", "citation_click_log", "eval_candidate",
+    "feed_share", "citation_click_log", "eval_candidate", "project", "project_source",
     "user_notification",
     "retrieval_ticket_use",
     "document_section", "document_cross_ref",
@@ -126,7 +126,7 @@ def test_c1_migration_head_chain_and_old_scripts_are_exact():
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == "0014_m4b_community"
+    assert scripts.get_revision(HEAD_REVISION).down_revision == "0015_remove_community"
     for name, expected in OLD_MIGRATION_SHA256.items():
         assert hashlib.sha256((MIGRATIONS_DIR / "versions" / name).read_bytes()).hexdigest() == expected
 
@@ -158,7 +158,7 @@ def test_c1_upgrade_preserves_rows_and_downgrade_reverses_structure(tmp_path):
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone()[0] == HEAD_REVISION
         assert _business_tables(raw) == (old_tables | NEW_TABLES) - {'feed_share', 'chat_room', 'chat_message', 'chat_report', 'chat_restriction', 'room_event'}
-        assert len(_business_tables(raw)) == 45
+        assert len(_business_tables(raw)) == 47
         columns = {row[1]: row for row in raw.execute('PRAGMA table_info("course_meeting")')}
         assert columns["campus"][2].upper() == "VARCHAR(64)"
         assert columns["campus"][3] == 0

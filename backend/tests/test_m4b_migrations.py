@@ -73,8 +73,8 @@ def test_inherited_eval_schema_and_utc_default_equivalence():
 def test_m4b_revision_head_fits_postgresql_version_column():
     """Alembic's default VARCHAR(32) must admit the actual script head."""
     heads = ScriptDirectory.from_config(m._build_config()).get_heads()
-    assert heads == [m.REV_0015]
-    assert m.HEAD_REVISION == m.REV_0015
+    assert heads == [m.REV_0016]
+    assert m.HEAD_REVISION == m.REV_0016
     assert m.REV_0014 == HEAD
     assert all(len(revision) <= 32 for revision in heads)
 

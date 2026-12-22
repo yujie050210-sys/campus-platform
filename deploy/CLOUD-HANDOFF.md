@@ -6,9 +6,9 @@ R3 changes the supported entry to `python -m app.cli serve` (personal) or
 frontend before launching. Existing unbound or multi-user databases are refused;
 never point the launcher at legacy `backend/data/app.db`.
 
-Current migration head: `0015_remove_community`; 45 business tables, excluding
+Current migration head: `0016_project`; 47 business tables, excluding
 `alembic_version`; the school dictionary still contains 2593 rows. Frozen
-0001-0014 remain unchanged. A historical 0014 backup must first be verified
+0001-0015 remain unchanged. A historical 0014 backup must first be verified
 against its historical manifest (0014_m4b_community / 51 business tables).
 `0014_m4b_community_and_observability.py` remains the historical filename; it is
 not a revision ID. There is no automatic stamp or truncation of legacy IDs.

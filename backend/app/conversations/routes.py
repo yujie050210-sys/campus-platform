@@ -1,7 +1,9 @@
 """会话、问答、来源与反馈接口。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,6 +20,8 @@ router = APIRouter(tags=["assistant"])
 class ConversationInput(BaseModel):
     scope: str = "campus"
     title: str | None = None
+    project_id: int | None = None
+    context_mode: Literal["legacy", "per_turn"] = "legacy"
 
 
 class ConversationPatch(BaseModel):
@@ -38,51 +42,73 @@ class FeedbackInput(BaseModel):
 @router.get("/conversations")
 def list_conversations(
     scope: str | None = Query(default=None),
+    project_id: int | None = None,
     actor: Actor = Depends(require_student),
     db: Session = Depends(get_db),
 ):
-    return {"items": service.list_conversations(actor, db, scope)}
+    return {"items": service.list_conversations(actor, db, scope, project_id=project_id)}
 
 
 @router.post("/conversations")
-def create_conversation(payload: ConversationInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    return service.create_conversation(actor, db, payload.scope, payload.title)
+def create_conversation(
+    payload: ConversationInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+    key: str | None = Header(default=None, alias="X-Idempotency-Key", min_length=1, max_length=80),
+):
+    return service.create_conversation(
+        actor, db, payload.scope, payload.title, project_id=payload.project_id,
+        context_mode=payload.context_mode, key=key,
+    )
 
 
 @router.get("/conversations/{conversation_id}")
-def get_conversation(conversation_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    return service.get_conversation(actor, db, conversation_id)
+def get_conversation(
+    conversation_id: int, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    return service.get_conversation(actor, db, conversation_id, project_id=project_id)
 
 
 @router.patch("/conversations/{conversation_id}")
 def patch_conversation(
-    conversation_id: int, payload: ConversationPatch, actor: Actor = Depends(require_student), db: Session = Depends(get_db)
+    conversation_id: int, payload: ConversationPatch, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
 ):
-    return service.rename_conversation(actor, db, conversation_id, payload.title)
+    return service.rename_conversation(actor, db, conversation_id, payload.title, project_id=project_id)
 
 
 @router.delete("/conversations/{conversation_id}")
-def delete_conversation(conversation_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    return service.delete_conversation(actor, db, conversation_id)
+def delete_conversation(
+    conversation_id: int, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    return service.delete_conversation(actor, db, conversation_id, project_id=project_id)
 
 
 @router.get("/conversations/{conversation_id}/messages")
-def list_messages(conversation_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
-    payload = service.get_conversation(actor, db, conversation_id)
+def list_messages(
+    conversation_id: int, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    payload = service.get_conversation(actor, db, conversation_id, project_id=project_id)
     return {"items": payload["messages"], "snapshot": payload["snapshot"]}
 
 
 @router.post("/conversations/{conversation_id}/messages")
 def post_message(
-    conversation_id: int, payload: MessageInput, actor: Actor = Depends(require_student), db: Session = Depends(get_db)
+    conversation_id: int, payload: MessageInput, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
 ):
+    service.require_legacy_conversation(actor, db, conversation_id, project_id)
     generation_limiter.check(actor, db)
     return service.send_message(actor, db, conversation_id, payload.content, payload.client_request_id)
 
 
 @router.post("/conversations/{conversation_id}/messages/stream")
-def post_message_stream(conversation_id: int, payload: MessageInput,
-                        actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+def post_message_stream(
+    conversation_id: int, payload: MessageInput, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    service.require_legacy_conversation(actor, db, conversation_id, project_id)
     generation_limiter.check(actor, db)
     events = service.stream_message(actor, db, conversation_id, payload.content, payload.client_request_id)
     return StreamingResponse(events, media_type="text/event-stream; charset=utf-8",
@@ -90,8 +116,11 @@ def post_message_stream(conversation_id: int, payload: MessageInput,
 
 
 @router.post("/conversations/{conversation_id}/prepare-retrieval")
-def prepare_retrieval(conversation_id: int, payload: MessageInput,
-                      actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+def prepare_retrieval(
+    conversation_id: int, payload: MessageInput, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    service.require_legacy_conversation(actor, db, conversation_id, project_id)
     generation_limiter.check(actor, db)
     return service.prepare_retrieval(actor, db, conversation_id, payload.content, payload.client_request_id)
 
@@ -102,8 +131,11 @@ class CommitLocalAnswerInput(BaseModel):
 
 
 @router.post("/conversations/{conversation_id}/commit-local-answer")
-def commit_local_answer(conversation_id: int, payload: CommitLocalAnswerInput,
-                        actor: Actor = Depends(require_student), db: Session = Depends(get_db)):
+def commit_local_answer(
+    conversation_id: int, payload: CommitLocalAnswerInput, project_id: int | None = None,
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    service.require_legacy_conversation(actor, db, conversation_id, project_id)
     return service.commit_local_answer(actor, db, conversation_id, payload.retrieval_ticket, payload.answer_text)
 
 
@@ -125,7 +157,8 @@ class CancelMessageInput(BaseModel):
 
 @router.post("/conversations/{conversation_id}/messages/cancel")
 def cancel_message(
-    conversation_id: int, payload: CancelMessageInput,
+    conversation_id: int, payload: CancelMessageInput, project_id: int | None = None,
     actor: Actor = Depends(require_student), db: Session = Depends(get_db),
 ):
+    service.require_legacy_conversation(actor, db, conversation_id, project_id)
     return service.cancel_message(actor, db, conversation_id, payload.request_id)

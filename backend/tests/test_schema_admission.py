@@ -19,7 +19,8 @@ from app.auth.workspace import Binding
 from app.core import database_lifecycle, db, migrations, schema_contract
 from app.core.config import settings
 
-LEGACY = schema_contract.SERVE_UPGRADE_REVISIONS[-1]
+LEGACY = migrations.REV_0014
+BOUND = migrations.REV_0015
 HEAD = schema_contract.HEAD_REVISION
 SCHOOL = 3442
 OWNER_ID = 42
@@ -31,7 +32,7 @@ def sql(path, statement, params=()):
         return connection.execute(statement, params).fetchall()
 
 
-def build_workspace(path, revision=LEGACY):
+def build_workspace(path, revision=LEGACY, *, demo=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = sa.create_engine(sa.URL.create("sqlite", database=str(path)))
     try:
@@ -44,8 +45,9 @@ def build_workspace(path, revision=LEGACY):
                             display_name, department, grade, created_at)
         VALUES (?, 'local-owner', '!', 'student', 'active', ?, 'F02 owner', '', '', '2026-12-22')
         """, (OWNER_ID, SCHOOL))
-    if revision == HEAD:
-        sql(path, 'UPDATE "user" SET workspace_id = ?', (WORKSPACE_ID,))
+    if revision in (BOUND, HEAD):
+        sql(path, 'UPDATE "user" SET workspace_id = ?, workspace_generation = 4, workspace_is_demo = ?',
+            (WORKSPACE_ID, demo))
 
 
 def spy_on_migration(monkeypatch):
@@ -133,10 +135,41 @@ def test_legal_personal_copy_upgrades_after_backup(launcher, tmp_path, revision)
     owner_id, name, uuid, generation, demo = sql(
         launcher.db, 'SELECT id, display_name, workspace_id, workspace_generation, workspace_is_demo FROM "user"',
     )[0]
-    assert (owner_id, name, str(UUID(uuid)), generation, demo) == (OWNER_ID, "F02 owner", uuid, 1, 0)
+    assert (owner_id, name, str(UUID(uuid)), demo) == (OWNER_ID, "F02 owner", uuid, 0)
+    if revision == BOUND:
+        assert (uuid, generation) == (WORKSPACE_ID, 4)
+    else:
+        assert generation == 1
     backup, = launcher.backups.iterdir()
     assert sql(backup, "SELECT version_num FROM alembic_version") == [(revision,)]
     assert sql(backup, 'SELECT id, display_name FROM "user"') == [(OWNER_ID, "F02 owner")]
+
+
+
+def test_policy_distinguishes_bound_0015_from_unbound_upgrade_targets():
+    assert schema_contract.SERVE_UPGRADE_REVISIONS[-2:] == (LEGACY, BOUND)
+    assert schema_contract.MIGRATION_POLICY.upgrade_revisions == schema_contract.APPROVED_REVISIONS[:-1]
+    assert BOUND not in schema_contract.UNBOUND_OWNER_REVISIONS
+    assert HEAD not in schema_contract.SERVE_UPGRADE_REVISIONS
+
+
+def test_bound_demo_upgrade_keeps_identity_and_cannot_activate_as_personal(tmp_path):
+    path = tmp_path / "demo.db"
+    build_workspace(path, BOUND, demo=True)
+    with pytest.raises(schema_contract.OwnerAdmissionError):
+        schema_contract.inspect_serve_workspace(path, demo=False, school_id=SCHOOL)
+    admission = schema_contract.inspect_serve_workspace(path, demo=True, school_id=SCHOOL)
+    assert admission.owner == schema_contract.Owner(OWNER_ID, WORKSPACE_ID, 4)
+    engine = sa.create_engine(sa.URL.create("sqlite", database=str(path)))
+    try:
+        with engine.connect() as connection:
+            result = migrations.apply_serve_admission(connection, admission)
+            assert (result.revision, result.tables) == (HEAD, 47)
+    finally:
+        engine.dispose()
+    assert sql(path, 'SELECT workspace_id, workspace_generation, workspace_is_demo FROM "user"') == [
+        (WORKSPACE_ID, 4, 1),
+    ]
 
 
 @pytest.mark.parametrize(("revision", "mutation", "message"), [
