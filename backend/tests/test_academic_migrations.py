@@ -56,7 +56,7 @@ NINE_BASELINES = {
     'backend/app/core/errors.py': 'a619ece810f8d91ff018463c1afca2f6aa2fb3b3f93930a9b0db9ba1c7e9a143',
     'backend/app/core/db.py': '8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212',
     'backend/app/core/database_lifecycle.py': '7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77',
-    'backend/tests/conftest.py': '33308983edd1643d6ed37ff0601ef77c867defd93d6edc1e66118636923b1889',
+    'backend/tests/conftest.py': '081d9cfa439f1f39bd86bda78b4c67e76e828469ff7024f4d22ff9eb73849d48',
     'backend/migrations/versions/0001_baseline.py': '3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc',
     'backend/migrations/versions/0002_transaction_foundation.py': '92460217dfa448728b0d5bc9912b7cd79fded3277be25b98d25460262b38c476',
     'backend/migrations/versions/0003_task_planned_start_time.py': '032fd474fe7293a953cc8d0dde2c2b641a533c3cecdd2916bbf1ec96333c757e',

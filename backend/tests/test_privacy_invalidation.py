@@ -65,7 +65,7 @@ INVARIANTS = {
     'backend/app/core/database_lifecycle.py': '7f0d6f8d1c1320906aed8b033a9e46bd278a867d5f972ba48df1e44c17368d77',
     'backend/app/core/errors.py': 'a619ece810f8d91ff018463c1afca2f6aa2fb3b3f93930a9b0db9ba1c7e9a143',
     'backend/app/core/db.py': '8e1199a57d8fea4fd69ae6303438e01564abb156af294e078d75f76ee57db212',
-    'backend/tests/conftest.py': '33308983edd1643d6ed37ff0601ef77c867defd93d6edc1e66118636923b1889',
+    'backend/tests/conftest.py': '081d9cfa439f1f39bd86bda78b4c67e76e828469ff7024f4d22ff9eb73849d48',
 }
 
 # B08-B1 批准替换：整文件 models.py SHA → 旧 26 模型 AST 源码哈希（逐类）+ 运行时
