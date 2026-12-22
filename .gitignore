@@ -61,3 +61,7 @@ dist-release/
 Thumbs.db
 Desktop.ini
 .alma-snapshots
+
+# 设计原始素材与模型源工程（约 800MB，单独归档，附清单校验）
+/design/_archive/
+/design/campus-five/honghe/
