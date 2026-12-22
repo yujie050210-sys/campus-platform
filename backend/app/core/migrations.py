@@ -1,47 +1,21 @@
-"""B01-02 迁移核心：冻结基线 + 显式连接的 schema 准入；B03-01 增版本链 head。
+"""Inspect frozen SQLite/PostgreSQL schemas and apply the approved Alembic chain.
 
-本模块只做两件事：
-
-1. 在一个**调用者显式传入**的 SQLAlchemy ``Connection`` 上检查数据库结构；
-2. 依据检查结果决定 created / adopted / unchanged / upgraded，或在不改动任何
-   内容的前提下拒绝。
-
-两个入口：
-
-* ``ensure_baseline`` 继续**只**识别/建成冻结基线 ``0001_baseline``，绝不偷偷
-  升级到新 head（B01 已验收行为不变）；
-* ``ensure_current``（B03-01，B05-01/B08-B1/B09-2 扩展至 0005）把库带到显式
-  ``HEAD_REVISION``：空库→0001→0002→0003→0004→0005 created；无版本精确 0001 库先严格
-  识别/adopt→upgrade；已知 0001/0002/0003/0004 且结构精确→upgraded；当前 head 且 schema
-  精确→unchanged。无版本当前 schema **不**自动 stamp；未知/畸形 revision、任一已知
-  version 下的漂移/多余对象无损拒绝。
-
-它不读取 ``.env``、不调用 ``get_settings``、不连接或引用 ``app.core.db.engine``、
-不启动应用。非 SQLite 方言一律拒绝：目前只对真实使用的 SQLite 文件声明支持，
-不宣称 MySQL 迁移已可用。
-
-期望结构：冻结 0001 期望来自其静态 DDL（Alembic「离线 as_sql」生成文本再解析，
-不连接、不执行、与当前 ``Base.metadata`` 无关）。当前 head 期望由**显式私有参考
-连接**在进程私有内存库上运行已批准 revision 链（0001→0002→0003→0004→0005）后反射得到——不扩展
-旧受限 DDL parser 去解析复杂 batch SQL，不运行任意未批准 revision，不读业务正文。
-
-比较内容：表集合、列名/类型/长度/nullable/PK/server default、外键目标与 ON DELETE、
-唯一约束、索引（列+唯一性+部分/表达式语义）。不比较 Python 端 default、列顺序、
-索引名、行数据。SQLite 对默认值的等价写法（``42``/``'42'``、``CURRENT_TIMESTAMP``/
-``datetime('now')``）按 SQLite 自己的语义归一，其余只做字面量级别的等价判断，
-不实现通用表达式解析。
-
-事务所有权：两个入口都只用调用者传入的 Connection，**自己**开启并提交写入事务；
-调用者已有未提交事务时在检查前拒绝（``ActiveTransactionError``），绝不 ``commit``
-调用者的写入。只读路径不提交任何东西（SQLAlchemy 反射触发的隐式事务由本模块结束）。
+Callers supply their connection. The migration entry points own their write
+transactions and reject caller transactions. The admission inspector only reads
+the caller's database and leaves transaction ownership with the caller.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import command
@@ -51,24 +25,16 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 
-BASELINE_REVISION = "0001_baseline"
-MID_REVISION = "0002_transaction_foundation"
-REV_0003 = "0003_task_planned_start_time"
-REV_0004 = "0004_academic_import"
-REV_0005 = "0005_academic_calendar_schedule"
-REV_0006 = "0006_academic_source_provenance"
-REV_0007 = "0007_academic_graduation_rules"
-REV_0008 = "0008_track_targets"
-REV_0009 = "0009_m1_foundation"
-REV_0010 = "0010_m2a_rag_ingestion"
-REV_0011 = "0011_m2b_hybrid_rag"
-REV_0012 = "0012_m3b_notifications"
-REV_0013 = "0013_m3d_personal_wiki"
-REV_0014 = "0014_m4b_community"
-REV_0015 = "0015_remove_community"
-HEAD_REVISION = REV_0015
-# 已批准 revision 链（顺序：旧→新）。只运行链上的 revision，不运行任意脚本。
-_KNOWN_REVISIONS = (BASELINE_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005, REV_0006, REV_0007, REV_0008, REV_0009, REV_0010, REV_0011, REV_0012, REV_0013, REV_0014, HEAD_REVISION)
+from app.core import schema_contract as contract
+from app.core.schema_contract import HEAD_REVISION as HEAD_REVISION
+
+# Keep revision names exposed by the existing migration module.
+(
+    BASELINE_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005,
+    REV_0006, REV_0007, REV_0008, REV_0009, REV_0010, REV_0011,
+    REV_0012, REV_0013, REV_0014, REV_0015,
+) = contract.APPROVED_REVISIONS
+_KNOWN_REVISIONS = contract.APPROVED_REVISIONS
 _SUPPORTED_DIALECT = "sqlite"
 _LAYOUT_DIR = Path(__file__).resolve().parents[2] / "migrations"
 _VERSION_TABLE = "alembic_version"
@@ -973,7 +939,6 @@ def _assert_layout() -> None:
     heads = script.get_heads()
     if heads != [HEAD_REVISION]:
         raise UnsupportedRevisionError(f"迁移脚本 head 异常：{heads}")
-    # 链必须恰好是 baseline → 0002 → 0003 → 0004 → head（线性、无分支、无额外 revision）。
     chain: list[str] = []
     current = script.get_revision(HEAD_REVISION)
     while current is not None:
@@ -983,25 +948,12 @@ def _assert_layout() -> None:
         current = script.get_revision(current.down_revision)
     if any(len(rev) > 32 for rev in chain):
         raise UnsupportedRevisionError("revision exceeds VARCHAR(32)")
-    if chain != [HEAD_REVISION, REV_0014, REV_0013, REV_0012, REV_0011, REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]:
+    if tuple(reversed(chain)) != _KNOWN_REVISIONS:
         raise UnsupportedRevisionError(f"迁移脚本链异常：{chain}")
 
 
-_FROZEN: _Schema | None = None
-_MID: _Schema | None = None
-_REV_0003: _Schema | None = None
-_REV_0004: _Schema | None = None
-_REV_0005: _Schema | None = None
-_REV_0006: _Schema | None = None
-_REV_0007: _Schema | None = None
-_REV_0008: _Schema | None = None
-_REV_0009: _Schema | None = None
-_REV_0010: _Schema | None = None
-_REV_0011: _Schema | None = None
-_REV_0012: _Schema | None = None
-_REV_0013: _Schema | None = None
-_REV_0014: _Schema | None = None
-_HEAD: _Schema | None = None
+_REFERENCE_LOCK = Lock()  # Alembic's context proxy is process-global.
+
 
 
 def _collect_statements() -> list[str]:
@@ -1021,17 +973,17 @@ def _baseline_module():
     return script.get_revision(BASELINE_REVISION).module
 
 
+@lru_cache(maxsize=1)
 def _frozen_schema() -> _Schema:
     """从冻结 revision 的静态 DDL 得到期望基线（不执行、不读 Base.metadata）。"""
-    global _FROZEN
-    if _FROZEN is None:
-        parser = _DdlParser()
+    parser = _DdlParser()
+    with _REFERENCE_LOCK:
         for statement in _collect_statements():
             parser.feed(statement)
-        _FROZEN = parser.schema()
-    return _FROZEN
+    return parser.schema()
 
 
+@lru_cache(maxsize=len(_KNOWN_REVISIONS))
 def _reference_schema(target: str) -> _Schema:
     """显式私有参考连接：在进程私有内存库上运行已批准链到 ``target`` 后反射期望结构。
 
@@ -1044,7 +996,8 @@ def _reference_schema(target: str) -> _Schema:
         with engine.connect() as connection:
             config = _build_config()
             _attach(config, connection)
-            with connection.begin():
+            with _REFERENCE_LOCK, connection.begin():
+                _assert_layout()
                 command.upgrade(config, target)
             inspector = sa.inspect(connection)
             return _reflect_business_schema(inspector)
@@ -1052,113 +1005,13 @@ def _reference_schema(target: str) -> _Schema:
         engine.dispose()
 
 
-def _mid_schema() -> _Schema:
-    """0002 的期望结构：用于严格识别「已有 0002 数据」的库后再升级（懒加载缓存）。"""
-    global _MID
-    if _MID is None:
-        _MID = _reference_schema(MID_REVISION)
-    return _MID
-
-
-def _rev_0003_schema() -> _Schema:
-    """0003 的期望结构：严格识别「已有 0003 数据」的库后再升级（懒加载缓存）。"""
-    global _REV_0003
-    if _REV_0003 is None:
-        _REV_0003 = _reference_schema(REV_0003)
-    return _REV_0003
-
-
-def _rev_0004_schema() -> _Schema:
-    """0004 的期望结构：严格识别「已有 0004 数据」的库后再升级（懒加载缓存）。"""
-    global _REV_0004
-    if _REV_0004 is None:
-        _REV_0004 = _reference_schema(REV_0004)
-    return _REV_0004
-
-
-def _rev_0005_schema() -> _Schema:
-    """0005 的期望结构：严格识别既有 0005 库后再升级（懒加载缓存）。"""
-    global _REV_0005
-    if _REV_0005 is None:
-        _REV_0005 = _reference_schema(REV_0005)
-    return _REV_0005
-
-
-def _rev_0006_schema() -> _Schema:
-    """0006 的期望结构：严格识别既有 0006 库后再升级（懒加载缓存）。"""
-    global _REV_0006
-    if _REV_0006 is None:
-        _REV_0006 = _reference_schema(REV_0006)
-    return _REV_0006
-
-
-def _rev_0007_schema() -> _Schema:
-    global _REV_0007
-    if _REV_0007 is None:
-        _REV_0007 = _reference_schema(REV_0007)
-    return _REV_0007
-
-
-def _rev_0008_schema() -> _Schema:
-    global _REV_0008
-    if _REV_0008 is None:
-        _REV_0008 = _reference_schema(REV_0008)
-    return _REV_0008
-
-
-def _rev_0009_schema() -> _Schema:
-    global _REV_0009
-    if _REV_0009 is None:
-        _REV_0009 = _reference_schema(REV_0009)
-    return _REV_0009
-
-
-def _rev_0010_schema() -> _Schema:
-    global _REV_0010
-    if _REV_0010 is None:
-        _REV_0010 = _reference_schema(REV_0010)
-    return _REV_0010
-
-
-def _rev_0011_schema() -> _Schema:
-    global _REV_0011
-    if _REV_0011 is None:
-        _REV_0011 = _reference_schema(REV_0011)
-    return _REV_0011
-
-
-def _rev_0012_schema() -> _Schema:
-    global _REV_0012
-    if _REV_0012 is None:
-        _REV_0012 = _reference_schema(REV_0012)
-    return _REV_0012
-
-
-def _rev_0013_schema() -> _Schema:
-    global _REV_0013
-    if _REV_0013 is None:
-        _REV_0013 = _reference_schema(REV_0013)
-    return _REV_0013
-
-
-def _rev_0014_schema() -> _Schema:
-    global _REV_0014
-    if _REV_0014 is None:
-        _REV_0014 = _reference_schema(REV_0014)
-    return _REV_0014
-
-
 def _check_community_constraints(inspector, revision):
     module = ScriptDirectory.from_config(_build_config()).get_revision(REV_0015).module
-    return module.check_constraints(inspector, revision == REV_0015)
+    return module.check_constraints(inspector, revision == HEAD_REVISION)
 
 
 def _head_schema() -> _Schema:
-    """当前 head 的期望结构（懒加载缓存；导入期不创建任何 engine）。"""
-    global _HEAD
-    if _HEAD is None:
-        _HEAD = _reference_schema(HEAD_REVISION)
-    return _HEAD
+    return _reference_schema(HEAD_REVISION)
 
 
 # ---------------------------------------------------------------------------
@@ -1337,18 +1190,29 @@ def _diff_table(expected: _Table, actual: _Table) -> list[str]:
     for unique in sorted(got_uq - want_uq):
         problems.append(f"{expected.name} 唯一约束 {','.join(unique.columns)} 多余")
 
-    def normalized_index(index: _Index) -> _Index:
-        return _Index(index.columns, index.unique,
-                      _normalize_index_predicate(index.where) if index.where else None,
-                      index.expressions)
-
-    want_ix = {normalized_index(index) for index in expected.indexes}
-    got_ix = {normalized_index(index) for index in actual.indexes}
+    want_ix = _normalized_indexes(expected)
+    got_ix = _normalized_indexes(actual)
     for index in sorted(want_ix - got_ix, key=repr):
         problems.append(f"{expected.name} 索引 {_describe_index(index)} 缺失")
     for index in sorted(got_ix - want_ix, key=repr):
         problems.append(f"{expected.name} 索引 {_describe_index(index)} 多余或结构不同")
     return problems
+
+
+def _normalized_indexes(table: _Table) -> set[_Index]:
+    return {
+        replace(index, where=_normalize_index_predicate(index.where) if index.where else None)
+        for index in table.indexes
+    }
+
+
+def _schema_fingerprint(schema: _Schema) -> str:
+    tables = {
+        name: asdict(replace(table, indexes=tuple(sorted(_normalized_indexes(table), key=repr))))
+        for name, table in schema.tables.items()
+    }
+    canonical = json.dumps(tables, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _describe_index(index: _Index) -> str:
@@ -1401,7 +1265,7 @@ def _run_upgrade_to(connection: sa.Connection, target: str) -> None:
     _attach(config, connection)
     # 事务由本模块独占：Connection 上的事务一定是我们自己 autobegin 的
     # （调用者已有事务在入口被拒绝），所以提交的只会是本次建表/升级/版本行。
-    with connection.begin():
+    with _REFERENCE_LOCK, connection.begin():
         command.upgrade(config, target)
 
 
@@ -1409,7 +1273,7 @@ def _run_stamp(connection: sa.Connection) -> None:
     config = _build_config()
     _attach(config, connection)
     # purge=True：只允许产生单行基线版本记录（未知/多行形态在之前已被拒绝）。
-    with connection.begin():
+    with _REFERENCE_LOCK, connection.begin():
         command.stamp(config, BASELINE_REVISION, purge=True)
 
 
@@ -1534,25 +1398,7 @@ def _check_and_apply(
 # B03-01：版本链 head 入口
 # ---------------------------------------------------------------------------
 def ensure_current(connection: sa.Connection) -> MigrationResult:
-    """确保 ``connection`` 指向的库处于当前支持 head（``HEAD_REVISION``）。
-
-    分支（先完整检查再决定；任何拒绝路径都不写 schema 或行）：
-
-    * 空库（无业务表/视图/触发器）→ 执行 0001→head，``created``；
-    * 无版本表且结构精确匹配冻结 0001 → 先 stamp 0001（adopt）再升级到 head，``adopted``；
-    * 已知 0001 且结构精确 → 升级 head，``upgraded``；
-    * 已知 0002 且结构精确 → 升级 head，``upgraded``；
-    * 已知 0003 且结构精确 → 升级 head，``upgraded``；
-    * 已知 0004 且结构精确 → 升级 head，``upgraded``；
-    * 当前 head 且结构精确 → 不写入，``unchanged``；
-    * 无版本但结构已等于当前 head → **不**自动 stamp，``SchemaMismatchError``；
-    * 未知/畸形 revision、任一已知 version 下的漂移/多余对象（视图/触发器/未知表）
-      → ``UnsupportedRevisionError`` / ``SchemaMismatchError``，零写入。
-
-    事务所有权与 ``ensure_baseline`` 完全一致：调用者已有未提交事务时在检查前拒绝
-    （``ActiveTransactionError``）；只读检查的隐式事务由本模块结束，写入分支自己开
-    事务并提交。期望 head 结构来自显式私有参考连接（不读业务正文/默认 engine/.env）。
-    """
+    """Apply the general migration policy for explicit offline/engine callers."""
     if isinstance(connection, (str, bytes)) or isinstance(connection, sa.Engine):
         raise TypeError(
             "ensure_current 需要一个显式创建的 sqlalchemy Connection，"
@@ -1573,261 +1419,92 @@ def ensure_current(connection: sa.Connection) -> MigrationResult:
             "调用者的连接上已有未提交事务；请在提交或回滚后，"
             "用没有活动事务的显式 Connection 调用 ensure_current"
         )
-    return _admit_current(connection)
-
-
-def _admit_current(connection: sa.Connection) -> MigrationResult:
-    inspector = sa.inspect(connection)
     try:
-        result = _check_and_apply_current(connection, inspector)
-    except BaseException:
-        if connection.in_transaction():
-            _end_read_transaction(connection)
-        raise
-    if connection.in_transaction():
+        admission = inspect_schema(connection, contract.MIGRATION_POLICY)
+    finally:
         _end_read_transaction(connection)
-    return result
+    if admission.action == "unchanged":
+        return MigrationResult("unchanged", HEAD_REVISION, admission.tables)
+    with connection.begin():
+        return _apply_current(connection, admission.action)
 
 
-def _reflect_after_write(connection: sa.Connection) -> _Schema:
+def inspect_schema(connection: sa.Connection, policy: contract.SchemaPolicy) -> contract.SchemaAdmission:
+    """Classify the schema without stamping or upgrading the inspected database."""
     inspector = sa.inspect(connection)
-    inspector.clear_cache()  # 刚写入的 schema 不在旧反射快照里
-    return _reflect_business_schema(inspector)
-
-
-def _check_and_apply_current(connection: sa.Connection, inspector: sa.Inspector) -> MigrationResult:
-    actual = _reflect_business_schema(inspector)
-    extra = _extra_objects(inspector)
-    head_expected = _head_schema()
-
-    if not actual.tables:
-        # 空库：唯一允许真实建表的路径；残留版本表/未知表/视图/触发器先拒绝。
-        remaining = [n for n in inspector.get_table_names() if n != _VERSION_TABLE]
-        if remaining:
-            raise SchemaMismatchError([f"存在未知表 {sorted(remaining)}"])
-        version = (
-            _read_version(inspector, _KNOWN_REVISIONS)
-            if _VERSION_TABLE in inspector.get_table_names()
-            else None
-        )
-        if version is not None and version.kind != "malformed":
-            raise UnsupportedRevisionError(
-                f"存在空的版本表但没有任何业务表（{version.kind}）；拒绝自动重建"
-            )
-        if version is not None:
-            raise UnsupportedRevisionError(f"alembic_version 不可识别：{version.detail}")
-        if extra:
-            raise SchemaMismatchError(extra)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="当前 head 创建后结构仍与期望不一致")
-        return MigrationResult(action="created", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
+    names = inspector.get_table_names()
     version = _read_version(inspector, _KNOWN_REVISIONS)
     if version.kind == "unknown":
-        raise UnsupportedRevisionError(
-            f"数据库 revision {version.revision!r} 不是已知 revision {_KNOWN_REVISIONS}；拒绝自动变更"
-        )
+        raise UnsupportedRevisionError(f"数据库 revision {version.revision!r} 不在批准链中")
     if version.kind == "malformed":
         raise UnsupportedRevisionError(f"alembic_version 不可识别：{version.detail}")
+    if version.revision != HEAD_REVISION and not (
+        version.revision in policy.upgrade_revisions
+        or version.kind == "missing" and (policy.allow_empty or policy.adopt_baseline)
+    ):
+        raise UnsupportedRevisionError("数据库缺少当前版本或不在本入口的升级白名单")
 
-    if version.kind == "valid" and version.revision == HEAD_REVISION:
-        # 当前 head：必须精确匹配 head 期望才 unchanged；漂移/多余对象零写入拒绝。
-        problems = extra + _compare(head_expected, actual) + _check_community_constraints(inspector, HEAD_REVISION)
-        if problems:
-            raise SchemaMismatchError(problems)
-        return MigrationResult(action="unchanged", revision=HEAD_REVISION, tables=len(actual.tables))
-
-    if version.kind == "valid" and version.revision == REV_0014:
-        problems = extra + _compare(_rev_0014_schema(), actual) + _check_community_constraints(inspector, REV_0014)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0013:
-        problems = extra + _compare(_rev_0013_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0012:
-        problems = extra + _compare(_rev_0012_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0011:
-        problems = extra + _compare(_rev_0011_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0010:
-        problems = extra + _compare(_rev_0010_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0009:
-        problems = extra + _compare(_rev_0009_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0008:
-        problems = extra + _compare(_rev_0008_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0007:
-        problems = extra + _compare(_rev_0007_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0006:
-        problems = extra + _compare(_rev_0006_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0005:
-        problems = extra + _compare(_rev_0005_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0004:
-        # 已知 0004：必须精确匹配 0004 期望才升级；漂移/多余对象零写入拒绝。
-        problems = extra + _compare(_rev_0004_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == REV_0003:
-        # 已知 0003：必须精确匹配 0003 期望才升级；漂移/多余对象零写入拒绝。
-        problems = extra + _compare(_rev_0003_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    if version.kind == "valid" and version.revision == MID_REVISION:
-        # 已知 0002：必须精确匹配 0002 期望才升级；漂移/多余对象零写入拒绝。
-        problems = extra + _compare(_mid_schema(), actual)
-        if problems:
-            raise SchemaMismatchError(problems)
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
-
-    # 其余（已知 0001 或无版本）：必须精确匹配冻结 0001 才可能 upgrade/adopt。
+    extra = _extra_objects(inspector)
+    actual = _reflect_business_schema(inspector)
+    count = len(actual.tables)
     if version.kind == "missing":
-        # 无版本当前 schema 不当作旧库自动 stamp：结构已等于 head 时明确拒绝。
-        if not extra and not _compare(head_expected, actual):
-            raise SchemaMismatchError(
-                ["无版本库结构已等于当前 head，但缺少版本记录"],
-                message="拒绝把无版本当前 schema 自动 stamp 为 head",
-            )
-    problems = extra + _compare(_frozen_schema(), actual)
+        if not names and not extra and policy.allow_empty:
+            return contract.SchemaAdmission("created", None, 0)
+        if not extra and _schema_fingerprint(actual) == contract.SCHEMA_FINGERPRINTS[HEAD_REVISION]:
+            raise SchemaMismatchError(["缺少版本记录"], message="拒绝把无版本当前 schema 自动 stamp 为 head")
+        if not policy.adopt_baseline:
+            raise SchemaMismatchError(extra or ["已有库缺少版本记录"])
+        problems = extra + _compare(_frozen_schema(), actual)
+        action = "adopted"
+    elif version.revision in contract.SCHEMA_FINGERPRINTS:
+        problems = extra
+        current = version.revision == HEAD_REVISION
+        if current and count != contract.HEAD_TABLE_COUNT:
+            problems.append(f"业务表数量 {count} != {contract.HEAD_TABLE_COUNT}")
+        if _schema_fingerprint(actual) != contract.SCHEMA_FINGERPRINTS[version.revision]:
+            problems.append(f"业务表结构与批准的 {version.revision} 不一致")
+        if version.revision in (REV_0014, HEAD_REVISION) and not problems:
+            problems += _check_community_constraints(inspector, version.revision)
+        action = "unchanged" if current else "upgraded"
+    else:
+        expected = (_frozen_schema() if version.revision == BASELINE_REVISION
+                    else _reference_schema(version.revision))
+        problems = extra + _compare(expected, actual)
+        action = "upgraded"
+
     if problems:
         raise SchemaMismatchError(problems)
+    return contract.SchemaAdmission(action, version.revision, count)
 
-    if version.kind == "valid":
-        # 已知 0001 且结构精确 → 顺序升级 0002、0003、0004、0005。
-        _end_read_transaction(connection)
-        _run_upgrade_to(connection, HEAD_REVISION)
-        rebuilt = _reflect_after_write(connection)
-        drift = _compare(head_expected, rebuilt)
-        if drift:
-            raise SchemaMismatchError(drift, message="升级到当前 head 后结构仍与期望不一致")
-        return MigrationResult(action="upgraded", revision=HEAD_REVISION, tables=len(rebuilt.tables))
 
-    # 无版本且精确 0001 → 先严格 adopt（stamp 0001）再 upgrade 到 head。
-    _end_read_transaction(connection)
-    _run_stamp(connection)
-    _run_upgrade_to(connection, HEAD_REVISION)
-    rebuilt = _reflect_after_write(connection)
-    drift = _compare(head_expected, rebuilt)
-    if drift:
-        raise SchemaMismatchError(drift, message="认领并升级到当前 head 后结构仍与期望不一致")
-    return MigrationResult(action="adopted", revision=HEAD_REVISION, tables=len(rebuilt.tables))
+def _apply_current(connection: sa.Connection, action: str) -> MigrationResult:
+    """Apply an admitted migration inside the caller-owned transaction."""
+    config = _build_config()
+    _attach(config, connection)
+    with _REFERENCE_LOCK:
+        _assert_layout()
+        if action == "adopted":
+            command.stamp(config, BASELINE_REVISION, purge=True)
+        command.upgrade(config, HEAD_REVISION)
+    current = inspect_schema(connection, contract.READ_ONLY_POLICY)
+    return MigrationResult(action, HEAD_REVISION, current.tables)
+
+
+def apply_serve_admission(connection: sa.Connection, admission: contract.ServeAdmission) -> MigrationResult:
+    """Recheck the locked-launch plan, then migrate and bind a legacy owner atomically."""
+    action = admission.schema.action
+    with connection.begin():
+        connection.exec_driver_sql("BEGIN" if action == "unchanged" else "BEGIN IMMEDIATE")
+        current = contract.admit_serve(connection, demo=admission.demo, school_id=admission.school_id)
+        if current != admission:
+            raise contract.OwnerAdmissionError("OWNER_IMPORT_REQUIRED: workspace changed after admission")
+        if action == "unchanged":
+            return MigrationResult(action, HEAD_REVISION, admission.schema.tables)
+        result = _apply_current(connection, action)
+        if current.owner is not None:
+            connection.execute(sa.text(
+                'UPDATE "user" SET workspace_id = :uuid, workspace_generation = 1, workspace_is_demo = false '
+                'WHERE id = :id'
+            ), {"uuid": str(uuid4()), "id": current.owner.id})
+            contract.require_current_workspace(connection, demo=admission.demo, school_id=admission.school_id)
+        return result

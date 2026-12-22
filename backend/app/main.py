@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -56,10 +56,14 @@ async def _lifespan(app: FastAPI):
         raise RuntimeError('Use python -m app.cli serve; trusted listener context required')
     app.state.ready = False
     Path(settings.file_storage_root).mkdir(parents=True, exist_ok=True)
-    init_db()
-    from app.core.migrations import ensure_current
-    with engine.connect() as connection:
-        ensure_current(connection)
+    admission = context.get('schema_admission')
+    if admission is None and context.get('testing'):
+        init_db()
+    else:
+        from app.core.schema_contract import initialize_serve_database
+        if admission is None or admission.school_id != settings.school_id or admission.demo != context['demo']:
+            raise RuntimeError('Trusted workspace admission is missing or disagrees with startup settings')
+        initialize_serve_database(engine, admission)
     from app.auth.workspace import initialize_owner
     from app.db.models import UserSession
     from app.core.clock import clock
@@ -146,29 +150,34 @@ def create_app(*, startup_context=None) -> FastAPI:
 
     @app.get("/health/ready")
     def ready():
-        try:
-            with engine.connect() as connection:
-                connection.execute(text("SELECT 1"))
-        except Exception:  # noqa: BLE001
-            return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
         if not app.state.ready:
             return JSONResponse(status_code=503, content={"status": "unavailable"})
+        from app.core.schema_contract import read_only_sqlite, require_current_workspace
         from app.core.storage import storage
         if not storage.root.is_dir() or not os.access(storage.root, os.R_OK | os.W_OK):
             return JSONResponse(status_code=503, content={'status': 'unavailable', 'storage': 'down'})
-        from app.auth.workspace import verify_binding
-        try:
-            from app.core.migrations import ensure_current
-            with engine.connect() as connection:
-                ensure_current(connection)
-            with SessionLocal() as db:
-                verify_binding(db, app.state.binding)
-            if settings.redis_url:
-                from app.core.redis_bus import get_bus
+        binding = app.state.binding
+        with ExitStack() as stack:
+            try:
+                source = (read_only_sqlite(Path(engine.url.database))
+                          if engine.dialect.name == "sqlite" else engine.connect())
+                connection = stack.enter_context(source)
+                connection.execute(text("SELECT 1"))
+            except Exception:
+                return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
+            try:
+                owner = require_current_workspace(connection, demo=binding.is_demo, school_id=binding.school_id)
+                if (owner.id, owner.workspace_id) != (binding.owner_id, binding.workspace_id):
+                    raise ValueError("Workspace owner changed")
+            except Exception:
+                return JSONResponse(status_code=503, content={"status": "unavailable"})
+        if settings.redis_url:
+            from app.core.redis_bus import get_bus
+            try:
                 if not get_bus().ping():
                     raise RuntimeError('Redis unavailable')
-        except Exception:
-            return JSONResponse(status_code=503, content={"status": "unavailable"})
+            except Exception:
+                return JSONResponse(status_code=503, content={"status": "unavailable"})
         return {"status": "ok", "database": "up", "provider": settings.model_provider,
                 'exports': 'degraded' if app.state.export_subsystem_degraded else 'ready'}
 

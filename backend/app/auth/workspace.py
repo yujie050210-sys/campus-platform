@@ -6,13 +6,14 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.db_locks import begin_write_tx
 from app.core.errors import AppError
+from app.core.schema_contract import has_owner_credentials, has_workspace_binding
 from app.db.models import School, User, UserPreference
 
 
@@ -48,13 +49,8 @@ def initialize_owner(db, mode, *, allow_create=False):
         db.rollback()
         raise RuntimeError('OWNER_IMPORT_REQUIRED: workspace must contain exactly one owner')
     user = users[0]
-    try:
-        valid_uuid = str(UUID(user.workspace_id)) == user.workspace_id
-    except (ValueError, TypeError, AttributeError):
-        valid_uuid = False
-    if (not valid_uuid or user.status != 'active' or user.school_id != school.id
-            or user.workspace_is_demo != demo or user.workspace_generation < 1
-            or user.username != 'local-owner' or user.password_hash != '!'):
+    if (not has_owner_credentials(user.username, user.password_hash, user.status, user.school_id, school.id)
+            or not has_workspace_binding(user.workspace_id, user.workspace_generation, user.workspace_is_demo, demo)):
         db.rollback()
         raise RuntimeError('OWNER_BINDING_INVALID: explicit offline activation required')
     binding = Binding(user.id, user.workspace_id, school.id, demo)

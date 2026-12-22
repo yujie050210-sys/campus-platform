@@ -8,7 +8,6 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import socket
-import sqlite3
 import stat
 import sys
 import threading
@@ -81,20 +80,16 @@ def plan_paths(demo, *, data_root=None, environ=None):
 
 
 def inspect_existing(path, *, demo, school_id):
-    """Read-only admission precedes engine imports and any automatic migration."""
-    if not path.exists():
-        return
+    """Admit a workspace before importing settings or the writable engine."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.core.migrations import MigrationError
+    from app.core.schema_contract import inspect_serve_workspace
+
     _reject_links(path)
     try:
-        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
-            versions = db.execute('SELECT version_num FROM alembic_version').fetchall()
-            if versions != [('0015_remove_community',)]:
-                raise ValueError('OWNER_IMPORT_REQUIRED: back up and activate a verified copy offline')
-            users = db.execute('SELECT id, username, status, school_id, workspace_id, workspace_generation, workspace_is_demo FROM user').fetchall()
-            if len(users) != 1 or users[0][1:4] != ('local-owner', 'active', school_id) or not users[0][4] or users[0][5] < 1 or bool(users[0][6]) != demo:
-                raise ValueError('OWNER_IMPORT_REQUIRED: invalid or ambiguous owner binding')
-    except sqlite3.Error as exc:
-        raise ValueError('OWNER_IMPORT_REQUIRED: unrecognized existing workspace') from exc
+        return inspect_serve_workspace(path, demo=demo, school_id=school_id)
+    except (MigrationError, SQLAlchemyError) as exc:
+        raise ValueError('OWNER_IMPORT_REQUIRED: unrecognized workspace schema') from exc
 
 
 @contextmanager
@@ -142,18 +137,25 @@ def serve(args):
     port = args.port or (8001 if args.demo else 8000)
     if env.get('ALLOWED_ORIGINS', '') not in {'', f'http://127.0.0.1:{port}'} or env.get('DESKTOP_ORIGINS', ''):
         raise ValueError('Local release accepts only its exact listener Origin')
-    inspect_existing(paths.db, demo=args.demo, school_id=int(env.get('SCHOOL_ID', '3442')))
-    new = not paths.db.exists()
+    school_id = int(env.get('SCHOOL_ID', '3442'))
     marker = paths.root / '.initializing'
-    if marker.exists():
-        raise ValueError('Incomplete workspace initialization; preserve it for recovery')
+
+    def inspect_workspace():
+        for path in (paths.root, paths.files, paths.eval, paths.backups, marker):
+            _reject_links(path)
+        if marker.exists():
+            raise ValueError('Incomplete workspace initialization; preserve it for recovery')
+        return inspect_existing(paths.db, demo=args.demo, school_id=school_id)
+
+    inspect_workspace()
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(('127.0.0.1', port))
         listener.listen(128)
         paths.root.mkdir(parents=True, exist_ok=True)
         with workspace_lock(paths.root):
             # A competing launcher may have initialized between admission and locking.
-            inspect_existing(paths.db, demo=args.demo, school_id=int(env.get('SCHOOL_ID', '3442')))
+            admission = inspect_workspace()
+            new = admission.schema.action == 'created'
             for path in (paths.files, paths.eval, paths.backups):
                 path.mkdir(parents=True, exist_ok=True)
             if new:
@@ -169,7 +171,7 @@ def serve(args):
             from app.main import create_app
             from app.core.db import SessionLocal
             from app.auth.workspace import verify_binding
-            context = {'port': port, 'demo': args.demo, 'allow_create': new}
+            context = {'port': port, 'demo': args.demo, 'allow_create': new, 'schema_admission': admission}
             app = create_app(startup_context=context)
             server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, workers=1,
                 proxy_headers=False, forwarded_allow_ips='', access_log=False, log_level='warning'))
@@ -192,19 +194,32 @@ def serve(args):
 def package_command(args):
     # Admission must precede importing settings or the engine. Never initialize a library.
     env = launch_environment()
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.core.migrations import MigrationError
+    from app.core.schema_contract import read_only_sqlite, require_current_workspace
+
+    def inspect_workspace():
+        marker = paths.root / '.initializing'
+        for path in (paths.root, paths.db, paths.files, marker):
+            _reject_links(path)
+        if (not paths.root.is_dir() or not paths.db.is_file() or not paths.files.is_dir()
+                or marker.exists() or env.get('REDIS_URL', '').strip()):
+            raise ValueError('Existing offline personal workspace required')
+        with read_only_sqlite(paths.db) as connection:
+            return require_current_workspace(connection, demo=False, school_id=school_id)
+
     try:
         paths = plan_paths(False, environ=env)
-        if (not paths.root.is_dir() or not paths.db.is_file() or not paths.files.is_dir()
-                or (paths.root / '.initializing').exists() or env.get('REDIS_URL', '').strip()):
-            raise ValueError('Existing offline personal workspace required')
-        inspect_existing(paths.db, demo=False, school_id=int(env.get('SCHOOL_ID', '3442')))
-    except (ValueError, OSError):
-        raise ValueError('OWNER_IMPORT_REQUIRED')
+        school_id = int(env.get('SCHOOL_ID', '3442'))
+        inspect_workspace()
+    except (ValueError, OSError, MigrationError, SQLAlchemyError) as exc:
+        raise ValueError('OWNER_IMPORT_REQUIRED') from exc
     try:
         with workspace_lock(paths.root):
-            if not paths.db.is_file() or not paths.files.is_dir() or (paths.root / '.initializing').exists():
-                raise ValueError('OWNER_IMPORT_REQUIRED')
-            inspect_existing(paths.db, demo=False, school_id=int(env.get('SCHOOL_ID', '3442')))
+            try:
+                owner = inspect_workspace()
+            except (ValueError, OSError, MigrationError, SQLAlchemyError) as exc:
+                raise ValueError('OWNER_IMPORT_REQUIRED') from exc
             path = Path(args.out if args.package_action == 'export' else args.path).absolute()
             try:
                 _reject_links(path)
@@ -223,22 +238,11 @@ def package_command(args):
             os.environ.update(DATABASE_URL='sqlite:///' + paths.db.as_posix(), FILE_STORAGE_ROOT=str(paths.files),
                 EVAL_EXPORT_DIR=str(paths.eval), DEMO_MODE='false', AUTH_MODE='local')
             from app.core.db import engine, SessionLocal
-            from app.core.migrations import ensure_current
-            from app.core.errors import AppError
-            from app.auth.workspace import initialize_owner
+            from app.auth.workspace import Binding
             from app.knowledge.packages import actor_for, export_package, import_package, recover_package_files
+            binding = Binding(owner.id, owner.workspace_id, school_id, False)
             try:
-                try:
-                    with engine.connect() as connection:
-                        result = ensure_current(connection)
-                        if result.action != 'unchanged' or result.tables != 45: raise ValueError()
-                except Exception as exc:
-                    raise AppError('OWNER_IMPORT_REQUIRED', 'Workspace schema is not current', 422) from exc
                 with SessionLocal() as db:
-                    try:
-                        binding = initialize_owner(db, 'personal', allow_create=False)
-                    except Exception as exc:
-                        raise AppError('OWNER_IMPORT_REQUIRED', 'Workspace owner binding is invalid', 422) from exc
                     actor = actor_for(db, binding)
                     db.rollback()
                     recover_package_files(SessionLocal, paths.files)
