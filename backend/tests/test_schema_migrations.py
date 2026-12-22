@@ -285,56 +285,36 @@ def _drift(db_path: Path, statement: str) -> None:
         raw.commit()
 
 
-def _load_python_sqlite():
-    """载入与标准库 ``sqlite3`` 同一版本的 SQLite 动态库。
+def _sqlite_library_candidates():
+    """按优先级给出可用的 SQLite 动态库候选。
 
-    macOS 的 ``ctypes.util.find_library("sqlite3")`` 返回系统自带的
-    ``/usr/lib/libsqlite3.dylib``，版本可能低于 Python 的 ``sqlite3``；
-    旧库在 ``writable_schema=ON`` 后仍拒绝改写 ``sqlite_master``。优先选
-    报告版本与 ``sqlite3.sqlite_version`` 相同的候选库，找不到时回退原查找。
+    - macOS 的 ``ctypes.util.find_library("sqlite3")`` 返回系统
+      ``/usr/lib/libsqlite3.dylib``，它可能比 Python 自带的 SQLite 旧，
+      在 ``writable_schema=ON`` 后仍拒绝改写 ``sqlite_master``；
+    - macOS 上 Python 自带的 SQLite 可能静态链接在 ``_sqlite3`` 内，没有
+      可加载的同版本动态库；但 Homebrew 的 sqlite 动态库存在且可用；
+    - 所以不能只按版本号挑选：逐个候选尝试，能成功改写的那个即用。
     """
-    import ctypes
     import ctypes.util
 
+    candidates = []
     found = ctypes.util.find_library("sqlite3")
-    candidates = [found] if found else []
+    if found:
+        candidates.append(found)
     candidates += [
         "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
         "/opt/homebrew/lib/libsqlite3.dylib",
         "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
         "/usr/local/lib/libsqlite3.dylib",
     ]
-    fallback = None
-    for candidate in candidates:
-        try:
-            library = ctypes.CDLL(candidate)
-            library.sqlite3_libversion.restype = ctypes.c_char_p
-            version = library.sqlite3_libversion().decode("ascii", "replace")
-        except (OSError, AttributeError):
-            continue
-        if version == sqlite3.sqlite_version:
-            return library
-        if fallback is None:
-            fallback = library
-    if fallback is not None:
-        return fallback
-    return ctypes.CDLL(found or "sqlite3.dll")
+    if not candidates:
+        candidates.append("sqlite3.dll")
+    return candidates
 
 
-def _replace_ddl(db_path: Path, expression: str) -> None:
-    """改写 ``sqlite_master.sql`` 制造约束类漂移（列/类型/nullable/FK/唯一）。
-
-    标准库 ``sqlite3`` 在 ``writable_schema=ON`` 时会静默忽略对 sqlite_master
-    的写操作，只有 C API 能真正写入；这里只用 ``ctypes`` 打开本测试自己的
-    私有库文件，执行完立即关闭，不触碰任何其他数据库。
-
-    已被删除的唯一约束可能留下自动索引行，因此写完后再运行一次
-    ``PRAGMA integrity_check`` 之外的 ``REINDEX`` 不适用；这里改为让调用方
-    对「唯一约束」用例选不产生自动索引的表（见 DRIFT_CASES 注释）。
-    """
+def _replace_ddl_with(library, db_path: Path, expression: str) -> None:
     import ctypes
 
-    library = _load_python_sqlite()
     library.sqlite3_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
     library.sqlite3_exec.argtypes = [
         ctypes.c_void_p,
@@ -356,6 +336,35 @@ def _replace_ddl(db_path: Path, expression: str) -> None:
             raise RuntimeError("改写 sqlite_master 失败")
     finally:
         library.sqlite3_close(handle)
+
+
+def _replace_ddl(db_path: Path, expression: str) -> None:
+    """改写 ``sqlite_master.sql`` 制造约束类漂移（列/类型/nullable/FK/唯一）。
+
+    标准库 ``sqlite3`` 在 ``writable_schema=ON`` 时是否真的写入取决于其链接的
+    SQLite 编译；这里用 ``ctypes`` 调用 C API，并依次尝试候选动态库，第一个
+    能成功改写的库生效。只打开本测试自己的私有库文件，执行完立即关闭，
+    不触碰任何其他数据库。
+
+    已被删除的唯一约束可能留下自动索引行，因此写完后再运行一次
+    ``PRAGMA integrity_check`` 之外的 ``REINDEX`` 不适用；这里改为让调用方
+    对「唯一约束」用例选不产生自动索引的表（见 DRIFT_CASES 注释）。
+    """
+    import ctypes
+
+    failures = []
+    for candidate in _sqlite_library_candidates():
+        try:
+            library = ctypes.CDLL(candidate)
+        except OSError as exc:
+            failures.append(f"{candidate}: {exc}")
+            continue
+        try:
+            _replace_ddl_with(library, db_path, expression)
+            return
+        except (RuntimeError, AttributeError) as exc:
+            failures.append(f"{candidate}: {exc}")
+    raise RuntimeError("改写 sqlite_master 失败；候选库均不可用: " + " | ".join(failures))
 
 
 def _set_sql(table: str, replacement: str) -> str:
