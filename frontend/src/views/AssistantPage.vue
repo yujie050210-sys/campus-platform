@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ArrowUp, Award, CalendarDays, Copy, CreditCard, FileText, MapPin, Plus, Printer, Receipt, ThumbsDown, ThumbsUp, Trash2, Wrench } from "lucide-vue-next";
@@ -7,6 +7,10 @@ import SourceDrawer from "../components/SourceDrawer.vue";
 import AgentPreview from "../components/AgentPreview.vue";
 import SlidingSegmented from "../components/SlidingSegmented.vue";
 import { api, ApiError, formatDateTime, newIdempotencyKey, newRequestId } from "../api/client";
+import { createProjectConversation, withProjectQuery } from "../api/projects";
+import ContextPicker from "../components/ContextPicker.vue";
+import { FOLIO_PANEL_KEY } from "../components/panel";
+import { useProjects } from "../stores/projects";
 import { listenFocusAssistant } from "../api/desktop";
 import {
   cancelDesktopLocalGatewayStream,
@@ -49,6 +53,34 @@ const isDesktop = computed(() => isTauriRuntime());
 const auth = computed(() => (getActivePinia() ? useAuth() : null));
 const route = useRoute();
 const router = useRouter();
+/** 壳层按需面板（存在时引用在右侧「来源」页签打开；独立挂载时退回页内抽屉）。 */
+const panel = inject(FOLIO_PANEL_KEY, null);
+const projects = getActivePinia() ? useProjects() : null;
+const projectId = computed(() => {
+  const raw = route.params.projectId;
+  const id = Number(Array.isArray(raw) ? raw[0] : raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+});
+const isProjectMode = computed(() => projectId.value !== null);
+const pickerProjectId = computed(() => projectId.value ?? 0);
+const pickerRef = ref<InstanceType<typeof ContextPicker> | null>(null);
+/** 项目模式下的提示（非错误）：按轮发送尚未接入时说明草稿去向。 */
+const notice = ref("");
+/** 项目切换 / 卸载即失效：晚到的列表与消息响应一律丢弃，不回填。 */
+let viewToken = 0;
+
+function homeRoute(): string {
+  return projectId.value !== null ? `/p/${projectId.value}` : "/assistant";
+}
+
+function convRoute(id: number): string {
+  return projectId.value !== null ? `/p/${projectId.value}/c/${id}` : `/assistant/${id}`;
+}
+
+/** 项目模式下的会话级请求统一带 project_id（同所有者跨项目一律 404）。 */
+function convPath(id: number, suffix = ""): string {
+  return withProjectQuery(`/conversations/${id}${suffix}`, projectId.value);
+}
 
 const activeModelBadge = computed(() => {
   const mode =
@@ -508,6 +540,43 @@ const servicePrompts = [
   { label: "奖学金申请", question: "国家奖学金申请条件和材料是什么？", icon: Award },
 ];
 
+const visibleScopeOptions = computed(() =>
+  isProjectMode.value ? scopeOptions.filter((o) => o.value !== "study") : scopeOptions,
+);
+const composerPlaceholder = computed(() => {
+  if (isProjectMode.value) return "向 Folio 提问，输入 @ 引用资料";
+  return scope.value === "study"
+    ? "例如：帮我制定一个两周的复习计划，每天 90 分钟"
+    : scope.value === "campus"
+      ? "输入你想了解的校园问题"
+      : "针对你的资料提问";
+});
+/** 新会话（没有任何内容）时输入框居中；有消息后固定在正文下方。 */
+const isProjectEmpty = computed(
+  () =>
+    isProjectMode.value &&
+    !messages.value.length &&
+    !loading.value &&
+    !agentRuns.value.length &&
+    !offlineMemoryAnswers.value.length &&
+    !streamingDraft.value &&
+    reconcilingState.value === "idle",
+);
+const projectTitle = computed(() => {
+  const name = projects?.projectById(projectId.value)?.name;
+  return name ? `${name} · 新会话` : "新会话";
+});
+
+function onDraftInput(event: Event) {
+  if (!isProjectMode.value) return;
+  const data = (event as InputEvent).data;
+  if (typeof data === "string" && data.endsWith("@")) pickerRef.value?.openPicker();
+}
+
+function onContextPick() {
+  if (draft.value.endsWith("@")) draft.value = draft.value.slice(0, -1);
+}
+
 const canSend = computed(() => {
   if (draft.value.trim().length === 0 || sending.value) return false;
   if (reconcilingState.value === "reconciling") return false;
@@ -518,19 +587,26 @@ const canSend = computed(() => {
 const currentConversation = computed(() => conversations.value.find((item) => item.id === currentId.value) || null);
 
 async function loadConversations() {
+  const token = viewToken;
   try {
-    const data = await api<{ items: Conversation[] }>("/conversations");
+    const path =
+      projectId.value !== null ? `/conversations?project_id=${projectId.value}` : "/conversations";
+    const data = await api<{ items: Conversation[] }>(path);
+    if (token !== viewToken) return;
     conversations.value = data.items;
   } catch (err) {
+    if (token !== viewToken) return;
     listError.value = (err as ApiError).message;
   }
 }
 
 async function loadMessages(id: number) {
+  const token = viewToken;
   loading.value = true;
   error.value = "";
   try {
-    const data = await api<{ items: Message[] }>(`/conversations/${id}/messages`);
+    const data = await api<{ items: Message[] }>(convPath(id, "/messages"));
+    if (token !== viewToken) return;
     messages.value = data.items;
     newMessageIds.value = [];
     const conv = conversations.value.find((item) => item.id === id);
@@ -538,10 +614,11 @@ async function loadMessages(id: number) {
     await nextTick();
     scrollToBottom(true);
   } catch (err) {
+    if (token !== viewToken) return;
     error.value = (err as ApiError).message;
     messages.value = [];
   } finally {
-    loading.value = false;
+    if (token === viewToken) loading.value = false;
   }
 }
 
@@ -555,17 +632,18 @@ function scrollToBottom(force = false) {
 }
 
 function selectScope(next: Scope) {
+  if (isProjectMode.value && next === "study") return;
   resetCompareState();
   scope.value = next;
   if (next === "study") {
     currentId.value = null;
-    router.replace("/assistant");
+    router.replace(homeRoute());
     return;
   }
   if (currentConversation.value && currentConversation.value.scope === next) return;
   currentId.value = null;
   messages.value = [];
-  router.replace("/assistant");
+  router.replace(homeRoute());
 }
 
 function newConversation() {
@@ -576,23 +654,27 @@ function newConversation() {
   agentRuns.value = [];
   draft.value = "";
   sourceCitation.value = null;
-  router.replace("/assistant");
+  notice.value = "";
+  router.replace(homeRoute());
 }
 
 async function openConversation(item: Conversation) {
   resetCompareState();
   currentId.value = item.id;
   scope.value = item.scope as Scope;
-  await router.replace(`/assistant/${item.id}`);
+  await router.replace(convRoute(item.id));
   await loadMessages(item.id);
 }
 
 async function ensureConversation(target: Scope): Promise<number> {
   if (currentId.value) return currentId.value;
-  const conv = await api<Conversation>("/conversations", { method: "POST", body: { scope: target } });
+  const conv =
+    projectId.value !== null
+      ? await createProjectConversation(projectId.value, { scope: target })
+      : await api<Conversation>("/conversations", { method: "POST", body: { scope: target } });
   conversations.value.unshift(conv);
   currentId.value = conv.id;
-  await router.replace(`/assistant/${conv.id}`);
+  await router.replace(convRoute(conv.id));
   return conv.id;
 }
 
@@ -629,7 +711,7 @@ async function reconcileSplitCommit(
     if (unmounted || snapshot !== sendToken) return "aborted";
     try {
       const prep = await api<PrepareRetrievalResponse>(
-        `/conversations/${ctx.convId}/prepare-retrieval`,
+        convPath(ctx.convId, "/prepare-retrieval"),
         {
           method: "POST",
           body: { content: ctx.content, client_request_id: ctx.clientRequestId },
@@ -760,7 +842,7 @@ async function executeSplitLocalGateway(
 
   try {
     const committed = await api<CommitLocalAnswerResponse>(
-      `/conversations/${convId}/commit-local-answer`,
+      convPath(convId, "/commit-local-answer"),
       {
         method: "POST",
         body: {
@@ -931,9 +1013,60 @@ async function sendOfflineLocalAnswer(text: string, snapshot: number) {
   }
 }
 
+/**
+ * 项目模式（per_turn）本轮不开放按轮发送（0017 未实现）：只创建会话并保留草稿，
+ * 不调用旧发送入口（per_turn 会被后端 409 拒绝），也不伪造已发送的消息。
+ * 项目内的 legacy 会话仍走原发送链路。
+ */
+async function resolveProjectSend(text: string): Promise<"handled" | "legacy"> {
+  const pid = projectId.value;
+  if (pid === null) return "legacy";
+  let conv = currentConversation.value;
+  if (!conv && currentId.value !== null) {
+    try {
+      const data = await api<{ conversation?: Conversation }>(convPath(currentId.value));
+      conv = data?.conversation ?? null;
+      if (conv) conversations.value = [conv, ...conversations.value.filter((c) => c.id !== conv!.id)];
+    } catch (err) {
+      error.value = (err as ApiError).message || "会话读取失败，消息未发送";
+      return "handled";
+    }
+  }
+  if (conv && conv.context_mode !== "per_turn") return "legacy";
+  if (conv) {
+    notice.value = "这是按轮发送的项目会话：发送通道将在下一阶段接入，本条消息尚未发送，草稿已保留。";
+    return "handled";
+  }
+  if (sending.value) return "handled";
+  const token = viewToken;
+  sending.value = true;
+  error.value = "";
+  notice.value = "";
+  try {
+    const created = await createProjectConversation(pid, {
+      scope: scope.value === "study" ? "campus" : scope.value,
+      title: text.slice(0, 60),
+    });
+    if (token !== viewToken) return "handled";
+    conversations.value = [created, ...conversations.value.filter((c) => c.id !== created.id)];
+    currentId.value = created.id;
+    projects?.adoptNewSessionPins(pid, created.id);
+    await router.replace(convRoute(created.id));
+    if (token !== viewToken) return "handled";
+    notice.value = "已创建项目会话。按轮发送将在下一阶段接入，这条消息尚未发送，草稿已保留。";
+  } catch (err) {
+    if (token !== viewToken) return "handled";
+    error.value = isNetworkError(err) ? "网络已断开，未发送草稿已保留" : (err as ApiError).message;
+  } finally {
+    if (token === viewToken) sending.value = false;
+  }
+  return "handled";
+}
+
 async function send() {
   const text = draft.value.trim();
   if (!text || sending.value) return;
+  notice.value = "";
 
   if (offline.value) {
     if (isDesktop.value && scope.value !== "study") {
@@ -947,6 +1080,8 @@ async function send() {
         : "当前已离线，请联网后再发送提问";
     return;
   }
+
+  if (isProjectMode.value && (await resolveProjectSend(text)) === "handled") return;
 
   // D7：personal 下明确提示不支持云端本机网关分体协议
   if (isDesktopLocalGatewayMode.value && scope.value === "personal") {
@@ -1011,7 +1146,7 @@ async function send() {
       await executeSplitLocalGateway(convId, text, requestId, optimistic.id, snapshot);
       return;
     }
-    const data = await api<{ user: Message | null; assistant: Message }>(`/conversations/${convId}/messages`, {
+    const data = await api<{ user: Message | null; assistant: Message }>(convPath(convId, "/messages"), {
       method: "POST",
       body: { content: text, client_request_id: requestId },
     });
@@ -1048,7 +1183,7 @@ async function refreshCompareMessages(ctx: ReaskContext): Promise<boolean> {
     error: "",
   };
   try {
-    const fresh = await api<{ items: Message[] }>(`/conversations/${ctx.conversationId}/messages`);
+    const fresh = await api<{ items: Message[] }>(convPath(ctx.conversationId, "/messages"));
     if (!isCompareContextStillValid(ctx)) return false;
     messages.value = fresh.items;
     newMessageIds.value = [];
@@ -1153,7 +1288,7 @@ async function executeReaskRequest(ctx: ReaskContext, isReconcileRetry = false) 
       persisted = true;
     } else {
       const data = await api<{ user: Message | null; assistant: Message }>(
-        `/conversations/${ctx.conversationId}/messages`,
+        convPath(ctx.conversationId, "/messages"),
         {
           method: "POST",
           body: { content: ctx.originalQuestion, client_request_id: ctx.newRequestId },
@@ -1238,7 +1373,7 @@ async function reconcileReaskCompare() {
     error: "",
   };
   try {
-    const fresh = await api<{ items: Message[] }>(`/conversations/${ctx.conversationId}/messages`);
+    const fresh = await api<{ items: Message[] }>(convPath(ctx.conversationId, "/messages"));
     if (!isCompareContextStillValid(ctx)) return;
     const foundNew = fresh.items.find(
       (m) => m.role === "assistant" && m.request_id === ctx.newRequestId,
@@ -1291,7 +1426,7 @@ async function cancelPending() {
   cancelling.value = true;
   try {
     const data = await api<{ user: Message | null; assistant: Message }>(
-      `/conversations/${cancelConvId}/messages/cancel`,
+      convPath(cancelConvId, "/messages/cancel"),
       {
         method: "POST",
         body: { request_id: cancelRequestId },
@@ -1369,7 +1504,7 @@ function askService(question: string) {
     currentId.value = null;
     messages.value = [];
     agentRuns.value = [];
-    void router.replace("/assistant");
+    void router.replace(homeRoute());
   }
   draft.value = question;
   void send();
@@ -1379,10 +1514,10 @@ let sourceTrigger: HTMLElement | null = null;
 
 async function openSource(citationId: number) {
   // 记住首次打开面板的触发控件：Esc/关闭时把焦点还回去（换源不覆盖）
-  if (sourceCitation.value == null && document.activeElement instanceof HTMLElement) {
+  if (sourceCitation.value == null && !panel && document.activeElement instanceof HTMLElement) {
     sourceTrigger = document.activeElement;
   }
-  sourceCitation.value = citationId;
+  if (!panel) sourceCitation.value = citationId;
   await router.replace({ query: { ...route.query, citation: String(citationId) } });
 }
 
@@ -1448,13 +1583,13 @@ async function submitDownFeedback(message: Message) {
 async function rename(item: Conversation) {
   const next = window.prompt("重命名会话", item.title);
   if (!next || next === item.title) return;
-  await api(`/conversations/${item.id}`, { method: "PATCH", body: { title: next } });
+  await api(convPath(item.id), { method: "PATCH", body: { title: next } });
   item.title = next;
 }
 
 async function remove(item: Conversation) {
   if (!window.confirm(`删除会话「${item.title}」？`)) return;
-  await api(`/conversations/${item.id}`, { method: "DELETE" });
+  await api(convPath(item.id), { method: "DELETE" });
   conversations.value = conversations.value.filter((c) => c.id !== item.id);
   if (currentId.value === item.id) newConversation();
 }
@@ -1477,17 +1612,49 @@ function onClarifyChoose(run: AgentRunView, candidate: AgentClarifyCandidate) {
   void runAgent(`${run.message} ${candidate.title}`);
 }
 
+function resetForProjectSwitch() {
+  viewToken += 1;
+  sendToken += 1;
+  resetCompareState();
+  clearReconcileTimer();
+  abortActiveGatewayStream();
+  reconcilingState.value = "idle";
+  reconcileContext.value = null;
+  streamingDraft.value = "";
+  sending.value = false;
+  cancelling.value = false;
+  pendingRequestId.value = null;
+  pendingConversationId.value = null;
+  currentId.value = null;
+  messages.value = [];
+  newMessageIds.value = [];
+  agentRuns.value = [];
+  offlineMemoryAnswers.value = [];
+  conversations.value = [];
+  error.value = "";
+  notice.value = "";
+  listError.value = "";
+  sourceCitation.value = null;
+  loading.value = false;
+}
+
 watch(
-  () => route.params.id,
-  async (value) => {
-    if (value) {
-      const id = Number(value);
+  () => [route.params.projectId, route.params.id] as const,
+  async ([rawProject, rawId], prev) => {
+    const projectChanged = String(rawProject ?? "") !== String(prev?.[0] ?? "");
+    const id = rawId ? Number(rawId) : null;
+    if (projectChanged) {
+      // 切项目：旧项目的在途请求全部作废，草稿保留在输入框
+      resetForProjectSwitch();
+      if (!offline.value) await loadConversations();
+    }
+    if (id) {
       if (id !== currentId.value) {
         resetCompareState();
         currentId.value = id;
         await loadMessages(id);
       }
-    } else {
+    } else if (!projectChanged) {
       resetCompareState();
       currentId.value = null;
       messages.value = [];
@@ -1505,6 +1672,7 @@ watch(
 watch(
   () => route.query.citation,
   (value) => {
+    if (panel) return;
     sourceCitation.value = value ? Number(value) : null;
   },
 );
@@ -1525,6 +1693,7 @@ watch(
 
 onBeforeUnmount(() => {
   unmounted = true;
+  viewToken += 1;
   resetCompareState();
   clearReconcileTimer();
   abortActiveGatewayStream();
@@ -1548,10 +1717,14 @@ onMounted(async () => {
     currentId.value = id;
     await loadMessages(id);
   }
-  if (route.query.scope && ["campus", "personal", "study"].includes(String(route.query.scope))) {
+  if (
+    route.query.scope &&
+    ["campus", "personal", "study"].includes(String(route.query.scope)) &&
+    !(isProjectMode.value && route.query.scope === "study")
+  ) {
     scope.value = route.query.scope as Scope;
   }
-  if (route.query.citation) sourceCitation.value = Number(route.query.citation);
+  if (!panel && route.query.citation) sourceCitation.value = Number(route.query.citation);
   // 问 AI 交接：/assistant?q=… 预填输入框，由学生确认发送
   const handoff = route.query.q;
   if (typeof handoff === "string" && handoff.trim()) {
@@ -1561,10 +1734,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="assistant">
+  <div class="assistant" :class="{ 'is-project': isProjectMode }">
     <div class="assistant__inner" :class="{ 'with-source': sourceCitation }">
       <!-- 会话侧栏 -->
-      <aside class="conv-list">
+      <aside v-if="!isProjectMode" class="conv-list">
         <button class="btn btn-primary btn-sm new-btn" type="button" @click="newConversation">
           <Plus :size="13" /> 新建会话
         </button>
@@ -1595,9 +1768,9 @@ onMounted(async () => {
       </aside>
 
       <!-- 主区 -->
-      <section class="workspace">
+      <section class="workspace" :class="{ 'is-empty': isProjectEmpty }">
         <header class="workspace-head">
-          <SlidingSegmented v-model="scopeModel" :options="scopeOptions" label="提问范围" />
+          <SlidingSegmented v-model="scopeModel" :options="visibleScopeOptions" label="提问范围" />
           <div class="row wrap">
             <RouterLink
               to="/settings/ai"
@@ -1676,7 +1849,8 @@ onMounted(async () => {
             <h1 v-if="messages.length || loading" class="sr-only" data-page-title tabindex="-1">
               {{ currentConversation?.title || "助手" }}
             </h1>
-            <div v-if="!messages.length && !loading" class="welcome">
+            <h1 v-else-if="isProjectMode" class="sr-only" data-page-title tabindex="-1">{{ projectTitle }}</h1>
+            <div v-if="!messages.length && !loading && !isProjectMode" class="welcome">
               <p class="eyebrow">{{ scope === "campus" ? "校园公开知识" : "我的学习资料" }}</p>
               <h1 class="display-md" data-page-title>
                 {{ scope === "campus" ? "问一条规定，先看依据。" : "围绕自己的资料提问。" }}
@@ -2159,32 +2333,41 @@ onMounted(async () => {
           </div>
         </div>
 
+        <div class="composer-dock">
         <p v-if="error" class="composer-error">{{ error }}</p>
+        <p v-else-if="notice" class="composer-error is-info" role="status" data-testid="project-turn-notice">{{ notice }}</p>
 
-        <form class="composer" @submit.prevent="send">
+        <form class="composer" :class="{ 'is-project': isProjectMode }" @submit.prevent="send">
           <textarea
             ref="composerInputRef"
             v-model="draft"
             class="composer-input"
-            :placeholder="
-              scope === 'study'
-                ? '例如：帮我制定一个两周的复习计划，每天 90 分钟'
-                : scope === 'campus'
-                  ? '输入你想了解的校园问题'
-                  : '针对你的资料提问'
-            "
+            :placeholder="composerPlaceholder"
             rows="2"
             @keydown="onKeydown"
+            @input="onDraftInput"
             @compositionstart="composing = true"
             @compositionend="composing = false"
           />
-          <button class="send-btn" type="submit" :disabled="!canSend" aria-label="发送">
+          <div v-if="isProjectMode" class="composer-foot">
+            <ContextPicker
+              ref="pickerRef"
+              :project-id="pickerProjectId"
+              :conversation-id="currentId"
+              @pick="onContextPick"
+            />
+            <button class="send-btn" type="submit" :disabled="!canSend" aria-label="发送">
+              <ArrowUp :size="17" />
+            </button>
+          </div>
+          <button v-else class="send-btn" type="submit" :disabled="!canSend" aria-label="发送">
             <ArrowUp :size="17" />
           </button>
         </form>
         <p class="composer-note">
           Enter 发送，Shift + Enter 换行 · 回答基于检索到的已发布片段，相似度不代表答案正确概率
         </p>
+        </div>
       </section>
 
       <Transition name="m-drawer">
@@ -2233,6 +2416,102 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* ---------- 项目模式（Folio 首页）：会话由壳层左栏展示，这里只留对话与输入区 ---------- */
+.composer-dock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.assistant.is-project {
+  height: calc(100vh - var(--desktop-titlebar-h, 0px) - 56px);
+  min-height: 420px;
+  padding: 0;
+}
+
+.assistant.is-project .assistant__inner {
+  gap: 0;
+  padding: 0 clamp(20px, 5vw, 63px);
+}
+
+.assistant.is-project .workspace {
+  position: relative;
+}
+
+.assistant.is-project .workspace-head {
+  min-height: 44px;
+  padding: 10px 4px 0;
+  border-bottom: 0;
+}
+
+.assistant.is-project .conversation {
+  padding: 12px 4px 0;
+}
+
+/* 新会话：输入框居中；有消息后回到正文下方 */
+.workspace.is-empty .conversation {
+  padding: 0;
+}
+
+.workspace.is-empty .composer-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.assistant.is-project .composer {
+  width: 100%;
+  max-width: 760px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 13px 11px 16px;
+  border: 1px solid var(--fo-border, #d9dce0);
+  border-radius: 17px;
+  background: var(--fo-base, #fff);
+  box-shadow: var(--fo-compose-shadow, 0 4px 15px -5px rgba(25, 32, 53, 0.094), 0 1.2px 3px rgba(16, 20, 41, 0.031));
+}
+
+.assistant.is-project .composer:focus-within {
+  background: var(--fo-base, #fff);
+  border-color: var(--fo-border-focus, #afb7c4);
+  box-shadow: var(--fo-compose-shadow, 0 4px 15px -5px rgba(25, 32, 53, 0.094), 0 1.2px 3px rgba(16, 20, 41, 0.031));
+}
+
+.assistant.is-project .composer-input {
+  min-height: 25px;
+  padding: 0 3px;
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.assistant.is-project .composer-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.assistant.is-project .composer-foot .fo-ctx {
+  flex: 1;
+  min-width: 0;
+}
+
+.assistant.is-project .composer-foot .send-btn {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  background: var(--fo-ink, #1d2024);
+  color: var(--fo-base, #fff);
+}
+
+.composer-error.is-info {
+  color: var(--fo-muted, #696e76);
+}
+
 .assistant {
   height: calc(100vh - var(--desktop-titlebar-h, 0px) - var(--nav-height) - 44px);
   min-height: 500px;
@@ -3068,10 +3347,17 @@ onMounted(async () => {
 }
 
 @media (max-width: 734px) {
-  .assistant {
+  .assistant,
+  .assistant.is-project {
     height: auto;
     min-height: calc(100vh - 96px);
     padding: 0 12px 12px;
+  }
+  .assistant.is-project .assistant__inner {
+    padding: 0;
+  }
+  .workspace.is-empty {
+    min-height: 62vh;
   }
   .workspace-head {
     padding: 8px 4px 10px;

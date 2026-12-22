@@ -289,15 +289,16 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     });
     await flushPromises();
 
-    // Left grouped sidebar has 5 primary items + Settings
+    // F02-02 Folio 左栏：胶囊导航（对话 / 知识库 / 任务 / 校园 / 设置）+「更多」（今日 / 课表 / 记录）
     const rail = wrapper.find('[data-testid="primary-icon-rail"]');
     expect(rail.exists()).toBe(true);
     expect(rail.text()).toContain("今日");
     expect(rail.text()).toContain("知识库");
-    expect(rail.text()).toContain("助手");
+    expect(rail.text()).toContain("对话");
     expect(rail.text()).toContain("课表");
     expect(rail.text()).toContain("记录");
     expect(rail.text()).toContain("设置");
+    expect(rail.findAll(".fo-glasspane")).toHaveLength(1);
 
     // Personal workspace MUST NOT show demo badge or demo reset button
     expect(wrapper.find('[data-testid="topbar-demo-badge"]').exists()).toBe(false);
@@ -900,7 +901,9 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(appWrap.find(".day-stats").text()).toContain("连续打卡");
     expect(appWrap.find('[data-testid="rail-profile-trigger"]').exists()).toBe(false);
     // R10 shell & TodayPage visual foundation contracts
-    expect(appWrap.find(".shell-mesh").exists()).toBe(true);
+    // F02-02：Folio 浅底壳层不再铺背景网格（正文保持实底），左栏改 .fo-side
+    expect(appWrap.find(".shell-mesh").exists()).toBe(false);
+    expect(appWrap.find(".fo-side").exists()).toBe(true);
     expect(appWrap.find(".topbar-inner").exists()).toBe(true);
     expect(appWrap.find(".app-main__inner").exists()).toBe(true);
     expect(appWrap.find(".topbar-search-pill").exists()).toBe(true);

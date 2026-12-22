@@ -1,0 +1,339 @@
+/**
+ * F02-02 项目层 API（codex/0016-project 契约）。
+ *
+ * - 项目：GET/POST /projects，GET/PATCH /projects/{p}（expected_revision，409 REVISION_CONFLICT）
+ * - 来源意向：GET/PUT /projects/{p}/sources（整体替换，空数组清空）
+ * - 候选：GET /projects/{p}/context-options?q&kinds&cursor&limit
+ *
+ * context-options 宽松解析且永不抛出：字段缺失、旧后端、离线都降级为空列表 + degraded，
+ * 供 @ 选择器在失败时继续可用。其余接口失败照常抛 ApiError，由调用方决定回退。
+ */
+import { api } from "./client";
+import type { Conversation } from "./types";
+
+export type ProjectSourceKind = "file" | "pack" | "session";
+export const PROJECT_SOURCE_KINDS: readonly ProjectSourceKind[] = ["file", "pack", "session"];
+export type ProjectSourceMode = "default" | "fixed";
+
+export interface Project {
+  id: number;
+  name: string;
+  description: string;
+  is_default: boolean;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectSource {
+  kind: ProjectSourceKind;
+  source_id: string;
+  version: string;
+  mode: ProjectSourceMode;
+  /** 后端 sources 列表不一定带标题；缺省时由调用方用候选标题补。 */
+  title?: string;
+}
+
+export interface ProjectSourcesResult {
+  project_id: number;
+  revision: number;
+  items: ProjectSource[];
+}
+
+export interface ContextOption {
+  kind: ProjectSourceKind;
+  source_id: string;
+  version: string;
+  title: string;
+  /** 归属：后端可选字段；缺省时由调用方回退为当前项目名。 */
+  owner: string;
+  /** 预览：后端可选字段；缺省为空。 */
+  preview: string;
+}
+
+export interface ContextOptionsResult {
+  items: ContextOption[];
+  nextCursor: string | null;
+  degraded: boolean;
+  message: string;
+}
+
+export interface ContextOptionsQuery {
+  q?: string;
+  kinds?: readonly ProjectSourceKind[];
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}
+
+export const KIND_LABELS: Record<ProjectSourceKind, string> = {
+  file: "文件",
+  pack: "知识包",
+  session: "会话",
+};
+
+function rec(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function text(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return fallback;
+}
+
+function positiveInt(value: unknown): number | null {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function isKind(value: unknown): value is ProjectSourceKind {
+  return value === "file" || value === "pack" || value === "session";
+}
+
+function isMode(value: unknown): value is ProjectSourceMode {
+  return value === "default" || value === "fixed";
+}
+
+function itemsOf(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  const items = rec(raw).items;
+  return Array.isArray(items) ? items : [];
+}
+
+export function parseProject(raw: unknown): Project | null {
+  const r = rec(raw);
+  const id = positiveInt(r.id);
+  if (id === null) return null;
+  return {
+    id,
+    name: text(r.name).trim() || "未命名项目",
+    description: text(r.description),
+    is_default: r.is_default === true,
+    revision: positiveInt(r.revision) ?? 1,
+    created_at: text(r.created_at),
+    updated_at: text(r.updated_at),
+  };
+}
+
+export function parseProjectList(raw: unknown): Project[] {
+  return itemsOf(raw)
+    .map(parseProject)
+    .filter((p): p is Project => p !== null);
+}
+
+export function parseSource(raw: unknown): ProjectSource | null {
+  const r = rec(raw);
+  if (!isKind(r.kind) || !text(r.source_id)) return null;
+  return {
+    kind: r.kind,
+    source_id: text(r.source_id),
+    version: text(r.version),
+    mode: isMode(r.mode) ? r.mode : "default",
+    title: text(r.title).trim() || undefined,
+  };
+}
+
+export function parseSourcesResult(raw: unknown, fallbackProjectId: number): ProjectSourcesResult {
+  const r = rec(raw);
+  return {
+    project_id: positiveInt(r.project_id) ?? fallbackProjectId,
+    revision: positiveInt(r.revision) ?? 1,
+    items: itemsOf(r.items)
+      .map(parseSource)
+      .filter((s): s is ProjectSource => s !== null),
+  };
+}
+
+export function parseContextOption(raw: unknown): ContextOption | null {
+  const r = rec(raw);
+  if (!isKind(r.kind) || !text(r.source_id)) return null;
+  return {
+    kind: r.kind,
+    source_id: text(r.source_id),
+    version: text(r.version),
+    title: text(r.title).trim() || "未命名资料",
+    owner:
+      text(r.owner).trim() ||
+      text(r.owner_label).trim() ||
+      text(r.scope_label).trim() ||
+      text(r.project_name).trim() ||
+      text(r.scope).trim(),
+    preview:
+      text(r.preview).trim() ||
+      text(r.snippet).trim() ||
+      text(r.locator_text).trim() ||
+      text(r.path).trim(),
+  };
+}
+
+export function parseContextOptions(raw: unknown): { items: ContextOption[]; nextCursor: string | null } {
+  const r = rec(raw);
+  return {
+    items: itemsOf(r.items)
+      .map(parseContextOption)
+      .filter((o): o is ContextOption => o !== null),
+    nextCursor: text(r.next_cursor) || null,
+  };
+}
+
+function parseConversations(raw: unknown): Conversation[] {
+  return itemsOf(raw).filter((item): item is Conversation => positiveInt(rec(item).id) !== null);
+}
+
+function newKey(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `folio-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export async function listProjects(): Promise<Project[]> {
+  return parseProjectList(await api<unknown>("/projects"));
+}
+
+export async function createProject(name: string, description = ""): Promise<Project> {
+  const project = parseProject(
+    await api<unknown>("/projects", {
+      method: "POST",
+      body: { name, description },
+      headers: { "X-Idempotency-Key": newKey() },
+    }),
+  );
+  if (!project) throw new Error("项目创建结果无效");
+  return project;
+}
+
+export async function getProject(projectId: number): Promise<Project> {
+  const project = parseProject(await api<unknown>(`/projects/${projectId}`));
+  if (!project) throw new Error("项目不存在或已不可访问");
+  return project;
+}
+
+export async function patchProject(
+  projectId: number,
+  input: { expected_revision: number; name?: string; description?: string },
+): Promise<Project> {
+  const project = parseProject(
+    await api<unknown>(`/projects/${projectId}`, {
+      method: "PATCH",
+      body: input,
+      headers: { "X-Idempotency-Key": newKey() },
+    }),
+  );
+  if (!project) throw new Error("项目更新结果无效");
+  return project;
+}
+
+export async function getProjectSources(projectId: number): Promise<ProjectSourcesResult> {
+  return parseSourcesResult(await api<unknown>(`/projects/${projectId}/sources`), projectId);
+}
+
+export async function replaceProjectSources(
+  projectId: number,
+  input: { expected_revision: number; sources: ProjectSource[] },
+): Promise<ProjectSourcesResult> {
+  const body = {
+    expected_revision: input.expected_revision,
+    sources: input.sources.map((s) => ({
+      kind: s.kind,
+      source_id: s.source_id,
+      version: s.version,
+      mode: s.mode,
+    })),
+  };
+  return parseSourcesResult(
+    await api<unknown>(`/projects/${projectId}/sources`, {
+      method: "PUT",
+      body,
+      headers: { "X-Idempotency-Key": newKey() },
+    }),
+    projectId,
+  );
+}
+
+/** 候选列表：永不抛出，失败/离线降级为空列表。 */
+export async function listContextOptions(
+  projectId: number,
+  query: ContextOptionsQuery = {},
+): Promise<ContextOptionsResult> {
+  const params = new URLSearchParams();
+  const q = (query.q || "").trim();
+  if (q) params.set("q", q);
+  if (query.kinds && query.kinds.length) params.set("kinds", query.kinds.join(","));
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.limit) params.set("limit", String(query.limit));
+  const qs = params.toString();
+  try {
+    const raw = await api<unknown>(
+      `/projects/${projectId}/context-options${qs ? `?${qs}` : ""}`,
+      { signal: query.signal, timeoutMs: 8_000 },
+    );
+    const parsed = parseContextOptions(raw);
+    return { ...parsed, degraded: false, message: "" };
+  } catch (err) {
+    return {
+      items: [],
+      nextCursor: null,
+      degraded: true,
+      message: err instanceof Error ? err.message : "资料候选暂不可用",
+    };
+  }
+}
+
+export async function listProjectConversations(projectId: number): Promise<Conversation[]> {
+  return parseConversations(await api<unknown>(`/conversations?project_id=${projectId}`));
+}
+
+/** 项目内会话：显式 project_id + per_turn（后端要求两者同时提供）。 */
+export async function createProjectConversation(
+  projectId: number,
+  input: { scope?: string; title?: string } = {},
+): Promise<Conversation> {
+  const body: Record<string, unknown> = {
+    project_id: projectId,
+    context_mode: "per_turn",
+  };
+  if (input.scope) body.scope = input.scope;
+  if (input.title) body.title = input.title;
+  return api<Conversation>("/conversations", {
+    method: "POST",
+    body,
+    headers: { "X-Idempotency-Key": newKey() },
+  });
+}
+
+/**
+ * 旧深链 /assistant/:id 的归属定位：
+ * - legacy 会话可直读（不带 project_id），有 project_id 即归属；
+ * - per_turn 会话直读按契约 404（必须带 project_id），此时逐个项目查会话列表定位。
+ * 任何失败都返回 null，由调用方保持旧深链可用。
+ */
+export async function findConversationProject(conversationId: number): Promise<number | null> {
+  try {
+    const data = await api<{ conversation?: { project_id?: number | null } }>(
+      `/conversations/${conversationId}`,
+    );
+    const projectId = data?.conversation?.project_id;
+    if (typeof projectId === "number" && projectId > 0) return projectId;
+    return null;
+  } catch {
+    /* per_turn 会话或不可访问：继续在项目里找 */
+  }
+  try {
+    for (const project of await listProjects()) {
+      const items = await listProjectConversations(project.id);
+      if (items.some((item) => item.id === conversationId)) return project.id;
+    }
+  } catch {
+    /* 兼容回退 */
+  }
+  return null;
+}
+
+/** 项目模式下的会话级请求统一带上 project_id（同所有者跨项目一律 404）。 */
+export function withProjectQuery(path: string, projectId: number | null): string {
+  if (projectId === null) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}project_id=${projectId}`;
+}
