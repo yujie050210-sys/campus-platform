@@ -293,11 +293,21 @@ def _sqlite_library_candidates():
       在 ``writable_schema=ON`` 后仍拒绝改写 ``sqlite_master``；
     - macOS 上 Python 自带的 SQLite 可能静态链接在 ``_sqlite3`` 内，没有
       可加载的同版本动态库；但 Homebrew 的 sqlite 动态库存在且可用；
-    - 所以不能只按版本号挑选：逐个候选尝试，能成功改写的那个即用。
+    - 所以不能只按版本号挑选：逐个候选尝试，能成功改写的那个即用；
+    - Windows 的 ``find_library`` 可能命中 PATH 上无关的 sqlite3.dll（如
+      AWS CLI 自带的），所以先试 Python 安装目录里的 ``DLLs/sqlite3.dll``。
     """
     import ctypes.util
+    import os
+    import sys
 
     candidates = []
+    if os.name == "nt":
+        base = sys.base_prefix
+        candidates += [
+            os.path.join(base, "DLLs", "sqlite3.dll"),
+            os.path.join(base, "sqlite3.dll"),
+        ]
     found = ctypes.util.find_library("sqlite3")
     if found:
         candidates.append(found)
@@ -362,7 +372,7 @@ def _replace_ddl(db_path: Path, expression: str) -> None:
         try:
             _replace_ddl_with(library, db_path, expression)
             return
-        except (RuntimeError, AttributeError) as exc:
+        except (RuntimeError, AttributeError, OSError) as exc:
             failures.append(f"{candidate}: {exc}")
     raise RuntimeError("改写 sqlite_master 失败；候选库均不可用: " + " | ".join(failures))
 
