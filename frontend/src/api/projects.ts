@@ -72,6 +72,24 @@ export const KIND_LABELS: Record<ProjectSourceKind, string> = {
   session: "会话",
 };
 
+export const SCOPE_LABELS: Record<string, string> = { personal: "个人资料", campus: "校园资料", project: "当前项目" };
+export function formatScopeLabel(raw: string): string {
+  const key = (raw || "").trim();
+  if (!key) return "";
+  return Object.prototype.hasOwnProperty.call(SCOPE_LABELS, key) ? SCOPE_LABELS[key] : "其他";
+}
+
+/**
+ * 归属展示（渲染层用）：纯英文的 scope 键翻译成中文，未知键显示「其他」，不把英文原样漏到界面；
+ * 解析层已格式化过的中文标签与项目名原样显示。空值返回空串，由调用方回退「当前项目」。
+ */
+export function formatOwnerLabel(raw: string): string {
+  const key = (raw || "").trim();
+  if (!key) return "";
+  if (!/^[\x20-\x7E]+$/.test(key)) return key;
+  return formatScopeLabel(key);
+}
+
 function rec(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -160,7 +178,7 @@ export function parseContextOption(raw: unknown): ContextOption | null {
       text(r.owner_label).trim() ||
       text(r.scope_label).trim() ||
       text(r.project_name).trim() ||
-      text(r.scope).trim(),
+      formatScopeLabel(text(r.scope)),
     preview:
       text(r.preview).trim() ||
       text(r.snippet).trim() ||

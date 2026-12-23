@@ -37,7 +37,7 @@ import SyncConflictDrawer from "./SyncConflictDrawer.vue";
 import WorkspaceSubnav from "./WorkspaceSubnav.vue";
 import { useCampusPreferences } from "../campus/preferences";
 import { isNavItemActive, MORE_NAV_ITEMS, PRIMARY_RAIL_ITEMS, type NavItem } from "./nav";
-import { KIND_LABELS } from "../api/projects";
+import { formatOwnerLabel, KIND_LABELS } from "../api/projects";
 
 const look = useCampusPreferences();
 watch(
@@ -1061,7 +1061,7 @@ onMounted(async () => {
                 <div v-for="item in panelItems" :key="`${item.kind}:${item.source_id}`" class="fo-panel__item">
                   <div class="fo-panel__item-main">
                     <b>{{ item.title }}</b>
-                    <small>{{ KIND_LABELS[item.kind] }} · {{ item.owner }}</small>
+                    <small>{{ KIND_LABELS[item.kind] }} · {{ formatOwnerLabel(item.owner) || "当前项目" }}</small>
                   </div>
                   <button
                     type="button"

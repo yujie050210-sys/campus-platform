@@ -11,6 +11,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { AtSign, Check, FileText, Loader2, MessageSquare, Package, Plus, X } from "lucide-vue-next";
 import {
+  formatOwnerLabel,
   KIND_LABELS,
   listContextOptions,
   PROJECT_SOURCE_KINDS,
@@ -55,6 +56,11 @@ const stateOf = (key: string): ContextState | null => store.stateOf(props.projec
 
 function kindLabel(kind: ProjectSourceKind): string {
   return KIND_LABELS[kind];
+}
+
+/** 归属：空值回退「当前项目」，英文 scope 键翻译成中文（旧的本地缓存值也走这里）。 */
+function ownerLabel(owner: string): string {
+  return formatOwnerLabel(owner) || "当前项目";
 }
 
 function nextState(state: ContextState): ContextState {
@@ -172,7 +178,7 @@ defineExpose({ openPicker, closePicker });
         <span class="fo-ctx__chip-text">
           <b>{{ item.title }}</b>
           <small>
-            {{ kindLabel(item.kind) }} · {{ item.owner }}<template v-if="item.preview"> · {{ item.preview }}</template>
+            {{ kindLabel(item.kind) }} · {{ ownerLabel(item.owner) }}<template v-if="item.preview"> · {{ item.preview }}</template>
           </small>
         </span>
         <button
@@ -294,7 +300,7 @@ defineExpose({ openPicker, closePicker });
             <component :is="KIND_ICONS[option.kind]" :size="15" aria-hidden="true" />
             <span class="fo-ctx__opt-text">
               <b>{{ option.title }}</b>
-              <small>{{ kindLabel(option.kind) }} · {{ option.owner || "当前项目" }}</small>
+              <small>{{ kindLabel(option.kind) }} · {{ ownerLabel(option.owner) }}</small>
               <small v-if="option.preview" class="fo-ctx__preview">{{ option.preview }}</small>
             </span>
             <span v-if="stateOf(contextKey(option))" class="fo-ctx__picked">

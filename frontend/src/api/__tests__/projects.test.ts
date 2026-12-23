@@ -11,6 +11,8 @@ vi.mock("../client", () => {
 import { api } from "../client";
 import {
   findConversationProject,
+  formatOwnerLabel,
+  formatScopeLabel,
   listContextOptions,
   parseContextOption,
   parseProjectList,
@@ -40,9 +42,36 @@ describe("projects api (codex/0016-project contract)", () => {
       source_id: "12",
       version: "v3",
       title: "教务规定.pdf",
-      owner: "campus",
+      owner: "校园资料",
       preview: "第三条 ……",
     });
+
+    // scope=project → 当前项目
+    expect(parseContextOption({ kind: "file", source_id: "1", version: "v1", scope: "project" })?.owner).toBe(
+      "当前项目",
+    );
+    // 显式 owner 优先于 scope
+    expect(
+      parseContextOption({
+        kind: "file",
+        source_id: "1",
+        version: "v1",
+        owner: "奖学金项目",
+        scope: "campus",
+      })?.owner,
+    ).toBe("奖学金项目");
+    expect(
+      parseContextOption({
+        kind: "file",
+        source_id: "1",
+        version: "v1",
+        project_name: "毕业设计",
+        scope: "personal",
+      })?.owner,
+    ).toBe("毕业设计");
+    // 未知 scope 不得原样漏英文
+    expect(parseContextOption({ kind: "file", source_id: "1", version: "v1", scope: "shared" })?.owner).toBe("其他");
+    expect(parseContextOption({ kind: "file", source_id: "1", version: "v1", scope: "toString" })?.owner).toBe("其他");
 
     // 数字 source_id、缺标题、未知类型
     expect(parseContextOption({ kind: "pack", source_id: 7, version: "v1" })).toMatchObject({
@@ -67,7 +96,7 @@ describe("projects api (codex/0016-project contract)", () => {
       expect.objectContaining({ timeoutMs: 8_000 }),
     );
     expect(ok.degraded).toBe(false);
-    expect(ok.items[0].owner).toBe("personal");
+    expect(ok.items[0].owner).toBe("个人资料");
     expect(ok.nextCursor).toBe("session:3");
 
     mockedApi.mockRejectedValueOnce(new Error("网络已断开"));
@@ -95,6 +124,20 @@ describe("projects api (codex/0016-project contract)", () => {
     mockedApi.mockReset();
     mockedApi.mockRejectedValue(new Error("offline"));
     expect(await findConversationProject(5)).toBeNull();
+  });
+
+  it("formats scope and owner labels for display", () => {
+    expect(formatScopeLabel("personal")).toBe("个人资料");
+    expect(formatScopeLabel("campus")).toBe("校园资料");
+    expect(formatScopeLabel("project")).toBe("当前项目");
+    expect(formatScopeLabel("shared")).toBe("其他");
+    expect(formatScopeLabel("")).toBe("");
+    // 渲染层：解析后的中文标签与项目名原样显示；旧缓存里的英文键翻译；未知英文键 → 其他
+    expect(formatOwnerLabel("校园资料")).toBe("校园资料");
+    expect(formatOwnerLabel("默认项目")).toBe("默认项目");
+    expect(formatOwnerLabel("campus")).toBe("校园资料");
+    expect(formatOwnerLabel("shared")).toBe("其他");
+    expect(formatOwnerLabel("")).toBe("");
   });
 
   it("parses project and source lists defensively", () => {

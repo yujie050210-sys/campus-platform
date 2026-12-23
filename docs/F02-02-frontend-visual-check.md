@@ -1,6 +1,6 @@
 # F02-02 前端视觉对照与验证记录（Folio 轻玻璃壳层）
 
-分支 `codex/folio-shell`。本文件记录**当前真实状态**：截图对照未完成，以下为代码层核对与自动化结果。
+分支 `codex/folio-shell`。截图对照未完成，以下为代码层核对与自动化结果。
 
 ## 1. 对照 Folio-Glass-V2 的要点（代码层核对，未截图）
 
@@ -27,20 +27,36 @@
 4. 项目模式（per_turn）本轮不能发送消息：页面只创建会话、保留草稿并提示，逐轮发送在后续阶段接入。
 5. 壳层不再铺背景网格（`.shell-mesh`），与 V2 浅底实底一致，但既有 r3 测试断言已相应更新。
 
-## 3. 自动化结果（已观测）
+## 3. P1 修复（agy 复查）：候选归属不漏英文
 
-- `npm run typecheck`：通过，无报错。
-- `npm test`（默认 5s 超时，本机高负载）：350 个中 340 通过、10 失败；失败为 9 个超时和 r3 的 R10 用例。
-- `npx vitest run --testTimeout=60000`：350 个中 347 通过、3 失败：
-  - `ImportPreview` 5001 行分页：60s 仍超时（单独运行可通过，负载相关）。
-  - `h6-bm25` 性能门槛：中位数 177ms，要求 < 50ms（负载相关）。
-  - `notifications` 路由断言：全量并发下期望 `/today`、实际 `/design`；单独运行该文件 11/11 通过，原因未定位。
+- `api/projects.ts`：新增 `SCOPE_LABELS` 与 `formatScopeLabel`（personal → 个人资料、campus → 校园资料、project → 当前项目、未知 → 其他）。`parseContextOption` 的归属改为显式 owner / owner_label / scope_label / project_name 优先，缺省时用 `formatScopeLabel(scope)`。
+- 渲染层新增 `formatOwnerLabel`：纯英文键翻译（未知 → 其他），已格式化的中文标签与项目名原样显示。`ContextPicker.vue`（标签与候选列表）和 `AppShell.vue`（右侧面板）都改用它，空值回退「当前项目」，空归属不再多出「·」。
+- 与派工的差异：派工原文让渲染层调用 `formatScopeLabel(owner)`。解析层改完后已返回中文，那样会把中文再映射成「其他」，所以渲染层用 `formatOwnerLabel`。
+- `stores/projects.ts` 的 `toItem` 持久化未改：旧 localStorage 里的英文值由渲染层翻译。
+- 测试：`api/__tests__/projects.test.ts` 断言改为中文，并覆盖 scope=project、显式 owner 优先、未知 scope → 其他、渲染层格式化。
+
+## 4. 自动化结果（已观测）
+
+最后一轮（18:27，本机 load 7.0）：
+
+- `npm run typecheck`：通过（退出码 0）。
+- `npm test`：351 个中 350 通过、1 失败（退出码 1）。唯一失败是 `r3-ia-shell-eval.test.ts` 的 R10 用例：期望「本地缓存」，实际「— 周统计暂不可用」。
+- `npm run build`：成功（退出码 0，`✓ built in 5.57s`），只有既有的 chunk 体积警告。
+
+R10 的情况：
+
+- 本分支全量 4 轮中失败 3 轮；单独跑该文件 3 次均 10/10 通过。
+- 同一断言在本次 P1 改动之前的全量运行中就失败过。
+- 该用例只挂载 `TodayPage.vue`，该文件与 main 一致；main 全量 4 轮均 341/341 通过。
+- 原因未定位，与本分支壳层改动是否有关未确认。从模板看，「未加载」与「不可用」两种状态共用同一个 `data-testid`，而用例只等元素出现，负载高时可能先命中未加载状态（未验证的推测）。
+
+早先一轮（01:0x，高负载）的失败项在最后一轮未复现：ImportPreview 分页超时、h6-bm25 性能门槛、notifications 路由断言。
+
 - 受 IA 变化影响的既有断言已更新并通过：`nav.test.ts`、`h4-router-offline.test.ts`（39 → 41 条路由）、`r3-ia-shell-eval.test.ts`、`AcademicRulesPage.test.ts`。
 - 新增测试：项目 API 宽松解析与降级、项目 store 三态与跨项目迟到响应不回写。
 
-## 4. 未验项
+## 5. 未验项
 
-- `npm run build`（vite build）**未运行**，无构建产物。
 - 与 V2 的同视口截图对照：**未做**。
 - 窄屏（≤1100px 面板改抽屉、≤860px 侧栏改抽屉）、键盘操作、减动效、关闭透明、高对比：**未在浏览器中实际验证**，仅有代码与样式块。
 - 与 Delta 后端（`codex/0016-project`）联调：**未做**；接口按其代码与测试的契约编写。
