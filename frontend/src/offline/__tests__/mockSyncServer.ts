@@ -10,6 +10,7 @@ import type {
   WikiDeleteReason,
   WikiPageStatus,
 } from "../../api/types";
+import { toBizDateISO } from "../../utils/timeline";
 import { ALLOWED_FIELDS, PREFERENCE_FIELDS } from "../outbox";
 
 const VALID_ENTITIES = new Set<SyncEntity>([
@@ -399,6 +400,7 @@ export class MockSyncServer {
   seedPlan(userId: number, partial: Partial<ServerPlanRow> & { title: string }): ServerPlanRow {
     const seq = this.nextSeq(userId);
     const now = new Date().toISOString();
+    const today = toBizDateISO(now);
     const row: ServerPlanRow = {
       entity: "study_plan",
       id: partial.id ?? this.allocId(),
@@ -406,8 +408,8 @@ export class MockSyncServer {
       client_uuid: partial.client_uuid ?? `srv-plan-${Math.random().toString(36).slice(2)}`,
       title: partial.title,
       goal: partial.goal ?? "",
-      start_date: partial.start_date ?? now.slice(0, 10),
-      end_date: partial.end_date ?? now.slice(0, 10),
+      start_date: partial.start_date ?? today,
+      end_date: partial.end_date ?? today,
       daily_minutes: partial.daily_minutes ?? 60,
       status: partial.status ?? "active",
       version: partial.version ?? 1,
@@ -430,7 +432,7 @@ export class MockSyncServer {
       client_uuid: partial.client_uuid ?? `srv-task-${Math.random().toString(36).slice(2)}`,
       plan_id: partial.plan_id ?? null,
       title: partial.title,
-      scheduled_date: partial.scheduled_date ?? now.slice(0, 10),
+      scheduled_date: partial.scheduled_date ?? toBizDateISO(now),
       planned_start_time: toHMS(partial.planned_start_time ?? null),
       estimated_minutes: partial.estimated_minutes ?? 25,
       priority: partial.priority ?? "normal",
@@ -674,10 +676,7 @@ export class MockSyncServer {
     const results: SyncPushResult[] = [];
     let cursor = this.seqByUser.get(userId) ?? null;
     let last: { entity: SyncEntity; id: number } | null = null;
-    const now = new Date();
-    const todayStr = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
-      .toISOString()
-      .slice(0, 10);
+    const todayStr = toBizDateISO();
 
     for (const op of ops as SyncPushOp[]) {
       const logKey = `${userId}:${op.op_id}`;
@@ -1798,7 +1797,7 @@ export class MockSyncServer {
     }
 
     if (rawUrl.includes("/api/v1/today")) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = toBizDateISO();
       const userTasks = this.getTasks(uid).filter((t) => !t.deleted_at);
       return this.jsonResponse(200, {
         date: today,
@@ -1846,7 +1845,7 @@ export class MockSyncServer {
     }
 
     if (rawUrl.includes("/api/v1/study/summary")) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = toBizDateISO();
       return this.jsonResponse(200, {
         start: today,
         end: today,

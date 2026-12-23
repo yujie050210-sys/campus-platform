@@ -24,28 +24,17 @@ import { ElMessage } from "element-plus";
 import { api, ApiError } from "../api/client";
 import type { Task } from "../api/types";
 import { demoState } from "../mock/store";
+import { addBizDays, bizWeekday1to7, toBizDateISO } from "../utils/timeline";
 import SchedulePage from "./SchedulePage.vue";
 
 const mockedApi = api as unknown as ReturnType<typeof vi.fn>;
 const warning = ElMessage.warning as unknown as ReturnType<typeof vi.fn>;
 const errorTip = ElMessage.error as unknown as ReturnType<typeof vi.fn>;
 
-function iso(date: Date): string {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-}
-
 function weekDates(): string[] {
-  const now = new Date();
-  const shift = (now.getDay() + 6) % 7;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() - shift);
-  monday.setHours(0, 0, 0, 0);
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    return iso(date);
-  });
+  const today = toBizDateISO();
+  const monday = addBizDays(today, 1 - bizWeekday1to7(today));
+  return Array.from({ length: 7 }, (_, index) => addBizDays(monday, index));
 }
 
 function makeTask(overrides: Partial<Task> = {}): Task {
