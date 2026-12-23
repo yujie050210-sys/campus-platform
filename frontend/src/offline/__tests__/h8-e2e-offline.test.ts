@@ -7,6 +7,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import ElementPlus, { ElMessage } from "element-plus";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import type { ReaderDocument, LibraryDocument } from "../../api/types";
+import { addBizDays, toBizDateISO } from "../../utils/timeline";
 import { MockSyncServer } from "./mockSyncServer";
 import { cleanupOfflineTestEnv, setNavigatorOnline, trackTestUserId } from "./testHelpers";
 
@@ -20,10 +21,7 @@ const user1 = {
 };
 
 function offsetDateISO(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const offset = d.getTimezoneOffset() * 60_000;
-  return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+  return addBizDays(toBizDateISO(), days);
 }
 
 async function waitForCondition(pred: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -246,11 +244,13 @@ describe("h8: 4-Pillar Real-Component E2E Offline -> Cold Restart -> Lossless Sy
     const todayWrap = hostWrap.findComponent(TodayPage);
     const vmToday = todayWrap.vm as unknown as {
       draftTitle: string;
+      openCreateDialog: () => void;
       createTask: () => Promise<void>;
       checkinNote: string;
       checkinShare: boolean;
       submitCheckin: () => Promise<void>;
     };
+    vmToday.openCreateDialog();
     vmToday.draftTitle = "今日新增离线背词";
     await vmToday.createTask();
     await waitForCondition(() => todayWrap.text().includes("今日新增离线背词"));

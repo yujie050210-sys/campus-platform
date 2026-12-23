@@ -27,34 +27,20 @@ vi.mock("../api/client", () => {
 
 import { api } from "../api/client";
 import type { Summary, Task, TodayResponse } from "../api/types";
+import { addBizDays, bizWeekday1to7, toBizDateISO } from "../utils/timeline";
 import TodayPage from "./TodayPage.vue";
 
 const mockedApi = api as unknown as ReturnType<typeof vi.fn>;
 
-function iso(date: Date): string {
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-}
-
-function todayISO(): string {
-  return iso(new Date());
-}
-
 function weekDays() {
-  const now = new Date();
-  const shift = (now.getDay() + 6) % 7;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() - shift);
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    return {
-      date: iso(date),
-      focus_seconds: index === 0 ? 1500 : 0,
-      tasks_done: 0,
-      checked_in: false,
-    };
-  });
+  const today = toBizDateISO();
+  const monday = addBizDays(today, 1 - bizWeekday1to7(today));
+  return Array.from({ length: 7 }, (_, index) => ({
+    date: addBizDays(monday, index),
+    focus_seconds: index === 0 ? 1500 : 0,
+    tasks_done: 0,
+    checked_in: false,
+  }));
 }
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -63,7 +49,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     plan_id: null,
     plan_title: null,
     title: "今日任务",
-    scheduled_date: todayISO(),
+    scheduled_date: toBizDateISO(),
     planned_start_time: null,
     estimated_minutes: 25,
     priority: "normal",
@@ -94,7 +80,7 @@ function summary(): Summary {
 
 function todayResponse(): TodayResponse {
   return {
-    date: todayISO(),
+    date: toBizDateISO(),
     weekday: "周二",
     tasks: [
       makeTask({ id: 1, title: "待办任务", status: "todo", version: 3 }),
@@ -103,7 +89,7 @@ function todayResponse(): TodayResponse {
         title: "已完成任务",
         status: "done",
         version: 5,
-        completed_at: `${todayISO()}T09:00:00`,
+        completed_at: `${toBizDateISO()}T09:00:00`,
       }),
     ],
     unplanned: [],

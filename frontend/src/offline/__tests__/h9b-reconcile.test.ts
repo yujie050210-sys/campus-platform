@@ -258,7 +258,8 @@ describe("h9-B: Frontend reconciliation against mockSyncServer + h9-A raw backen
 
     // 6. purged replay
     const tPurge = await createTaskLocal(db, { title: "H9B-Purge", scheduled_date: localDateISO() });
-    const purgeOp = (await db.sync_outbox.toArray())[0];
+    const purgeOp = (await db.sync_outbox.toArray()).find((op) => op.client_uuid === tPurge.client_uuid);
+    if (!purgeOp) throw new Error("Missing outbox operation for the task being purged");
     server.seedPurgedOp(1, purgeOp.op_id, purgeOp.client_uuid);
     await syncNow();
     expect(await db.study_tasks.get(tPurge.client_uuid!)).toBeUndefined();
