@@ -31,7 +31,7 @@ ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b10-source-synthetic-password"
 TERM = "2025-2026-1"
 PREVIOUS_REVISION = "0005_academic_calendar_schedule"
-HEAD_REVISION = "0015_remove_community"
+HEAD_REVISION = "0016_project"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 OLD_MIGRATION_SHA256 = {
     "0001_baseline.py": "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc",
@@ -205,7 +205,7 @@ def test_c1_head_chain_and_0001_through_0005_bytes_are_unchanged():
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == "0014_m4b_community"
+    assert scripts.get_revision(HEAD_REVISION).down_revision == "0015_remove_community"
     for name, expected in OLD_MIGRATION_SHA256.items():
         assert hashlib.sha256((MIGRATIONS_DIR / "versions" / name).read_bytes()).hexdigest() == expected
 
@@ -240,13 +240,13 @@ def test_c1_ensure_current_upgrades_0005_and_downgrade_restores_34_table_structu
     try:
         with engine.connect() as connection:
             result = ensure_current(connection)
-        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
+        assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 47)
     finally:
         engine.dispose()
 
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == (HEAD_REVISION,)
-        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
+        assert _business_tables(raw) == (old_tables | {"academic_graduation_rule", "track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', 'project', 'project_source', }) - {'chat_restriction', 'chat_report', 'chat_room', 'room_event', 'chat_message', 'feed_share'}
         columns = raw.execute('PRAGMA table_info("academic_import_batch")').fetchall()
         assert columns[:len(old_columns)] == old_columns
         assert [column[1] for column in columns[len(old_columns):]] == [

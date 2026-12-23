@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.auth.service import Actor, actor_from
 from app.core.clock import clock
-from app.core.errors import AppError, not_found, unauthorized
+from app.core.errors import AppError, conflict, not_found, unauthorized
 from app.db.models import (Conversation, Document, DocumentChunk, DocumentSection,
                            DocumentVersion, User, UserSession)
 from app.rag import chunking, retrieval
@@ -86,6 +86,11 @@ def profile(actor, user=None):
             "workspace_id": getattr(user, "workspace_id", None)}
 
 
+def require_legacy_context(conversation):
+    if conversation.context_mode != "legacy":
+        raise conflict("该会话需要按轮发送", "CONTEXT_MODE_UNSUPPORTED")
+
+
 def fresh_context(actor, db, conversation_id, *, lock=False):
     """Lock order: user, session, conversation, then input versions in caller."""
     pg_lock = lock and db.get_bind().dialect.name == "postgresql"
@@ -109,6 +114,7 @@ def fresh_context(actor, db, conversation_id, *, lock=False):
     conversation = get(Conversation, conversation_id)
     if conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None:
         raise not_found("会话不存在或已不可访问")
+    require_legacy_context(conversation)
     if session is not None:
         live = actor_from(user, session)
     else:

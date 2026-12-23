@@ -7,10 +7,10 @@ from pathlib import Path
 METHODS = {'get', 'post', 'patch', 'delete', 'put'}
 MODULES = {'admin': 30, 'study': 22, 'conversations': 13, 'settings': 9, 'wiki': 9,
            'academics': 7, 'knowledge': 7, 'agent': 4, 'notifications': 4, 'system': 3,
-           'privacy': 2, 'sync': 2}
+           'privacy': 2, 'sync': 2, 'projects': 7}
 
 
-def test_112_single_method_routes_and_114_mounted_methods(client):
+def test_119_single_method_routes_and_121_mounted_methods(client):
     from fastapi.routing import APIRoute
     root = Path(__file__).resolve().parents[1] / 'app'
     expected = set()
@@ -32,15 +32,15 @@ def test_112_single_method_routes_and_114_mounted_methods(client):
                         method_counts[pair[0]] += 1
                         found.append(pair)
         assert len(found) == count, (module, found)
-    assert len(expected) == 112
-    assert method_counts == {'GET': 52, 'POST': 41, 'PATCH': 9, 'DELETE': 6, 'PUT': 4}
+    assert len(expected) == 119
+    assert method_counts == {'GET': 56, 'POST': 42, 'PATCH': 10, 'DELETE': 6, 'PUT': 5}
     # OpenAPI stays disabled in release; use FastAPI's flattened route view.
     from fastapi.openapi.utils import get_openapi
     schema = get_openapi(title='inventory', version='1', routes=client.app.routes)
     mounted = {(method.upper(), path) for path, data in schema['paths'].items() if path.startswith('/api/v1/') for method in data if method.upper() in {'GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'PUT'}}
     combined = {('GET', '/api/v1/library/{document_id}/file'), ('HEAD', '/api/v1/library/{document_id}/file')}
     assert mounted == expected | combined
-    assert len(mounted) == 114
+    assert len(mounted) == 121
     assert client.get('/api/v1/auth/me').status_code == 404
     assert client.get('/api/v1/rooms').status_code == 404
 

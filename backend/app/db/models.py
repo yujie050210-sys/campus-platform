@@ -285,6 +285,9 @@ class IngestionTask(Base):
 
 class Conversation(Base):
     __tablename__ = "conversation"
+    __table_args__ = (
+        CheckConstraint("context_mode IN ('legacy', 'per_turn')", name="ck_conversation_context_mode"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
@@ -293,6 +296,10 @@ class Conversation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_message_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project.id", name="fk_conversation_project_id", ondelete="SET NULL"), index=True,
+    )
+    context_mode: Mapped[str] = mapped_column(String(16), server_default="legacy")
 
 
 class Message(Base):
@@ -955,3 +962,44 @@ class EvalCandidate(Base):
 
 
 # Module-level registration preserves every approved existing ORM class AST.
+
+
+DEFAULT_PROJECT_NAME = "默认项目"
+
+
+class Project(Base):
+    __tablename__ = "project"
+    __table_args__ = (
+        CheckConstraint("is_default IN (false, true)", name="ck_project_is_default"),
+        Index(
+            "uq_project_owner_default", "owner_id", unique=True,
+            sqlite_where=text("is_default = true"), postgresql_where=text("is_default = true"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(String(1000), server_default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ProjectSource(Base):
+    """A selection intent. The referenced resource keeps its own lifecycle."""
+
+    __tablename__ = "project_source"
+    __table_args__ = (
+        CheckConstraint("kind IN ('file', 'pack', 'session')", name="ck_project_source_kind"),
+        CheckConstraint("mode IN ('default', 'fixed')", name="ck_project_source_mode"),
+        UniqueConstraint("project_id", "kind", "source_id", name="uq_project_source_target"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
+    source_id: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(96))
+    mode: Mapped[str] = mapped_column(String(16), server_default="default")

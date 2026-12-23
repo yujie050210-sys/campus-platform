@@ -70,9 +70,10 @@ INVARIANTS = {
 
 # B08-B1 批准替换：整文件 models.py SHA → 旧 26 模型 AST 源码哈希（逐类）+ 运行时
 # 元数据与冻结 0003 结构比对 + 新模型白名单。哈希取自开工前冻结副本。
-OLD_MODEL_CLASSES = {'User': '5ff2e295e81a515cb09fc57448ebba1b404527d575661f7dc6a110c6ee379f90', 'UserSession': '5b1d8b0b1b2b7dee7390d7ca6e90464a54932a12a32164056833779266087cce', 'MutationRecord': 'ab37beb560f7599d89864656439ddcb640d5439c2fc75fe0df5073b2e26ed576', 'StudyPlan': '825ef9df2b3edcf9f45d7c07e3cb60a977cb4a4f61f095cbc47dcefa89efd53e', 'StudyTask': 'a7b5b15646cec356f7109a80951a8360f92f2867032c6f47f95a7e69d2fff209', 'TaskEvent': '18e336eefeec4ad1a23b3e4015d0f7f84cbc5dbfa4c7109008d1642dc387bcb9', 'FocusSession': '5cdffebc4d7aab8463ec9678ac9ccfb3987e92b21322163b64599d0bf7d761ae', 'FocusInterval': 'ce79cce208b5b5e580617db6324c90a9bc6b97f75d1f35ab16a020e44a55c001', 'DailyCheckin': '27126666c6fc2a0ff3640d7a45ab8a77567badb9bfd46e051cf66f4a14ac3926', 'Document': '57d48e486c2dd89deb2e712e772635ec59a32f5c875102ea1b81925123f5e75a', 'DocumentVersion': '2653a06e1be5534b856ef97a06394316db4c3c20776f2481323a0f614c55f9f0', 'DocumentChunk': '6a49b8788a048247cfa570249ce8eec44417bfb33c1f4935f96f616095d1c763', 'IngestionTask': 'b357674a475ce07a983cb21c99a8b66a6786646cc90f8dba6f7541e051070bc9', 'Conversation': 'd79e8e31e13e000fa3c4f0bc4894099e02b7e9ad0c9dac660acbb418ea85a8d6', 'Message': '7a644ee0b93985446e899aaab20061b6902165889f3d266659207a3e3d7524f5', 'MessageCitation': '7164556d8703d24a8ede4f8a47ff58042c0af8e77fa2451f135437e332d6e0dc', 'RetrievalRecord': 'f0142fbe623ea5b73b3fe98943c91056829a8f7c0b9288760687bc71475f1a05', 'Feedback': 'f4ff1d69942c029906befbdad1d3d65a0a8e4723b0a73c2ef4c454aae8c37bbf', 'AgentRun': 'e1fb10be10b2326e594c49bd8deab6b1cd618a572431903ace55ed4b3493f0ef', 'AgentAction': '9ba630f8bbf3ce9909013b23fdf5c0ac334fa76c1aee87f5d52f4bfc59659267', 'AuditLog': '7cfeb1cc98651dc7a4a77212a52cfee3c73abccceb0b960ca756ba2d81c978fb'}
+OLD_MODEL_CLASSES = {'User': '5ff2e295e81a515cb09fc57448ebba1b404527d575661f7dc6a110c6ee379f90', 'UserSession': '5b1d8b0b1b2b7dee7390d7ca6e90464a54932a12a32164056833779266087cce', 'MutationRecord': 'ab37beb560f7599d89864656439ddcb640d5439c2fc75fe0df5073b2e26ed576', 'StudyPlan': '825ef9df2b3edcf9f45d7c07e3cb60a977cb4a4f61f095cbc47dcefa89efd53e', 'StudyTask': 'a7b5b15646cec356f7109a80951a8360f92f2867032c6f47f95a7e69d2fff209', 'TaskEvent': '18e336eefeec4ad1a23b3e4015d0f7f84cbc5dbfa4c7109008d1642dc387bcb9', 'FocusSession': '5cdffebc4d7aab8463ec9678ac9ccfb3987e92b21322163b64599d0bf7d761ae', 'FocusInterval': 'ce79cce208b5b5e580617db6324c90a9bc6b97f75d1f35ab16a020e44a55c001', 'DailyCheckin': '27126666c6fc2a0ff3640d7a45ab8a77567badb9bfd46e051cf66f4a14ac3926', 'Document': '57d48e486c2dd89deb2e712e772635ec59a32f5c875102ea1b81925123f5e75a', 'DocumentVersion': '2653a06e1be5534b856ef97a06394316db4c3c20776f2481323a0f614c55f9f0', 'DocumentChunk': '6a49b8788a048247cfa570249ce8eec44417bfb33c1f4935f96f616095d1c763', 'IngestionTask': 'b357674a475ce07a983cb21c99a8b66a6786646cc90f8dba6f7541e051070bc9', 'Conversation': 'b008133a38db073690c357052041d55de7f3fff0a90fbbcd8ba9e569023c38e5', 'Message': '7a644ee0b93985446e899aaab20061b6902165889f3d266659207a3e3d7524f5', 'MessageCitation': '7164556d8703d24a8ede4f8a47ff58042c0af8e77fa2451f135437e332d6e0dc', 'RetrievalRecord': 'f0142fbe623ea5b73b3fe98943c91056829a8f7c0b9288760687bc71475f1a05', 'Feedback': 'f4ff1d69942c029906befbdad1d3d65a0a8e4723b0a73c2ef4c454aae8c37bbf', 'AgentRun': 'e1fb10be10b2326e594c49bd8deab6b1cd618a572431903ace55ed4b3493f0ef', 'AgentAction': '9ba630f8bbf3ce9909013b23fdf5c0ac334fa76c1aee87f5d52f4bfc59659267', 'AuditLog': '7cfeb1cc98651dc7a4a77212a52cfee3c73abccceb0b960ca756ba2d81c978fb'}
 
 NEW_MODEL_CLASSES = {
+    "Project", "ProjectSource",
     "School", "UserPreference", "UserLlmSetting", "SyncOpLog", "CitationClickLog", "EvalCandidate",
     "PersonalWikiPage", "PersonalWikiSource", "WikiCompileTask",
     "UserNotification",
@@ -1011,13 +1012,12 @@ def test_c3_file_unlink_oserror_is_reported_and_still_commits(
 # ---------------------------------------------------------------------------
 # c4 回归与范围
 # ---------------------------------------------------------------------------
-def test_c4_frozen_invariants_hold_and_no_new_migrations() -> None:
+def test_c4_frozen_invariants_hold_with_approved_migrations() -> None:
     for rel, expected in INVARIANTS.items():
         actual = hashlib.sha256((PROJECT_ROOT / rel).read_bytes()).hexdigest()
         assert actual == expected, rel
 
-    # 整文件 models.py SHA 的等强替代：旧 26 类逐类 AST 源码哈希不变、顺序不变，
-    # 新增类恰为 B08-B1 五模型白名单。
+    # 冻结模型类的顺序与逐类 AST 摘要，并核对新增类白名单。
     models_path = PROJECT_ROOT / "backend" / "app" / "db" / "models.py"
     source = models_path.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -1069,7 +1069,7 @@ def test_c4_frozen_invariants_hold_and_no_new_migrations() -> None:
         "0004_academic_import.py",
         "0005_academic_calendar_schedule.py",
         "0006_academic_source_provenance.py", "0007_academic_graduation_rules.py", "0008_track_targets.py", "0009_m1_foundation.py", "0010_m2a_rag_ingestion.py", "0011_m2b_hybrid_rag.py", "0012_m3b_notifications.py",
-        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py", "0015_remove_community.py",
+        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py", "0015_remove_community.py", "0016_project.py",
     }
 
 

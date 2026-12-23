@@ -1261,7 +1261,10 @@ def admin_overview(db: Session, *, school_id=None, owner_id=None) -> dict:
         or 0
     )
     conversations = (
-        db.scalar(select(func.count(Conversation.id)).where(Conversation.scope == "campus", Conversation.user_id == owner_id, Conversation.deleted_at.is_(None))) or 0
+        db.scalar(select(func.count(Conversation.id)).where(
+            Conversation.scope == "campus", Conversation.context_mode == "legacy",
+            Conversation.user_id == owner_id, Conversation.deleted_at.is_(None),
+        )) or 0
     )
     return {
         "date": today.isoformat(),

@@ -8,7 +8,6 @@ from alembic import command
 from app.core import migrations as m
 
 REMOVED = {'feed_share', 'chat_report', 'room_event', 'chat_message', 'chat_restriction', 'chat_room'}
-REVISION = '0015_remove_community'
 
 
 def upgrade(conn, target):
@@ -17,12 +16,12 @@ def upgrade(conn, target):
     command.upgrade(cfg, target)
 
 
-def test_new_database_has_private_head_and_45_tables(tmp_path):
+def test_new_database_has_private_head_and_47_tables(tmp_path):
     engine = sa.create_engine('sqlite:///' + (tmp_path / 'new.db').as_posix())
     try:
         with engine.connect() as conn:
             result = m.ensure_current(conn)
-            assert (result.action, result.revision, result.tables) == ('created', REVISION, 45)
+            assert (result.action, result.revision, result.tables) == ('created', m.HEAD_REVISION, 47)
             assert m.ensure_current(conn).action == 'unchanged'
             inspector = sa.inspect(conn)
             assert not REMOVED & set(inspector.get_table_names())
@@ -39,7 +38,7 @@ def test_0014_roundtrip_restores_empty_tables_and_preserves_schema(tmp_path):
             upgrade(conn, m.REV_0014)
             before = m._reflect_business_schema(sa.inspect(conn))
         with engine.connect() as conn:
-            assert m.ensure_current(conn).tables == 45
+            assert m.ensure_current(conn).tables == 47
         with engine.begin() as conn:
             cfg = m._build_config()
             m._attach(cfg, conn)
@@ -48,7 +47,7 @@ def test_0014_roundtrip_restores_empty_tables_and_preserves_schema(tmp_path):
             for table in REMOVED:
                 assert conn.scalar(sa.text(f'SELECT count(*) FROM {table}')) == 0
         with engine.connect() as conn:
-            assert m.ensure_current(conn).revision == REVISION
+            assert m.ensure_current(conn).revision == m.HEAD_REVISION
     finally:
         engine.dispose()
 
@@ -92,7 +91,7 @@ def test_populated_0014_preserves_private_rows_receipts_and_indexes(tmp_path):
                 conn.execute(sa.text("INSERT INTO mutation_record(user_id,action,key,request_hash,result_json,created_at) VALUES(7,'checkin.create',:key,'frozen',:result,CURRENT_TIMESTAMP)"), {'key': key, 'result': json.dumps(result)})
         with engine.connect() as conn:
             result = m.ensure_current(conn)
-            assert result.tables == 45
+            assert result.tables == 47
             assert conn.execute(sa.text('SELECT id,note,share_note,client_uuid,sync_seq FROM daily_checkin')).one() == (31, 'private', 0, 'synthetic-checkin', 22)
             assert conn.execute(sa.text('SELECT id,kind,body FROM user_notification ORDER BY id')).all() == [(80, 'ddl_due', 'private'), (81, 'class_soon', 'private'), (82, 'campus_doc', 'private'), (83, 'system', 'private')]
             receipts = conn.execute(sa.text('SELECT key,result_json,status,request_hash FROM mutation_record ORDER BY key')).all()
@@ -145,7 +144,7 @@ def test_direct_alembic_preflight_rejects_destructive_target_drift(tmp_path, dri
                         batch.create_foreign_key('fk_daily_checkin_user_id', 'user', ['user_id'], ['id'], ondelete='RESTRICT')
         with engine.begin() as conn:
             with pytest.raises(RuntimeError, match='preflight'):
-                upgrade(conn, REVISION)
+                upgrade(conn, m.REV_0015)
             assert conn.scalar(sa.text('SELECT version_num FROM alembic_version')) == m.REV_0014
             assert REMOVED <= set(sa.inspect(conn).get_table_names())
     finally:
@@ -155,7 +154,7 @@ def test_direct_alembic_preflight_rejects_destructive_target_drift(tmp_path, dri
 @pytest.mark.parametrize('actual', ["nextval('chat_room_id_seq'::regclass)", "nextval('public.chat_room_id_seq'::regclass)"])
 def test_frozen_pg_serial_default_is_not_schema_drift(actual):
     from alembic.script import ScriptDirectory
-    module = ScriptDirectory.from_config(m._build_config()).get_revision(REVISION).module
+    module = ScriptDirectory.from_config(m._build_config()).get_revision(m.REV_0015).module
     column = sa.Column('id', sa.Integer, primary_key=True)
     assert module._default_expression(actual, column, 'chat_room', 'postgresql') is None
     assert module._default_expression("nextval('other_id_seq'::regclass)", column, 'chat_room', 'postgresql') is not None
@@ -163,7 +162,7 @@ def test_frozen_pg_serial_default_is_not_schema_drift(actual):
 
 def test_frozen_pg_typed_numeric_literals_preserve_meaning():
     from alembic.script import ScriptDirectory
-    module = ScriptDirectory.from_config(m._build_config()).get_revision(REVISION).module
+    module = ScriptDirectory.from_config(m._build_config()).get_revision(m.REV_0015).module
     column = sa.Column('share_version', sa.Integer)
     normalize = lambda value: module._default_expression(value, column, 'feed_share', 'postgresql')
     assert normalize("'1'") == normalize('1') == normalize('1::integer')

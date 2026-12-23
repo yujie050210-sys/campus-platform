@@ -24,7 +24,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 BASELINE = "0001_baseline"
 BUSINESS_TABLES = 26
-HEAD_TABLES = 45
+HEAD_TABLES = 47
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ def test_frozen_revision_does_not_read_live_metadata() -> None:
     attributes = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     assert not attributes & {"metadata", "create_all", "get_bind", "inspect", "engine"}, attributes
 
-    # head 唯一且为 0004；链恰为 0001→0002→0003→0004，0001 仍是无前置的冻结基线。
+    # 当前 head 唯一，0001 仍是无前置的冻结基线。
     from alembic.script import ScriptDirectory
 
     from app.core.migrations import HEAD_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005, REV_0006, REV_0007, REV_0008, REV_0009, REV_0010
@@ -220,7 +220,7 @@ def test_frozen_revision_does_not_read_live_metadata() -> None:
     rev_0003_obj = script.get_revision(REV_0003)
     assert rev_0003_obj.down_revision == MID_REVISION
     head_obj = script.get_revision(HEAD_REVISION)
-    assert head_obj.down_revision == "0014_m4b_community"
+    assert head_obj.down_revision == "0015_remove_community"
     assert script.get_revision(REV_0008).down_revision == REV_0007
 
 

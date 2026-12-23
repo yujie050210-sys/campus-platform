@@ -30,8 +30,8 @@ import sqlalchemy as sa
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_DIR = BACKEND_DIR.parent
 BASELINE = "0001_baseline"
-HEAD = "0015_remove_community"
-BUSINESS_TABLES = 45
+HEAD = "0016_project"
+BUSINESS_TABLES = 47
 BACKUP_DIRNAME = "backups"
 
 

@@ -735,9 +735,9 @@ def test_non_sqlite_writer_fails_explicitly_before_begin_immediate(db_session, l
 def test_c10_lifecycle_uses_existing_35_table_schema_and_head(db_session):
     tables = set(inspect(engine).get_table_names())
     assert "alembic_version" in tables
-    assert len(tables - {"alembic_version"}) == 45
+    assert len(tables - {"alembic_version"}) == 47
     assert db_session.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == [
-        "0015_remove_community"
+        "0016_project"
     ]
 
 

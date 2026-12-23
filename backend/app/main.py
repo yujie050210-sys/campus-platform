@@ -19,6 +19,7 @@ from app.admin.routes import router as admin_router
 from app.agent.routes import router as agent_router
 from app.system.routes import router as system_router
 from app.conversations.routes import router as conversations_router
+from app.projects.routes import router as projects_router
 from app.core.config import PROJECT_DIR, settings
 from app.core.db import SessionLocal, engine, init_db
 from app.core.errors import AppError, app_error_handler, new_request_id
@@ -133,6 +134,7 @@ def create_app(*, startup_context=None) -> FastAPI:
         study_router,
         library_router,
         conversations_router,
+        projects_router,
         agent_router,
         admin_router,
         privacy_router,

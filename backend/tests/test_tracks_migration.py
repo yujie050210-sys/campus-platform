@@ -27,7 +27,7 @@ from backend.tests.test_academic_migrations import (
 API = "/api/v1"
 ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "b13-tracks-synthetic-password"
-HEAD_REVISION = "0015_remove_community"
+HEAD_REVISION = "0016_project"
 REV_0007 = getattr(migration_service, "REV_0007", "0007_academic_graduation_rules")
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 EXPORT_KEYS = {
@@ -112,9 +112,9 @@ def _make_public_rule(db):
 def test_01_head_creates_both_track_tables_and_exactly_37_business_tables(tmp_path: Path):
     path = tmp_path / "tracks-head.db"
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 45)
+    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 47)
     tables = set(_business_tables(path))
-    assert len(tables) == 45
+    assert len(tables) == 47
     assert {"track_target", "track_school_rule"} <= tables
     assert _version(path) == HEAD_REVISION
 
@@ -138,12 +138,13 @@ def test_02_known_revisions_is_nine_tuple_with_explicit_0007():
         "0013_m3d_personal_wiki",
         "0014_m4b_community",
         "0015_remove_community",
+        "0016_project",
     )
 
 
 def test_03_target_owner_kind_is_unique_and_owner_is_required(tmp_path: Path):
     path = tmp_path / "tracks-unique.db"
-    assert _ensure_current(path).tables == 45
+    assert _ensure_current(path).tables == 47
     with closing(sqlite3.connect(path)) as raw:
         raw.execute("PRAGMA foreign_keys=ON")
         _seed_raw_user(raw, 101)
@@ -165,7 +166,7 @@ def test_03_target_owner_kind_is_unique_and_owner_is_required(tmp_path: Path):
 
 def test_04_target_kind_check_accepts_three_values_and_rejects_other_values(tmp_path: Path):
     path = tmp_path / "tracks-kind.db"
-    assert _ensure_current(path).tables == 45
+    assert _ensure_current(path).tables == 47
     with closing(sqlite3.connect(path)) as raw:
         raw.execute("PRAGMA foreign_keys=ON")
         _seed_raw_user(raw, 101)
@@ -183,7 +184,7 @@ def test_04_target_kind_check_accepts_three_values_and_rejects_other_values(tmp_
 
 def test_05_user_delete_cascades_targets_and_preserves_other_users_targets(tmp_path: Path):
     path = tmp_path / "tracks-cascade.db"
-    assert _ensure_current(path).tables == 45
+    assert _ensure_current(path).tables == 47
     with closing(sqlite3.connect(path)) as raw:
         raw.execute("PRAGMA foreign_keys=ON")
         _seed_raw_user(raw, 101)
@@ -202,7 +203,7 @@ def test_05_user_delete_cascades_targets_and_preserves_other_users_targets(tmp_p
 
 def test_06_school_rule_has_no_user_or_scope_and_requires_source_version(tmp_path: Path):
     path = tmp_path / "tracks-school-schema.db"
-    assert _ensure_current(path).tables == 45
+    assert _ensure_current(path).tables == 47
     with closing(sqlite3.connect(path)) as raw:
         info = {row[1]: row for row in raw.execute('PRAGMA table_info("track_school_rule")')}
         assert "user_id" not in info
@@ -220,7 +221,7 @@ def test_06_school_rule_has_no_user_or_scope_and_requires_source_version(tmp_pat
 
 def test_07_school_rule_restricts_deletion_of_referenced_document_version(tmp_path: Path):
     path = tmp_path / "tracks-restrict.db"
-    assert _ensure_current(path).tables == 45
+    assert _ensure_current(path).tables == 47
     engine = _engine(path)
     try:
         with Session(engine) as db:
@@ -254,9 +255,9 @@ def test_08_real_0007_database_upgrades_to_0008_and_retains_existing_data(tmp_pa
         _seed_raw_user(raw, 101)
         raw.commit()
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 45)
+    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 47)
     assert _version(path) == HEAD_REVISION
-    assert set(_business_tables(path)) == (old_tables | {"track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', }) - {'feed_share', 'chat_room', 'chat_message', 'chat_report', 'chat_restriction', 'room_event'}
+    assert set(_business_tables(path)) == (old_tables | {"track_target", "track_school_rule", "school", "user_preference", "user_llm_setting", "sync_op_log", "document_section", "document_cross_ref", "retrieval_ticket_use", "user_notification", 'personal_wiki_page', 'personal_wiki_source', 'wiki_compile_task', 'feed_share', 'citation_click_log', 'eval_candidate', 'project', 'project_source', }) - {'feed_share', 'chat_room', 'chat_message', 'chat_report', 'chat_restriction', 'room_event'}
     with closing(sqlite3.connect(path)) as raw:
         assert raw.execute("SELECT username FROM user WHERE id=101").fetchone() == ("b13_track_raw_101",)
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -376,5 +377,5 @@ def test_12_migration_file_set_includes_0008_and_preserves_all_seven_predecessor
         "0006_academic_source_provenance.py",
         "0007_academic_graduation_rules.py",
         "0008_track_targets.py", "0009_m1_foundation.py", "0010_m2a_rag_ingestion.py", "0011_m2b_hybrid_rag.py", "0012_m3b_notifications.py",
-        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py", "0015_remove_community.py",
+        "0013_m3d_personal_wiki.py", "0014_m4b_community_and_observability.py", "0015_remove_community.py", "0016_project.py",
     }
