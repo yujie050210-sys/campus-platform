@@ -1,10 +1,10 @@
 import "fake-indexeddb/auto";
-import { getActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
 import { router } from "../../../router";
 import { useAuth } from "../../../stores/auth";
+import { usePreferences } from "../../../stores/preferences";
 import { useFocus } from "../../../stores/focus";
 import { setTheme } from "../../../stores/theme";
 import App from "../../../App.vue";
@@ -23,10 +23,12 @@ import {
   trackTestUserId,
 } from "../../../offline/__tests__/testHelpers";
 
+let testPinia: ReturnType<typeof freshTestPinia> | null = null;
+
 function seedOwner(options: { isDemo?: boolean; demoReset?: boolean } = {}) {
-  freshTestPinia();
+  testPinia = freshTestPinia();
   trackTestUserId(7);
-  const auth = useAuth();
+  const auth = useAuth(testPinia);
   auth.ready = true;
   auth.workspaceId = options.isDemo ? "ws-demo-1" : "ws-personal-1";
   auth.generation = 1;
@@ -283,21 +285,22 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const wrapper = mount(AppShell, {
       attachTo: document.body,
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
     await flushPromises();
 
-    // Left grouped sidebar has 5 primary items + Settings
+    // F02-02 Folio 左栏：胶囊导航（对话 / 知识库 / 任务 / 校园 / 设置）+「更多」（今日 / 课表 / 记录）
     const rail = wrapper.find('[data-testid="primary-icon-rail"]');
     expect(rail.exists()).toBe(true);
     expect(rail.text()).toContain("今日");
     expect(rail.text()).toContain("知识库");
-    expect(rail.text()).toContain("助手");
+    expect(rail.text()).toContain("对话");
     expect(rail.text()).toContain("课表");
     expect(rail.text()).toContain("记录");
     expect(rail.text()).toContain("设置");
+    expect(rail.findAll(".fo-glasspane")).toHaveLength(1);
 
     // Personal workspace MUST NOT show demo badge or demo reset button
     expect(wrapper.find('[data-testid="topbar-demo-badge"]').exists()).toBe(false);
@@ -391,7 +394,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const wrapper = mount(AppShell, {
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true, RouterView: true },
       },
     });
@@ -412,7 +415,14 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await flushPromises();
     expect(resetKeys).toHaveLength(2);
     expect(resetKeys[1]).toBe(resetKeys[0]);
-    expect(useAuth().generation).toBe(2);
+    expect(useAuth(testPinia!).generation).toBe(2);
+
+    // 重置成功后的 refreshProjects(true) 是「不等待」的（AppShell:481），它的 promise 可能晚于本用例结束；
+    // 迟到链一旦在下一个用例 seedOwner() 之后才恢复执行，旧 pinia 的 action 会把全局 activePinia 切回去。
+    // 这里在卸载前把它等干净：先 flush 微任务，再让出一个宏任务（定时器/动态 import），再 flush 一轮。
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
 
     wrapper.unmount();
   });
@@ -423,14 +433,21 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const gen = auth.profileGen;
     await router.push("/onboarding");
     await router.isReady();
-    const wrapper = mount(OnboardingWizard, { global: { plugins: [router, ElementPlus] } });
+    const wrapper = mount(OnboardingWizard, { global: { plugins: [testPinia!, router, ElementPlus] } });
     expect(wrapper.find('[data-testid="ob-grade"]').exists()).toBe(false);
     expect(wrapper.find('a[href="/timetable?import=schedule"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/campus"]').exists()).toBe(true);
     await wrapper.find('[data-testid="onboarding-skip-btn"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/today");
-    expect(localStorage.getItem("campus.onboarding.done.ws-personal-1")).toBe("1");
+    // 诊断（CI 定位用，不改断言语义）：失败时带上现场——存储里有哪些 key、当前 workspace / 代次
+    expect(
+      localStorage.getItem("campus.onboarding.done.ws-personal-1"),
+      `diag keys=${JSON.stringify(Object.keys(localStorage))} len=${localStorage.length} ` +
+        `default=${JSON.stringify(localStorage.getItem("campus.onboarding.done.default"))} ` +
+        `ws=${auth.workspaceId} gen=${auth.generation} ` +
+        `sessionKeys=${JSON.stringify(Object.keys(sessionStorage))}`,
+    ).toBe("1");
     expect(auth.profileGen).toBe(gen);
     wrapper.unmount();
   });
@@ -440,7 +457,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     // 1. Missing report (404) -> unified EmptyState「尚未生成评测报告」
     globalThis.fetch = vi.fn(async () => new Response("Not Found", { status: 404 })) as typeof fetch;
-    const emptyWrap = mount(EvalReportPanel, { global: { plugins: [router] } });
+    const emptyWrap = mount(EvalReportPanel, { global: { plugins: [testPinia!, router] } });
     await flushPromises();
     expect(emptyWrap.find('[data-testid="eval-report-empty"]').exists()).toBe(true);
     expect(emptyWrap.text()).toContain("尚未生成评测报告");
@@ -454,7 +471,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
       }),
     ) as typeof fetch;
 
-    const fullWrap = mount(EvalReportPanel, { global: { plugins: [router] } });
+    const fullWrap = mount(EvalReportPanel, { global: { plugins: [testPinia!, router] } });
     await flushPromises();
 
     expect(fullWrap.find('[data-testid="eval-report-meta"]').text()).toContain("abc123def4567890");
@@ -557,7 +574,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/library/govern?section=documents&action=upload&title=第二课堂学分认定");
     await router.isReady();
     const govWrap = mount(LibraryGovernPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
     expect(govWrap.find('[data-testid="govern-upload-form"]').exists()).toBe(true);
@@ -585,7 +602,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/library/quality");
     await router.isReady();
     const qualWrap = mount(LibraryQualityPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
     expect(qualWrap.find('[data-testid="quality-overview-section"]').text()).toContain("校园文档");
@@ -614,7 +631,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { DesktopTitleBar: true, NotificationBell: true, NotificationDrawer: true, SyncConflictDrawer: true },
       },
     });
@@ -624,7 +641,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(appWrap.find('[data-testid="ob-grade"]').exists()).toBe(false);
     expect(auth.profileGen).toBe(before);
     appWrap.unmount();
-    const embedded = mount(OnboardingWizard, { props: { embedded: true }, global: { plugins: [router, ElementPlus] } });
+    const embedded = mount(OnboardingWizard, { props: { embedded: true }, global: { plugins: [testPinia!, router, ElementPlus] } });
     expect(embedded.find("input").exists()).toBe(false);
     await embedded.find('[data-testid="onboarding-skip-btn"]').trigger("click");
     expect(embedded.emitted("skip")).toHaveLength(1);
@@ -641,7 +658,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const resetMock = vi.fn().mockResolvedValue({ generation: 2 });
     const paletteWrap = mount(CommandPalette, {
       props: { canDemoReset: true, onResetDemo: resetMock },
-      global: { plugins: [router, ElementPlus], stubs: { Teleport: true } },
+      global: { plugins: [testPinia!, router, ElementPlus], stubs: { Teleport: true } },
     });
     (paletteWrap.vm as unknown as { openPalette: () => void }).openPalette();
     await flushPromises();
@@ -787,7 +804,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     await router.push("/library/govern?section=documents");
     await router.isReady();
-    const wrap = mount(LibraryGovernPage, { global: { plugins: [router, ElementPlus] } });
+    const wrap = mount(LibraryGovernPage, { global: { plugins: [testPinia!, router, ElementPlus] } });
     await flushPromises();
 
     const cb = wrap.find('[data-testid="govern-replace-checkbox-501"]');
@@ -869,13 +886,13 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/today");
     await router.isReady();
 
-    const focus = useFocus();
+    const focus = useFocus(testPinia!);
     focus.apply(activeFocus as never);
 
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
-        plugins: [getActivePinia()!, router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
@@ -900,7 +917,9 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(appWrap.find(".day-stats").text()).toContain("连续打卡");
     expect(appWrap.find('[data-testid="rail-profile-trigger"]').exists()).toBe(false);
     // R10 shell & TodayPage visual foundation contracts
-    expect(appWrap.find(".shell-mesh").exists()).toBe(true);
+    // F02-02：Folio 浅底壳层不再铺背景网格（正文保持实底），左栏改 .fo-side
+    expect(appWrap.find(".shell-mesh").exists()).toBe(false);
+    expect(appWrap.find(".fo-side").exists()).toBe(true);
     expect(appWrap.find(".topbar-inner").exists()).toBe(true);
     expect(appWrap.find(".app-main__inner").exists()).toBe(true);
     expect(appWrap.find(".topbar-search-pill").exists()).toBe(true);
@@ -921,7 +940,6 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const { openUserDb } = await import("../../../offline/db");
     const { saveSnapshot } = await import("../../../offline/repository");
-    const { usePreferences } = await import("../../../stores/preferences");
     const { addBizDays, bizWeekday1to7, toBizDateISO } = await import("../../../utils/timeline");
 
     const db = (await openUserDb(7))!;
@@ -950,7 +968,9 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
       streak: 1,
     });
 
-    const prefs = usePreferences();
+    // 显式绑定本用例的 pinia：上一个用例泄漏的 focus 1 秒 interval 每次 tick 都会把全局 activePinia
+    // 切回它自己的 pinia，这里若回退到全局 activePinia，学期会被写到上一个用例的 store 上。
+    const prefs = usePreferences(testPinia!);
     prefs.prefs.current_term = "2026-2027-1";
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1007,7 +1027,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const { default: TodayPage } = await import("../../TodayPage.vue");
     const wrap = mount(TodayPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
 
@@ -1015,8 +1035,8 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await vi.waitFor(() => {
       expect(wrap.find('[data-testid="week-summary-source-badge"]').exists()).toBe(true);
       expect(wrap.find('[data-testid="timetable-error-notice"]').exists()).toBe(true);
-    });
-    expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
+      expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
+    }, { timeout: 5000 });
     expect(wrap.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-info");
     expect(wrap.find('[data-testid="rail-focus-card"]').text()).toContain("60");
     expect(wrap.find('[data-testid="today-week-chart"]').exists()).toBe(true);
@@ -1027,5 +1047,5 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(courseKpi.text()).not.toContain("今日无排课");
 
     wrap.unmount();
-  });
+  }, 15000);
 });

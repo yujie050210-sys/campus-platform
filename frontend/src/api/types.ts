@@ -213,6 +213,10 @@ export interface Conversation {
   created_at: string;
   last_message_at: string;
   message_count: number | null;
+  /** F02-02：项目归属；旧会话由后端归入默认项目。 */
+  project_id?: number | null;
+  /** F02-02：legacy=旧发送入口；per_turn=项目内按轮发送（旧发送入口禁用）。 */
+  context_mode?: "legacy" | "per_turn" | null;
 }
 
 export interface PdfLocator {

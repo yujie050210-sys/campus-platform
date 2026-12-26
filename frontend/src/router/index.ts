@@ -135,6 +135,31 @@ const routes: RouteRecordRaw[] = [
         name: "assistant-detail",
         component: () => import("../views/AssistantPage.vue"),
         meta: { title: "助手", offline: true },
+        // 旧深链按归属跳转：有项目归属时 replace 到 /p/:projectId/c/:id（透传 query/hash）；
+        // 无项目、离线或读取失败时保持旧深链可用，不跳转。
+        beforeEnter: async (to) => {
+          const auth = useAuth();
+          const id = Number(to.params.id);
+          if (!auth.user || !isEffectiveOnline() || !Number.isInteger(id) || id <= 0) return true;
+          const { findConversationProject } = await import("../api/projects");
+          const projectId = await findConversationProject(id);
+          if (projectId !== null) {
+            return { path: `/p/${projectId}/c/${id}`, query: to.query, hash: to.hash, replace: true };
+          }
+          return true;
+        },
+      },
+      {
+        path: "p/:projectId",
+        name: "project-home",
+        component: () => import("../views/AssistantPage.vue"),
+        meta: { title: "项目", offline: true },
+      },
+      {
+        path: "p/:projectId/c/:id",
+        name: "project-conversation",
+        component: () => import("../views/AssistantPage.vue"),
+        meta: { title: "项目会话", offline: true },
       },
       {
         path: "insights",
@@ -314,6 +339,17 @@ router.beforeEach(async (to, from) => {
       const { useCampusPreferences } = await import("../campus/preferences")
       const { start } = useCampusPreferences()
       if (start !== "/today") return { path:start, replace:true }
+      // Folio：首次打开落在当前（默认）项目对话；项目接口不可用时回退 /today
+      if (isEffectiveOnline()) {
+        try {
+          const { listProjects } = await import("../api/projects")
+          const items = await listProjects()
+          const home = items.find((p) => p.is_default) ?? items[0]
+          if (home) return { path:`/p/${home.id}`, replace:true }
+        } catch {
+          /* 旧后端 / 读取失败：回退 /today */
+        }
+      }
     }
   }
   if (to.name === "settings" && !VALID_SETTINGS_TABS.has(String(to.params.tab))) {

@@ -5,7 +5,9 @@ import {
   BookOpen,
   CalendarCheck2,
   CalendarDays,
-  Sparkles,
+  ListChecks,
+  MessageSquare,
+  Settings,
 } from "lucide-vue-next";
 
 export type NavItem = {
@@ -13,6 +15,8 @@ export type NavItem = {
   to: string;
   icon: Component;
   matchPrefixes?: string[];
+  /** 壳层里覆盖 data-testid（对话项随项目改写 to）。 */
+  testId?: string;
 };
 
 export interface SubnavTab {
@@ -29,28 +33,41 @@ export interface SubnavCluster {
 }
 
 /**
- * R9 左侧分组侧栏主导航（6 主项，另在侧栏底部固定「设置」）：
- * 今日 · 校园 · 知识库 · 助手 · 课表 · 记录
+ * F02-02 左栏 IA（Folio 轻玻璃壳层）：
+ * - 胶囊导航（次级入口）：对话 · 知识库 · 任务 · 校园 · 设置
+ * - 「更多」保留既有功能页：今日 · 课表 · 记录（不删功能）
+ * 路由本身不变；对话项的 to 在壳层里按当前项目改写为 /p/:projectId。
  */
 export const PRIMARY_RAIL_ITEMS: NavItem[] = [
   {
-    label: "今日",
-    to: "/today",
-    icon: CalendarCheck2,
-    matchPrefixes: ["/today", "/plans", "/focus", "/onboarding"],
+    label: "对话",
+    to: "/assistant",
+    icon: MessageSquare,
+    matchPrefixes: ["/assistant", "/p"],
   },
-  { label: "校园", to: "/campus", icon: Map },
   {
     label: "知识库",
     to: "/library",
     icon: BookOpen,
     matchPrefixes: ["/library", "/admin"],
   },
+  { label: "任务", to: "/plans", icon: ListChecks, matchPrefixes: ["/plans"] },
+  { label: "校园", to: "/campus", icon: Map },
   {
-    label: "助手",
-    to: "/assistant",
-    icon: Sparkles,
-    matchPrefixes: ["/assistant"],
+    label: "设置",
+    to: "/settings",
+    icon: Settings,
+    matchPrefixes: ["/settings", "/account/privacy"],
+  },
+];
+
+/** 既有功能页入口（不带胶囊）：今日 · 课表 · 记录。 */
+export const MORE_NAV_ITEMS: NavItem[] = [
+  {
+    label: "今日",
+    to: "/today",
+    icon: CalendarCheck2,
+    matchPrefixes: ["/today", "/focus", "/onboarding"],
   },
   {
     label: "课表",
@@ -58,15 +75,10 @@ export const PRIMARY_RAIL_ITEMS: NavItem[] = [
     icon: CalendarDays,
     matchPrefixes: ["/timetable", "/schedule", "/graduation"],
   },
-  {
-    label: "记录",
-    to: "/insights",
-    icon: BarChart3,
-    matchPrefixes: ["/insights"],
-  },
+  { label: "记录", to: "/insights", icon: BarChart3, matchPrefixes: ["/insights"] },
 ];
 
-/** 保留分组导出以兼容外部引用，内容与左图标栏完全一致。 */
+/** 兼容旧引用：分组内容与胶囊导航一致。 */
 export const studentNavGroups: { label: string; en: string; items: NavItem[] }[] = [
   {
     label: "工作台",

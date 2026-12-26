@@ -18,19 +18,19 @@ function flattenRoutes() {
   return router.getRoutes();
 }
 
-describe("h4: 39-route offline guard audit, cold start & session-expired banner", () => {
+describe("h4: 41-route offline guard audit, cold start & session-expired banner", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await cleanupOfflineTestEnv([1, 9]);
     await CampusLocalDB.delete("campus_local_w_ws-cold-1_g1_u1").catch(() => {});
   });
 
-  it("verifies router has 39 distinct route records (0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
+  it("verifies router has 41 distinct route records (0 retired login/community/track/chat/password) and parent '/' never sets meta.offline", () => {
     const records = flattenRoutes();
     const adminRecords = records.filter((r) => r.path.startsWith("/admin/"));
     const ids = records.map(routeRecordId);
-    expect(records.length).toBe(39);
-    expect(new Set(ids).size).toBe(39);
+    expect(records.length).toBe(41);
+    expect(new Set(ids).size).toBe(41);
     expect(adminRecords.length).toBe(12);
 
     // Retired routes must not exist
@@ -53,7 +53,7 @@ describe("h4: 39-route offline guard audit, cold start & session-expired banner"
     expect(childRedirect?.meta?.offline).toBe(true);
   });
 
-  it("audits all 39 router.getRoutes() records with 39 real router.push calls offline", async () => {
+  it("audits all 41 router.getRoutes() records with 41 real router.push calls offline", async () => {
     freshTestPinia();
     trackTestUserId(1);
     const auth = useAuth();
@@ -109,6 +109,9 @@ describe("h4: 39-route offline guard audit, cold start & session-expired banner"
       "/library/:docId#library-doc": { samplePath: "/library/1", expectPath: "/library/1", expectAllowed: true },
       "/assistant#assistant": { samplePath: "/assistant", expectPath: "/assistant", expectAllowed: true },
       "/assistant/:id#assistant-detail": { samplePath: "/assistant/1", expectPath: "/assistant/1", expectAllowed: true },
+      // F02-02 项目路由：离线可打开外壳与页面（旧深链离线保持原位，不跳转）
+      "/p/:projectId#project-home": { samplePath: "/p/1", expectPath: "/p/1", expectAllowed: true },
+      "/p/:projectId/c/:id#project-conversation": { samplePath: "/p/1/c/2", expectPath: "/p/1/c/2", expectAllowed: true },
       "/insights#insights": { samplePath: "/insights", expectPath: "/insights", expectAllowed: true },
       "/graduation#graduation": { samplePath: "/graduation", expectPath: "/graduation", expectAllowed: true },
       "/services#redirect:/assistant": { samplePath: "/services", expectPath: "/assistant", expectAllowed: true },
@@ -134,8 +137,8 @@ describe("h4: 39-route offline guard audit, cold start & session-expired banner"
     };
 
     const records = flattenRoutes();
-    expect(records.length).toBe(39);
-    expect(Object.keys(specByRecordId).length).toBe(39);
+    expect(records.length).toBe(41);
+    expect(Object.keys(specByRecordId).length).toBe(41);
 
     const auditedIds = new Set<string>();
     let realPushCount = 0;
@@ -164,8 +167,8 @@ describe("h4: 39-route offline guard audit, cold start & session-expired banner"
       }
     }
 
-    expect(realPushCount).toBe(39);
-    expect(auditedIds.size).toBe(39);
+    expect(realPushCount).toBe(41);
+    expect(auditedIds.size).toBe(41);
   });
 
   it("allows single workspace owner to reach study, governance, quality & legacy admin redirects online", async () => {

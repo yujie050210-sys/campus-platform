@@ -2,29 +2,46 @@ import { describe, expect, it } from "vitest";
 import {
   isNavItemActive,
   isSubnavTabActive,
+  MORE_NAV_ITEMS,
   PRIMARY_RAIL_ITEMS,
   studentNavGroups,
   WORKSPACE_SUBNAV_CLUSTERS,
 } from "./nav";
 
 describe("A-edition workspace nav IA", () => {
-  it("has 6 primary left-rail items (今日 / 校园 / 知识库 / 助手 / 课表 / 记录) and no retired entries", () => {
+  it("F02-02: capsule rail is 对话 / 知识库 / 任务 / 校园 / 设置; 更多 keeps 今日 / 课表 / 记录 and no retired entries", () => {
     expect(PRIMARY_RAIL_ITEMS.map((i) => ({ label: i.label, to: i.to }))).toEqual([
-      { label: "今日", to: "/today" },
-      { label: "校园", to: "/campus" },
+      { label: "对话", to: "/assistant" },
       { label: "知识库", to: "/library" },
-      { label: "助手", to: "/assistant" },
+      { label: "任务", to: "/plans" },
+      { label: "校园", to: "/campus" },
+      { label: "设置", to: "/settings" },
+    ]);
+    // 既有功能页不删：今日 / 课表 / 记录 退到「更多」入口
+    expect(MORE_NAV_ITEMS.map((i) => ({ label: i.label, to: i.to }))).toEqual([
+      { label: "今日", to: "/today" },
       { label: "课表", to: "/timetable" },
       { label: "记录", to: "/insights" },
     ]);
 
     const allItems = studentNavGroups.flatMap((g) => g.items);
-    expect(allItems).toHaveLength(6);
+    expect(allItems).toHaveLength(5);
 
-    const todayItem = PRIMARY_RAIL_ITEMS.find((i) => i.to === "/today")!;
+    const chatItem = PRIMARY_RAIL_ITEMS.find((i) => i.to === "/assistant")!;
+    expect(isNavItemActive(chatItem, "/assistant")).toBe(true);
+    expect(isNavItemActive(chatItem, "/assistant/12")).toBe(true);
+    expect(isNavItemActive(chatItem, "/p/3")).toBe(true);
+    expect(isNavItemActive(chatItem, "/p/3/c/12")).toBe(true);
+    expect(isNavItemActive(chatItem, "/library")).toBe(false);
+
+    const planItem = PRIMARY_RAIL_ITEMS.find((i) => i.to === "/plans")!;
+    expect(isNavItemActive(planItem, "/plans")).toBe(true);
+    expect(isNavItemActive(planItem, "/plans/12")).toBe(true);
+
+    const todayItem = MORE_NAV_ITEMS.find((i) => i.to === "/today")!;
     expect(isNavItemActive(todayItem, "/today")).toBe(true);
-    expect(isNavItemActive(todayItem, "/plans")).toBe(true);
-    expect(isNavItemActive(todayItem, "/plans/12")).toBe(true);
+    // 任务已升为一级入口，不再归到「今日」
+    expect(isNavItemActive(todayItem, "/plans")).toBe(false);
     expect(isNavItemActive(todayItem, "/focus")).toBe(true);
     expect(isNavItemActive(todayItem, "/onboarding")).toBe(true);
 
@@ -36,14 +53,14 @@ describe("A-edition workspace nav IA", () => {
     expect(isNavItemActive(libItem, "/library/quality/eval-report")).toBe(true);
     expect(isNavItemActive(libItem, "/admin/messages")).toBe(true);
 
-    const ttItem = PRIMARY_RAIL_ITEMS.find((i) => i.to === "/timetable")!;
+    const ttItem = MORE_NAV_ITEMS.find((i) => i.to === "/timetable")!;
     expect(isNavItemActive(ttItem, "/timetable")).toBe(true);
     expect(isNavItemActive(ttItem, "/schedule")).toBe(true);
     expect(isNavItemActive(ttItem, "/graduation")).toBe(true);
   });
 
   it("includes today / library / timetable subnav clusters with exclusive library tab matching", () => {
-    const tos = PRIMARY_RAIL_ITEMS.map((i) => i.to);
+    const tos = [...PRIMARY_RAIL_ITEMS, ...MORE_NAV_ITEMS].map((i) => i.to);
     expect(tos).not.toContain("/track");
     expect(tos).not.toContain("/community");
     expect(tos).not.toContain("/services");
