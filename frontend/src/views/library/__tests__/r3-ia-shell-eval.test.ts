@@ -1,5 +1,4 @@
 import "fake-indexeddb/auto";
-import { getActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
@@ -23,8 +22,10 @@ import {
   trackTestUserId,
 } from "../../../offline/__tests__/testHelpers";
 
+let testPinia: ReturnType<typeof freshTestPinia> | null = null;
+
 function seedOwner(options: { isDemo?: boolean; demoReset?: boolean } = {}) {
-  freshTestPinia();
+  testPinia = freshTestPinia();
   trackTestUserId(7);
   const auth = useAuth();
   auth.ready = true;
@@ -283,7 +284,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const wrapper = mount(AppShell, {
       attachTo: document.body,
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
@@ -392,7 +393,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const wrapper = mount(AppShell, {
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, FocusBar: true, NotificationBell: true, NotificationDrawer: true, RouterView: true },
       },
     });
@@ -415,6 +416,13 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(resetKeys[1]).toBe(resetKeys[0]);
     expect(useAuth().generation).toBe(2);
 
+    // 重置成功后的 refreshProjects(true) 是「不等待」的（AppShell:481），它的 promise 可能晚于本用例结束；
+    // 迟到链一旦在下一个用例 seedOwner() 之后才恢复执行，旧 pinia 的 action 会把全局 activePinia 切回去。
+    // 这里在卸载前把它等干净：先 flush 微任务，再让出一个宏任务（定时器/动态 import），再 flush 一轮。
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
     wrapper.unmount();
   });
 
@@ -424,7 +432,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const gen = auth.profileGen;
     await router.push("/onboarding");
     await router.isReady();
-    const wrapper = mount(OnboardingWizard, { global: { plugins: [router, ElementPlus] } });
+    const wrapper = mount(OnboardingWizard, { global: { plugins: [testPinia!, router, ElementPlus] } });
     expect(wrapper.find('[data-testid="ob-grade"]').exists()).toBe(false);
     expect(wrapper.find('a[href="/timetable?import=schedule"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/campus"]').exists()).toBe(true);
@@ -448,7 +456,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     // 1. Missing report (404) -> unified EmptyState「尚未生成评测报告」
     globalThis.fetch = vi.fn(async () => new Response("Not Found", { status: 404 })) as typeof fetch;
-    const emptyWrap = mount(EvalReportPanel, { global: { plugins: [router] } });
+    const emptyWrap = mount(EvalReportPanel, { global: { plugins: [testPinia!, router] } });
     await flushPromises();
     expect(emptyWrap.find('[data-testid="eval-report-empty"]').exists()).toBe(true);
     expect(emptyWrap.text()).toContain("尚未生成评测报告");
@@ -462,7 +470,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
       }),
     ) as typeof fetch;
 
-    const fullWrap = mount(EvalReportPanel, { global: { plugins: [router] } });
+    const fullWrap = mount(EvalReportPanel, { global: { plugins: [testPinia!, router] } });
     await flushPromises();
 
     expect(fullWrap.find('[data-testid="eval-report-meta"]').text()).toContain("abc123def4567890");
@@ -565,7 +573,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/library/govern?section=documents&action=upload&title=第二课堂学分认定");
     await router.isReady();
     const govWrap = mount(LibraryGovernPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
     expect(govWrap.find('[data-testid="govern-upload-form"]').exists()).toBe(true);
@@ -593,7 +601,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/library/quality");
     await router.isReady();
     const qualWrap = mount(LibraryQualityPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
     expect(qualWrap.find('[data-testid="quality-overview-section"]').text()).toContain("校园文档");
@@ -622,7 +630,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
-        plugins: [router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { DesktopTitleBar: true, NotificationBell: true, NotificationDrawer: true, SyncConflictDrawer: true },
       },
     });
@@ -632,7 +640,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(appWrap.find('[data-testid="ob-grade"]').exists()).toBe(false);
     expect(auth.profileGen).toBe(before);
     appWrap.unmount();
-    const embedded = mount(OnboardingWizard, { props: { embedded: true }, global: { plugins: [router, ElementPlus] } });
+    const embedded = mount(OnboardingWizard, { props: { embedded: true }, global: { plugins: [testPinia!, router, ElementPlus] } });
     expect(embedded.find("input").exists()).toBe(false);
     await embedded.find('[data-testid="onboarding-skip-btn"]').trigger("click");
     expect(embedded.emitted("skip")).toHaveLength(1);
@@ -649,7 +657,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const resetMock = vi.fn().mockResolvedValue({ generation: 2 });
     const paletteWrap = mount(CommandPalette, {
       props: { canDemoReset: true, onResetDemo: resetMock },
-      global: { plugins: [router, ElementPlus], stubs: { Teleport: true } },
+      global: { plugins: [testPinia!, router, ElementPlus], stubs: { Teleport: true } },
     });
     (paletteWrap.vm as unknown as { openPalette: () => void }).openPalette();
     await flushPromises();
@@ -795,7 +803,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     await router.push("/library/govern?section=documents");
     await router.isReady();
-    const wrap = mount(LibraryGovernPage, { global: { plugins: [router, ElementPlus] } });
+    const wrap = mount(LibraryGovernPage, { global: { plugins: [testPinia!, router, ElementPlus] } });
     await flushPromises();
 
     const cb = wrap.find('[data-testid="govern-replace-checkbox-501"]');
@@ -883,7 +891,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     const appWrap = mount(App, {
       attachTo: document.body,
       global: {
-        plugins: [getActivePinia()!, router, ElementPlus],
+        plugins: [testPinia!, router, ElementPlus],
         stubs: { CommandPalette: true, NotificationBell: true, NotificationDrawer: true },
       },
     });
@@ -1017,7 +1025,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const { default: TodayPage } = await import("../../TodayPage.vue");
     const wrap = mount(TodayPage, {
-      global: { plugins: [router, ElementPlus] },
+      global: { plugins: [testPinia!, router, ElementPlus] },
     });
     await flushPromises();
 
@@ -1025,7 +1033,6 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await vi.waitFor(() => {
       expect(wrap.find('[data-testid="week-summary-source-badge"]').exists()).toBe(true);
       expect(wrap.find('[data-testid="timetable-error-notice"]').exists()).toBe(true);
-      // 未加载与「暂不可用」两种状态共用同一个 data-testid，元素一出现不代表已读到缓存
       expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
     });
     expect(wrap.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-info");
