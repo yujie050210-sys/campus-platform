@@ -431,7 +431,14 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await wrapper.find('[data-testid="onboarding-skip-btn"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/today");
-    expect(localStorage.getItem("campus.onboarding.done.ws-personal-1")).toBe("1");
+    // 诊断（CI 定位用，不改断言语义）：失败时带上现场——存储里有哪些 key、当前 workspace / 代次
+    expect(
+      localStorage.getItem("campus.onboarding.done.ws-personal-1"),
+      `diag keys=${JSON.stringify(Object.keys(localStorage))} len=${localStorage.length} ` +
+        `default=${JSON.stringify(localStorage.getItem("campus.onboarding.done.default"))} ` +
+        `ws=${auth.workspaceId} gen=${auth.generation} ` +
+        `sessionKeys=${JSON.stringify(Object.keys(sessionStorage))}`,
+    ).toBe("1");
     expect(auth.profileGen).toBe(gen);
     wrapper.unmount();
   });
@@ -1018,8 +1025,9 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await vi.waitFor(() => {
       expect(wrap.find('[data-testid="week-summary-source-badge"]').exists()).toBe(true);
       expect(wrap.find('[data-testid="timetable-error-notice"]').exists()).toBe(true);
+      // 未加载与「暂不可用」两种状态共用同一个 data-testid，元素一出现不代表已读到缓存
+      expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
     });
-    expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
     expect(wrap.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-info");
     expect(wrap.find('[data-testid="rail-focus-card"]').text()).toContain("60");
     expect(wrap.find('[data-testid="today-week-chart"]').exists()).toBe(true);
