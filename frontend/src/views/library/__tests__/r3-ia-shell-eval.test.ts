@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
 import { router } from "../../../router";
 import { useAuth } from "../../../stores/auth";
+import { usePreferences } from "../../../stores/preferences";
 import { useFocus } from "../../../stores/focus";
 import { setTheme } from "../../../stores/theme";
 import App from "../../../App.vue";
@@ -27,7 +28,7 @@ let testPinia: ReturnType<typeof freshTestPinia> | null = null;
 function seedOwner(options: { isDemo?: boolean; demoReset?: boolean } = {}) {
   testPinia = freshTestPinia();
   trackTestUserId(7);
-  const auth = useAuth();
+  const auth = useAuth(testPinia);
   auth.ready = true;
   auth.workspaceId = options.isDemo ? "ws-demo-1" : "ws-personal-1";
   auth.generation = 1;
@@ -414,7 +415,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await flushPromises();
     expect(resetKeys).toHaveLength(2);
     expect(resetKeys[1]).toBe(resetKeys[0]);
-    expect(useAuth().generation).toBe(2);
+    expect(useAuth(testPinia!).generation).toBe(2);
 
     // 重置成功后的 refreshProjects(true) 是「不等待」的（AppShell:481），它的 promise 可能晚于本用例结束；
     // 迟到链一旦在下一个用例 seedOwner() 之后才恢复执行，旧 pinia 的 action 会把全局 activePinia 切回去。
@@ -885,7 +886,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     await router.push("/today");
     await router.isReady();
 
-    const focus = useFocus();
+    const focus = useFocus(testPinia!);
     focus.apply(activeFocus as never);
 
     const appWrap = mount(App, {
@@ -939,7 +940,6 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
 
     const { openUserDb } = await import("../../../offline/db");
     const { saveSnapshot } = await import("../../../offline/repository");
-    const { usePreferences } = await import("../../../stores/preferences");
     const { addBizDays, bizWeekday1to7, toBizDateISO } = await import("../../../utils/timeline");
 
     const db = (await openUserDb(7))!;
@@ -968,7 +968,9 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
       streak: 1,
     });
 
-    const prefs = usePreferences();
+    // 显式绑定本用例的 pinia：上一个用例泄漏的 focus 1 秒 interval 每次 tick 都会把全局 activePinia
+    // 切回它自己的 pinia，这里若回退到全局 activePinia，学期会被写到上一个用例的 store 上。
+    const prefs = usePreferences(testPinia!);
     prefs.prefs.current_term = "2026-2027-1";
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
