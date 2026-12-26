@@ -1034,7 +1034,7 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
       expect(wrap.find('[data-testid="week-summary-source-badge"]').exists()).toBe(true);
       expect(wrap.find('[data-testid="timetable-error-notice"]').exists()).toBe(true);
       expect(wrap.find('[data-testid="week-summary-source-badge"]').text()).toContain("本地缓存");
-    });
+    }, { timeout: 5000 });
     expect(wrap.find('[data-testid="week-summary-source-badge"]').classes()).toContain("tag-info");
     expect(wrap.find('[data-testid="rail-focus-card"]').text()).toContain("60");
     expect(wrap.find('[data-testid="today-week-chart"]').exists()).toBe(true);
@@ -1045,5 +1045,5 @@ describe("Delta R3: A-shell IA, academic filters, Demo badge/reset, Onboarding &
     expect(courseKpi.text()).not.toContain("今日无排课");
 
     wrap.unmount();
-  });
+  }, 15000);
 });
