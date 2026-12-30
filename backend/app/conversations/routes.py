@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 from typing import Literal
+import re
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, require_student
-from app.conversations import service
+from app.conversations import service, turns
+from app.conversations.assembly import TurnInput
+from app.core.errors import invalid
 from app.core.db import get_db
 from app.projects.routes import optional_project
 from app.core.resource_limits import generation_limiter
@@ -58,7 +61,6 @@ def create_conversation(
     key: str | None = Header(default=None, alias="X-Idempotency-Key", min_length=1, max_length=80),
 ):
     if payload.context_mode == "legacy" and "project_id" in payload.model_fields_set:
-        from app.core.errors import invalid
         raise invalid("旧会话不能指定项目")
     return service.create_conversation(
         actor, db, payload.scope, payload.title, project_id=payload.project_id,
@@ -97,6 +99,18 @@ def list_messages(
 ):
     payload = service.get_conversation(actor, db, conversation_id, project_id=project_id)
     return {"items": payload["messages"], "snapshot": payload["snapshot"]}
+
+
+@router.post("/conversations/{conversation_id}/turns")
+def post_turn(
+    conversation_id: int, payload: TurnInput, request: Request,
+    project_id: int | None = Depends(optional_project),
+    actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+):
+    keys = request.headers.getlist("x-idempotency-key")
+    if project_id is None or conversation_id < 1 or keys and keys != [payload.client_request_id]:
+        raise invalid("逐轮参数无效")
+    return turns.send(actor, db, conversation_id, project_id, payload)
 
 
 @router.post("/conversations/{conversation_id}/messages")
@@ -146,9 +160,14 @@ def commit_local_answer(
 
 
 @router.get("/sources/{citation_id}")
-def get_source(citation_id: int, actor: Actor = Depends(require_student), db: Session = Depends(get_db),
+def get_source(citation_id: str, actor: Actor = Depends(require_student), db: Session = Depends(get_db),
                project_id: int | None = Depends(optional_project)):
-    return knowledge.get_source(actor, db, citation_id, project_id=project_id)
+    if re.fullmatch(r"[1-9][0-9]{0,18}", citation_id):
+        return knowledge.get_source(actor, db, int(citation_id), project_id=project_id)
+    match = re.fullmatch(r"s-([1-9][0-9]{0,18})-([1-9][0-9]{0,18})", citation_id)
+    if not match:
+        raise invalid("引用标识无效")
+    return turns.session_citation(db, actor, project_id, *map(int, match.groups()))
 
 
 @router.post("/messages/{message_id}/feedback")

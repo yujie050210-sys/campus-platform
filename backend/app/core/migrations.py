@@ -32,7 +32,7 @@ from app.core.schema_contract import HEAD_REVISION as HEAD_REVISION
 (
     BASELINE_REVISION, MID_REVISION, REV_0003, REV_0004, REV_0005,
     REV_0006, REV_0007, REV_0008, REV_0009, REV_0010, REV_0011,
-    REV_0012, REV_0013, REV_0014, REV_0015, REV_0016,
+    REV_0012, REV_0013, REV_0014, REV_0015, REV_0016, REV_0017,
 ) = contract.APPROVED_REVISIONS
 _KNOWN_REVISIONS = contract.APPROVED_REVISIONS
 _SUPPORTED_DIALECT = "sqlite"
@@ -661,7 +661,7 @@ def _check_pg_only(inspector: sa.Inspector, names: list[str]) -> None:
             raise SchemaMismatchError([f"SQLite contains PostgreSQL-only objects: {sorted(extras)}"])
         return
     versions = connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalars().all() if _VERSION_TABLE in inspector.get_table_names() else []
-    required = any(v in {REV_0011, REV_0012, REV_0013, REV_0014, REV_0015, REV_0016} for v in versions) or "retrieval_ticket_use" in names
+    required = any(v in _KNOWN_REVISIONS[_KNOWN_REVISIONS.index(REV_0011):] for v in versions) or "retrieval_ticket_use" in names
     cols = dict(connection.execute(sa.text(
         "SELECT a.attname, format_type(a.atttypid,a.atttypmod) FROM pg_attribute a "
         "WHERE a.attrelid='document_chunk'::regclass AND a.attnum>0 AND NOT a.attisdropped"
@@ -1468,10 +1468,13 @@ def inspect_schema(connection: sa.Connection, policy: contract.SchemaPolicy) -> 
             problems.append(f"业务表数量 {count} != {contract.HEAD_TABLE_COUNT}")
         if _schema_fingerprint(actual) != contract.SCHEMA_FINGERPRINTS[version.revision]:
             problems.append(f"业务表结构与批准的 {version.revision} 不一致")
-        if version.revision in (REV_0014, REV_0015, REV_0016) and not problems:
+        if version.revision in _KNOWN_REVISIONS[_KNOWN_REVISIONS.index(REV_0014):] and not problems:
             problems += _check_community_constraints(inspector, version.revision)
-        if version.revision == REV_0016 and not problems:
+        if version.revision in _KNOWN_REVISIONS[_KNOWN_REVISIONS.index(REV_0016):] and not problems:
             problems += _check_project_constraints(inspector)
+        if version.revision == REV_0017 and not problems:
+            module = ScriptDirectory.from_config(_build_config()).get_revision(REV_0017).module
+            problems += module.check_constraints(inspector)
         action = "unchanged" if current else "upgraded"
     else:
         expected = (_frozen_schema() if version.revision == BASELINE_REVISION

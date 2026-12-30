@@ -45,7 +45,7 @@ def build_workspace(path, revision=LEGACY, *, demo=False):
                             display_name, department, grade, created_at)
         VALUES (?, 'local-owner', '!', 'student', 'active', ?, 'F02 owner', '', '', '2026-12-22')
         """, (OWNER_ID, SCHOOL))
-    if revision in (BOUND, HEAD):
+    if revision in (BOUND, migrations.REV_0016, HEAD):
         sql(path, 'UPDATE "user" SET workspace_id = ?, workspace_generation = 4, workspace_is_demo = ?',
             (WORKSPACE_ID, demo))
 
@@ -136,7 +136,7 @@ def test_legal_personal_copy_upgrades_after_backup(launcher, tmp_path, revision)
         launcher.db, 'SELECT id, display_name, workspace_id, workspace_generation, workspace_is_demo FROM "user"',
     )[0]
     assert (owner_id, name, str(UUID(uuid)), demo) == (OWNER_ID, "F02 owner", uuid, 0)
-    if revision == BOUND:
+    if revision in (BOUND, migrations.REV_0016):
         assert (uuid, generation) == (WORKSPACE_ID, 4)
     else:
         assert generation == 1
@@ -147,7 +147,7 @@ def test_legal_personal_copy_upgrades_after_backup(launcher, tmp_path, revision)
 
 
 def test_policy_distinguishes_bound_0015_from_unbound_upgrade_targets():
-    assert schema_contract.SERVE_UPGRADE_REVISIONS[-2:] == (LEGACY, BOUND)
+    assert schema_contract.SERVE_UPGRADE_REVISIONS[-3:] == (LEGACY, BOUND, migrations.REV_0016)
     assert schema_contract.MIGRATION_POLICY.upgrade_revisions == schema_contract.APPROVED_REVISIONS[:-1]
     assert BOUND not in schema_contract.UNBOUND_OWNER_REVISIONS
     assert HEAD not in schema_contract.SERVE_UPGRADE_REVISIONS
@@ -164,7 +164,7 @@ def test_bound_demo_upgrade_keeps_identity_and_cannot_activate_as_personal(tmp_p
     try:
         with engine.connect() as connection:
             result = migrations.apply_serve_admission(connection, admission)
-            assert (result.revision, result.tables) == (HEAD, 47)
+            assert (result.revision, result.tables) == (HEAD, 48)
     finally:
         engine.dispose()
     assert sql(path, 'SELECT workspace_id, workspace_generation, workspace_is_demo FROM "user"') == [

@@ -50,7 +50,7 @@ def test_0015_roundtrip_preserves_existing_conversations_and_messages(old_db):
     conn.rollback()
 
     upgraded = m.ensure_current(conn)
-    assert (upgraded.action, upgraded.revision, upgraded.tables) == ("upgraded", m.REV_0016, 47)
+    assert (upgraded.action, upgraded.revision, upgraded.tables) == ("upgraded", m.REV_0017, 48)
     assert conn.exec_driver_sql(f"SELECT {columns} FROM conversation ORDER BY id").all() == before
     assert conn.exec_driver_sql("""
         SELECT c.id, p.owner_id, p.is_default, p.name, c.context_mode
@@ -69,7 +69,7 @@ def test_0015_roundtrip_preserves_existing_conversations_and_messages(old_db):
         assert conn.exec_driver_sql(f"SELECT {columns} FROM conversation ORDER BY id").all() == before
         assert conn.exec_driver_sql("SELECT * FROM message WHERE id=75").one() == message
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
-    assert m.ensure_current(conn).revision == m.REV_0016
+    assert m.ensure_current(conn).revision == m.REV_0017
 
 
 def test_project_constraints_and_deletion_keep_conversation_and_original(old_db):

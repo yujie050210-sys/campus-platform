@@ -16,12 +16,12 @@ def upgrade(conn, target):
     command.upgrade(cfg, target)
 
 
-def test_new_database_has_private_head_and_47_tables(tmp_path):
+def test_new_database_has_private_head_and_48_tables(tmp_path):
     engine = sa.create_engine('sqlite:///' + (tmp_path / 'new.db').as_posix())
     try:
         with engine.connect() as conn:
             result = m.ensure_current(conn)
-            assert (result.action, result.revision, result.tables) == ('created', m.HEAD_REVISION, 47)
+            assert (result.action, result.revision, result.tables) == ('created', m.HEAD_REVISION, 48)
             assert m.ensure_current(conn).action == 'unchanged'
             inspector = sa.inspect(conn)
             assert not REMOVED & set(inspector.get_table_names())
@@ -38,7 +38,7 @@ def test_0014_roundtrip_restores_empty_tables_and_preserves_schema(tmp_path):
             upgrade(conn, m.REV_0014)
             before = m._reflect_business_schema(sa.inspect(conn))
         with engine.connect() as conn:
-            assert m.ensure_current(conn).tables == 47
+            assert m.ensure_current(conn).tables == 48
         with engine.begin() as conn:
             cfg = m._build_config()
             m._attach(cfg, conn)
@@ -91,7 +91,7 @@ def test_populated_0014_preserves_private_rows_receipts_and_indexes(tmp_path):
                 conn.execute(sa.text("INSERT INTO mutation_record(user_id,action,key,request_hash,result_json,created_at) VALUES(7,'checkin.create',:key,'frozen',:result,CURRENT_TIMESTAMP)"), {'key': key, 'result': json.dumps(result)})
         with engine.connect() as conn:
             result = m.ensure_current(conn)
-            assert result.tables == 47
+            assert result.tables == 48
             assert conn.execute(sa.text('SELECT id,note,share_note,client_uuid,sync_seq FROM daily_checkin')).one() == (31, 'private', 0, 'synthetic-checkin', 22)
             assert conn.execute(sa.text('SELECT id,kind,body FROM user_notification ORDER BY id')).all() == [(80, 'ddl_due', 'private'), (81, 'class_soon', 'private'), (82, 'campus_doc', 'private'), (83, 'system', 'private')]
             receipts = conn.execute(sa.text('SELECT key,result_json,status,request_hash FROM mutation_record ORDER BY key')).all()

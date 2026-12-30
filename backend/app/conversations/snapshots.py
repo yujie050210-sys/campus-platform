@@ -91,7 +91,7 @@ def require_legacy_context(conversation):
         raise conflict("该会话需要按轮发送", "CONTEXT_MODE_UNSUPPORTED")
 
 
-def fresh_context(actor, db, conversation_id, *, lock=False):
+def _fresh_identity(actor, db, *, lock=False):
     """Lock order: user, session, conversation, then input versions in caller."""
     pg_lock = lock and db.get_bind().dialect.name == "postgresql"
     def get(model, ident):
@@ -111,7 +111,23 @@ def fresh_context(actor, db, conversation_id, *, lock=False):
     if session_id and (session is None or session.user_id != actor.user_id
             or session.revoked_at is not None or session.expires_at <= clock.now().replace(tzinfo=None)):
         raise unauthorized()
-    conversation = get(Conversation, conversation_id)
+    if "trusted_binding" in db.info:
+        from app.auth.workspace import verify_binding
+        verify_binding(db, db.info["trusted_binding"])
+    return user, session
+
+
+def fresh_actor(actor, db, *, lock=False):
+    user, session = _fresh_identity(actor, db, lock=lock)
+    return actor_from(user, session) if session is not None else actor
+
+
+def fresh_context(actor, db, conversation_id, *, lock=False):
+    user, session = _fresh_identity(actor, db, lock=lock)
+    statement = select(Conversation).where(Conversation.id == conversation_id).execution_options(populate_existing=True)
+    if lock:
+        statement = statement.with_for_update()
+    conversation = db.scalar(statement)
     if conversation is None or conversation.user_id != actor.user_id or conversation.deleted_at is not None:
         raise not_found("会话不存在或已不可访问")
     require_legacy_context(conversation)

@@ -695,7 +695,7 @@ def patch_feedback(
     message = db.get(Message, record.message_id) if record is not None else None
     conversation = db.get(Conversation, message.conversation_id) if message is not None else None
     owner = db.get(User, conversation.user_id) if conversation is not None else None
-    if (record is None or conversation is None or conversation.scope != "campus"
+    if (record is None or conversation is None or conversation.context_mode != "legacy" or conversation.scope != "campus"
             or owner is None or owner.id != actor.user_id or owner.school_id != effective_school_id(actor)
             or record.user_id != actor.user_id or message.answer_status == 'rag_pending'
             or conversation.deleted_at is not None or message.reason_code == "rag_pending"

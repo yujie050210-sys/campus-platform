@@ -19,6 +19,7 @@ from app.core.crypto import decrypt_secret
 from app.core.errors import AppError, conflict, invalid, not_found
 from app.db.models import (
     Conversation,
+    ConversationTurn,
     Feedback,
     Message,
     MessageCitation,
@@ -109,7 +110,29 @@ def citation_view(citation: MessageCitation, db: Session | None = None, actor: A
     return result
 
 
+def turn_message_view(db, message, context, citations):
+    blocked = context is None
+    feedback = db.scalar(select(Feedback).where(Feedback.message_id == message.id)) if not blocked else None
+    return {
+        "id": message.id, "role": message.role, "request_id": message.request_id,
+        "content": "" if blocked else message.content, "answer_status": message.answer_status,
+        "reason_code": message.reason_code, "created_at": iso(message.created_at),
+        "citations": citations, "masked": blocked,
+        **({"mask_reason": "SOURCE_UNAVAILABLE"} if blocked else {}),
+        "feedback": {"rating": feedback.rating, "issue_type": feedback.issue_type,
+                     "status": feedback.status} if feedback else None,
+    }
+
+
 def message_view(db: Session, message: Message, actor: Actor | None = None) -> dict:
+    conversation = db.get(Conversation, message.conversation_id)
+    if conversation and conversation.context_mode == "per_turn":
+        if message.role == "user":
+            return turn_message_view(db, message, {}, [])
+        from app.conversations import assembly
+        turn = db.scalar(select(ConversationTurn).where(ConversationTurn.assistant_message_id == message.id))
+        context, citations, _ = assembly.project(db, actor, turn, message) if actor else (None, [], {})
+        return turn_message_view(db, message, context, citations)
     citations = db.scalars(
         select(MessageCitation).where(MessageCitation.message_id == message.id).order_by(MessageCitation.citation_no)
     ).all()
@@ -180,10 +203,12 @@ def create_conversation(
     action = "conversation.create"
     data = {"scope": scope, "title": title, "context_mode": context_mode}
     with projects.write_transaction(db, actor):
+        record = db.get(MutationRecord, (actor.user_id, action, key)) if key else None
+        if record is None and context_mode == "per_turn" and scope != "project":
+            raise invalid("逐轮会话必须指定 project 范围")
         project = (projects.owned_project(db, actor, project_id, lock=True) if project_id is not None
                    else projects.default_project(db, actor))
         target = f"project:{project.id}"
-        record = db.get(MutationRecord, (actor.user_id, action, key)) if key else None
         if record is not None:
             fingerprint = idempotency._fingerprint(data, target)
             if context_mode == "per_turn":
@@ -197,8 +222,6 @@ def create_conversation(
             if conversation.context_mode != context_mode:
                 raise not_found()
             return conversation_view(conversation, 0)
-        if context_mode == "per_turn" and scope != "project":
-            raise invalid("逐轮会话必须指定 project 范围")
         idempotency.claim(db, key, actor.user_id, action, data, target=target)
         conversation = Conversation(
             user_id=actor.user_id, scope=scope, title=title, project_id=project.id, context_mode=context_mode,
@@ -217,7 +240,7 @@ def get_conversation(actor: Actor, db: Session, conversation_id: int, *, project
                               Message.reason_code != "rag_pending").order_by(Message.id)
     ).all()
     snapshot = None
-    if messages:
+    if messages and conversation.context_mode == "legacy":
         last = [m for m in messages if m.role == "assistant" and m.query_snapshot_json]
         if last:
             saved = inputs.json_object(last[-1].query_snapshot_json)
@@ -881,6 +904,8 @@ def submit_feedback(
     *, project_id: int | None = None,
 ) -> dict:
     db_locks.enter_user_write_tx(db, actor.user_id)
+    if actor.session_id:
+        actor = inputs.fresh_actor(actor, db, lock=True)
     message = db.get(Message, message_id, populate_existing=True) if 0 < message_id < 2**31 else None
     if message is None:
         raise not_found("消息不存在")

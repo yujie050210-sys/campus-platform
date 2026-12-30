@@ -1,5 +1,5 @@
 """Transactional revocation and offline inspection of saved project intents."""
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text, tuple_
 
 from app.auth.service import audit
 from app.core.clock import clock
@@ -36,13 +36,12 @@ def revoke(db, *, versions=(), conversations=()):
     sessions = {str(ident) for ident in conversations}
     if not (files or batches or sessions):
         return
-    rows = db.scalars(select(ProjectSource).order_by(ProjectSource.project_id, ProjectSource.id)
-                      .execution_options(populate_existing=True))
-    _remove(db, [row for row in rows if (
-        row.kind == "file" and (row.source_id, row.version) in files
-        or row.kind == "pack" and row.source_id in batches
-        or row.kind == "session" and row.source_id in sessions
-    )])
+    stmt = select(ProjectSource).where(or_(
+        and_(ProjectSource.kind == "file", tuple_(ProjectSource.source_id, ProjectSource.version).in_(files)),
+        and_(ProjectSource.kind == "pack", ProjectSource.source_id.in_(batches)),
+        and_(ProjectSource.kind == "session", ProjectSource.source_id.in_(sessions)),
+    )).order_by(ProjectSource.project_id, ProjectSource.id)
+    _remove(db, db.scalars(stmt.execution_options(populate_existing=True)).all())
 
 
 def _residuals(db, actor):
@@ -61,12 +60,12 @@ def _residuals(db, actor):
                 yield row, "remove"
                 continue
         elif row.kind in ("file", "pack"):
-            versions = [_row_ids([row.version])] if row.kind == "file" else []
             if row.kind == "file":
-                if not ids or not versions[0]:
+                versions = _row_ids([row.version])
+                if not ids or not versions:
                     yield row, "review"
                     continue
-                version = db.get(DocumentVersion, versions[0][0])
+                version = db.get(DocumentVersion, versions[0])
                 if version is None or version.document_id != ids[0]:
                     yield row, "remove"
                     continue
@@ -81,8 +80,7 @@ def _residuals(db, actor):
                     yield row, "remove"
                     break
             else:
-                if not members:
-                    yield row, "review"
+                yield row, "check" if members else "review"
                 continue
             continue
         elif not ids:

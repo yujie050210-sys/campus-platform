@@ -175,7 +175,8 @@ def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | No
                     raise not_found()
                 if cached.get("action"):
                     action = db.get(AgentAction, cached["action"]["id"], populate_existing=True)
-                    if action is None or action.user_id != actor.user_id or action.run_id != run.id:
+                    if (action is None or action.user_id != actor.user_id or action.run_id != run.id
+                            or cached["action"].get("run_id") != run.id):
                         raise not_found()
                 return cached
 

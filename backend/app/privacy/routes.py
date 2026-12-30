@@ -445,6 +445,8 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
             removed["personal_documents"] = count
 
         if "conversations" in scopes:
+            from app.db.models import ConversationTurn
+            db.execute(delete(ConversationTurn).where(ConversationTurn.owner_id == user.id))
             conversations = db.scalars(select(Conversation).where(Conversation.user_id == user.id)).all()
             for conversation in conversations:
                 conversation.deleted_at = clock.now().replace(tzinfo=None)

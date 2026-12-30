@@ -36,7 +36,7 @@ PROJECT_ROOT = BACKEND_DIR.parent
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 REMOVED_TABLES = {"feed_share", "chat_room", "chat_message", "chat_report", "chat_restriction", "room_event"}
 NEW_TABLES = {
-    "citation_click_log", "eval_candidate", "project", "project_source",
+    "citation_click_log", "eval_candidate", "project", "project_source", "conversation_turn",
     "user_notification",
     "retrieval_ticket_use",
     "document_section", "document_cross_ref",
@@ -263,15 +263,15 @@ def _seed_0003(path: Path) -> None:
 def test_c5_empty_database_runs_0001_to_0004_and_integrity(tmp_path: Path) -> None:
     path = tmp_path / "empty.db"
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 47)
+    assert (result.action, result.revision, result.tables) == ("created", HEAD_REVISION, 48)
     assert _version(path) == HEAD_REVISION
     names = _business_tables(path)
-    assert len(names) == 47
+    assert len(names) == 48
     assert set(names) == {table.name for table in Base.metadata.sorted_tables}
     assert _integrity(path) == ("ok", [])
 
     again = _ensure_current(path)
-    assert (again.action, again.revision, again.tables) == ("unchanged", HEAD_REVISION, 47)
+    assert (again.action, again.revision, again.tables) == ("unchanged", HEAD_REVISION, 48)
 
     script = ScriptDirectory.from_config(_config())
     assert script.get_heads() == [HEAD_REVISION]
@@ -280,7 +280,7 @@ def test_c5_empty_database_runs_0001_to_0004_and_integrity(tmp_path: Path) -> No
     while current is not None:
         chain.append(current.revision)
         current = script.get_revision(current.down_revision) if current.down_revision else None
-    assert chain == [HEAD_REVISION, "0015_remove_community", "0014_m4b_community", "0013_m3d_personal_wiki", "0012_m3b_notifications", "0011_m2b_hybrid_rag", REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]
+    assert chain == [HEAD_REVISION, "0016_project", "0015_remove_community", "0014_m4b_community", "0013_m3d_personal_wiki", "0012_m3b_notifications", "0011_m2b_hybrid_rag", REV_0010, REV_0009, REV_0008, REV_0007, REV_0006, REV_0005, REV_0004, REV_0003, MID_REVISION, BASELINE_REVISION]
 
     baseline_path = tmp_path / "baseline.db"
     baseline = _ensure_baseline(baseline_path)
@@ -307,7 +307,7 @@ def test_c5_seeded_0003_upgrades_to_0004_without_loss(tmp_path: Path) -> None:
     assert before_rows["user"] and before_rows["study_task"]
 
     result = _ensure_current(path)
-    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 47)
+    assert (result.action, result.revision, result.tables) == ("upgraded", HEAD_REVISION, 48)
     assert _version(path) == HEAD_REVISION
     old_tables = [name for name in old_tables if name not in REMOVED_TABLES]
     before_rows = {name: rows for name, rows in before_rows.items() if name not in REMOVED_TABLES}
@@ -443,7 +443,7 @@ def test_c5_old_26_models_match_0003_reference_and_head_adds_exactly_five(tmp_pa
     reference_0003 = M._reference_schema(REV_0003)
     reference_head = M._reference_schema(HEAD_REVISION)
     assert len(reference_0003.tables) == 26
-    assert len(reference_head.tables) == 47
+    assert len(reference_head.tables) == 48
     assert set(reference_head.tables) - set(reference_0003.tables) == NEW_TABLES
 
     engine = sa.create_engine("sqlite://", future=True)
@@ -466,7 +466,7 @@ def test_c5_old_26_models_match_0003_reference_and_head_adds_exactly_five(tmp_pa
 # ---------------------------------------------------------------------------
 def test_c5_new_table_constraints_foreign_keys_and_cascades(tmp_path: Path) -> None:
     path = tmp_path / "constraints.db"
-    assert _ensure_current(path).tables == 47
+    assert _ensure_current(path).tables == 48
 
     with closing(sqlite3.connect(path)) as raw:
         raw.execute("PRAGMA foreign_keys=ON")

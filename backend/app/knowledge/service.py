@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, audit, effective_school_id
 from app.core import db_locks
+from app.projects import revocation
 from app.core.clock import clock, iso
 from app.db.models import User
 from app.core.config import settings
@@ -631,7 +632,6 @@ def _build(version_id: int, task_id: int, db: Session, *, lease: str | None = No
 
         # All expensive work finished. Discard read state before USER -> TASK
         # -> VERSION locks; PG must serialize ready with Wiki source validation.
-        from app.core import db_locks
         document_id, document_scope, document_owner = document.id, document.scope, document.owner_id
         db.rollback()
         db_locks.begin_write_tx(db)
@@ -796,9 +796,6 @@ def _require_publishable_pdf(db: Session, version: DocumentVersion) -> None:
         raise conflict("PDF 存在缺页，不能发布", "DOCUMENT_INCOMPLETE")
 
 
-from app.projects import revocation
-
-
 def _campus_change(fn):
     from functools import wraps
     from app.projects.service import write_transaction
@@ -840,12 +837,15 @@ def publish_version(
             continue
         if target.status != "published":
             continue
-        target.status = "withdrawn"
-        target.withdraw_reason = f"已被版本 {version.version_no} 替代"
+        if target.id in replaced:
+            continue
         replaced.append(target.id)
         removed.append(target)
 
     revocation.revoke(db, versions=removed)
+    for target in removed:
+        target.status = "withdrawn"
+        target.withdraw_reason = f"已被版本 {version.version_no} 替代"
     version.status = "published"
     version.published_at = version.published_at or clock.local_date()
     audit(db, actor.user_id, "version.published", "version", version.id, json.dumps({"replaces": replaced}))
@@ -972,8 +972,10 @@ def get_source(actor: Actor, db: Session, citation_id: int, *, project_id: int |
 
     from app.conversations.service import _owned, message_view
     _owned(actor, db, conversation.id, project_id)
-    if conversation.context_mode == "per_turn" and message_view(db, message, actor).get("masked"):
-        raise not_found()
+    if conversation.context_mode == "per_turn":
+        view = message_view(db, message, actor)
+        if view["masked"] or not any(c["citation_id"] == citation_id for c in view["citations"]):
+            raise not_found()
     try:
         projection = citation_source_projection(actor, db, citation)
     except AppError as exc:

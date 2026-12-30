@@ -6,12 +6,17 @@ R3 changes the supported entry to `python -m app.cli serve` (personal) or
 frontend before launching. Existing unbound or multi-user databases are refused;
 never point the launcher at legacy `backend/data/app.db`.
 
-Current migration head: `0016_project`; 47 business tables, excluding
+Current migration head: `0017_turn_context`; 48 business tables, excluding
 `alembic_version`; the school dictionary still contains 2593 rows. Frozen
-0001-0015 remain unchanged. A historical 0014 backup must first be verified
+0001-0016 remain unchanged. A historical 0014 backup must first be verified
 against its historical manifest (0014_m4b_community / 51 business tables).
 `0014_m4b_community_and_observability.py` remains the historical filename; it is
 not a revision ID. There is no automatic stamp or truncation of legacy IDs.
+
+0017 blocks downgrade before DDL when turns, turn receipts or new project-scope
+conversations exist. 0016 downgrade loses project relationships. Verify older
+backups with explicit EXPECTED_HEAD and EXPECTED_TABLES. Restore the paired
+pre-upgrade snapshot to a new path and account for changes since the backup.
 
 Before upgrading an old copy: stop writers, back up committed WAL using the
 SQLite backup API, archive all six community tables plus reply notifications and
