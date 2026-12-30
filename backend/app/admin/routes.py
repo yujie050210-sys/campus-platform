@@ -645,7 +645,7 @@ def list_feedback(
         .join(Message, Message.id == Feedback.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
         .join(User, User.id == Conversation.user_id)
-        .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
+        .where(Conversation.context_mode == "legacy", Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
                func.coalesce(User.school_id, 3442) == effective_school_id(actor),
                Feedback.user_id == actor.user_id, Message.answer_status != 'rag_pending',
                Message.reason_code != "rag_pending", Message.role == "assistant")
@@ -695,7 +695,7 @@ def patch_feedback(
     message = db.get(Message, record.message_id) if record is not None else None
     conversation = db.get(Conversation, message.conversation_id) if message is not None else None
     owner = db.get(User, conversation.user_id) if conversation is not None else None
-    if (record is None or conversation is None or conversation.scope != "campus"
+    if (record is None or conversation is None or conversation.context_mode != "legacy" or conversation.scope != "campus"
             or owner is None or owner.id != actor.user_id or owner.school_id != effective_school_id(actor)
             or record.user_id != actor.user_id or message.answer_status == 'rag_pending'
             or conversation.deleted_at is not None or message.reason_code == "rag_pending"

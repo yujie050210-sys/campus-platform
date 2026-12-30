@@ -91,18 +91,19 @@ def retrieve(
     candidate_k: int | None = None,
     min_similarity: float = 0.0,
     metrics: dict | None = None,
+    *, before_rerank=None,
 ) -> list[dict]:
     metrics = metrics if metrics is not None else {}
     metrics.update(retrieval_executed=bool(version_ids), raw_candidate_count=0,
                    retrieval_count=0, top1_rerank=None, gate_reason="NO_CANDIDATES")
     try:
-        return _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics)
+        return _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics, before_rerank)
     except Exception as exc:
         exc._rag_metrics = metrics
         raise
 
 
-def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics):
+def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metrics, before_rerank):
     if not version_ids:
         return RetrievalEvidence([], metrics)
     began = time.perf_counter()
@@ -228,6 +229,12 @@ def _retrieve(db, query, version_ids, top_k, candidate_k, min_similarity, metric
                 "section_id": chunk.section_id, "via_xref": cid in xrefs,
             })
     metrics["retrieval_ms"] = round((time.perf_counter()-began)*1000,2)
+    if before_rerank is not None:
+        for item in evidence:
+            parent = db.get(DocumentSection, item["section_id"]) if item["section_id"] else None
+            item["_fingerprint"] = evidence_digest(version_digests[item["version_id"]],
+                                                   [chunks[item["chunk_id"]]], parent)
+        before_rerank(evidence)
     reranker = get_reranker()
     tick = time.perf_counter()
     reranked = reranker.rerank(query, evidence, len(evidence))

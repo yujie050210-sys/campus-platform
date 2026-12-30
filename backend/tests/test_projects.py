@@ -184,7 +184,7 @@ def test_context_options_filter_permission_before_search_and_pagination(owned, d
     seed_file(db_session, "partly available pack", school_id=3442, batch=blocked_batch)
     seed_file(db_session, "专项 SECRET partial pack", school_id=3442, batch=blocked_batch, status="withdrawn")
     db_session.commit()
-    response = client.post(CONVERSATIONS, json={"project_id": project["id"], "context_mode": "per_turn", "title": "专项 session"})
+    response = client.post(CONVERSATIONS, json={"project_id": project["id"], "context_mode": "per_turn", "scope": "project", "title": "专项 session"})
     assert response.status_code == 200, response.text
     session = response.json()
     db_session.add_all([
@@ -194,7 +194,7 @@ def test_context_options_filter_permission_before_search_and_pagination(owned, d
     ])
     db_session.commit()
     foreign_session = client.post(CONVERSATIONS, json={
-        "project_id": other_project["id"], "context_mode": "per_turn", "title": "专项 SECRET other project",
+        "project_id": other_project["id"], "context_mode": "per_turn", "scope": "project", "title": "专项 SECRET other project",
     }).json()
 
     items = []
@@ -247,7 +247,7 @@ def test_conversation_legacy_and_project_boundaries(owned, db_session):
     assert (legacy["project_id"], legacy["context_mode"]) == (default["id"], "legacy")
     assert client.get(f"{CONVERSATIONS}/{legacy['id']}").json()["conversation"]["title"] == "旧会话"
 
-    payload = {"title": "项目会话", "scope": "personal", "project_id": first["id"], "context_mode": "per_turn"}
+    payload = {"title": "项目会话", "scope": "project", "project_id": first["id"], "context_mode": "per_turn"}
     headers = {"X-Idempotency-Key": "per-turn-one"}
     response = client.post(CONVERSATIONS, json=payload, headers=headers)
     assert response.status_code == 200, response.text
@@ -329,14 +329,16 @@ def test_demo_reset_creates_a_clean_default_project(demo_client):
     assert client.get(f"{PROJECTS}/{side_project['id']}").status_code == 404
 
 
-def test_legacy_admin_views_exclude_campus_project_conversations(owned):
+def test_legacy_admin_views_exclude_campus_project_conversations(owned, db_session):
     client, _ = owned
     project = create(client)
     legacy = client.post(CONVERSATIONS, json={"scope": "campus", "title": "旧校园会话"}).json()
     per_turn = client.post(CONVERSATIONS, json={
-        "scope": "campus", "title": "项目校园会话", "project_id": project["id"], "context_mode": "per_turn",
+        "title": "项目校园会话", "project_id": project["id"], "context_mode": "per_turn", "scope": "project",
     }).json()
 
+    db_session.get(Conversation, per_turn["id"]).scope = "campus"
+    db_session.commit()
     messages = client.get("/api/v1/admin/messages")
     assert messages.status_code == 200, messages.text
     assert messages.json()["total"] == 1
@@ -393,7 +395,7 @@ def test_privacy_cleanup_hides_selected_sources_and_denies_replay(owned, db_sess
     file = seed_file(db_session, "待清理文件", owner_id=owner_id)
     db_session.commit()
     session = client.post(CONVERSATIONS, json={
-        "title": "待清理会话", "project_id": project["id"], "context_mode": "per_turn",
+        "title": "待清理会话", "project_id": project["id"], "context_mode": "per_turn", "scope": "project",
     }).json()
     sources = [
         intent(file),

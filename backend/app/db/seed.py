@@ -82,11 +82,13 @@ def reset_demo_data(db, user, session_id):
     if not user.workspace_is_demo:
         raise RuntimeError('Cannot reset a personal workspace')
     from app.core.db import Base
-    from app.db.models import DEFAULT_PROJECT_NAME, Project
+    from app.db.models import DEFAULT_PROJECT_NAME, Project, ConversationTurn
 
+    # Turn rows restrict project deletion and must precede message cleanup.
+    db.execute(delete(ConversationTurn))
     # Reverse FK order; retain identity, school dictionary, current session and reset receipts.
     for table in reversed(Base.metadata.sorted_tables):
-        if table.name not in {'user', 'school', 'user_session', 'mutation_record'}:
+        if table.name not in {'user', 'school', 'user_session', 'mutation_record', 'conversation_turn'}:
             db.execute(delete(table))
     db.execute(delete(MutationRecord).where(MutationRecord.user_id == user.id,
         MutationRecord.action.notin_(('system.demo.reset', 'system.demo.gc'))))

@@ -269,7 +269,7 @@ def _visible_answer(db, actor, row):
     msg = db.get(Message, row.source_message_id, populate_existing=True)
     conv = db.get(Conversation, msg.conversation_id, populate_existing=True) if msg else None
     user = db.get(User, row.source_user_id, populate_existing=True)
-    if (msg is None or conv is None or user is None or conv.deleted_at is not None or conv.scope != 'campus'
+    if (msg is None or conv is None or user is None or conv.deleted_at is not None or conv.context_mode != "legacy" or conv.scope != 'campus'
             or conv.user_id != actor.user_id or user.id != conv.user_id or user.status != 'active'
             or user.school_id != actor.school_id or row.school_scope_id != actor.school_id
             or msg.role != 'assistant' or msg.answer_status == 'rag_pending' or msg.reason_code == 'rag_pending'):
@@ -322,7 +322,7 @@ def _source(db, payload, actor):
     if any(key in payload and payload[key] != mid for key in ('source_message_id','message_id','sample_message_id')):
         raise not_found()
     conv = db.get(Conversation, msg.conversation_id) if msg else None
-    if msg is None or conv is None or conv.deleted_at is not None or conv.scope != "campus" or msg.role != "assistant" or msg.answer_status == "rag_pending":
+    if msg is None or conv is None or conv.deleted_at is not None or conv.context_mode != "legacy" or conv.scope != "campus" or msg.role != "assistant" or msg.answer_status == "rag_pending":
         raise not_found()
     user = db.scalar(select(User).where(User.id == conv.user_id).with_for_update())
     if user is None or user.id != actor.user_id or user.school_id != settings.school_id or user.status != "active" or (feedback and feedback.user_id != user.id):

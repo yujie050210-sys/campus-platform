@@ -26,9 +26,10 @@ APPROVED_REVISIONS = (
     "0014_m4b_community",
     "0015_remove_community",
     "0016_project",
+    "0017_turn_context",
 )
 HEAD_REVISION = APPROVED_REVISIONS[-1]
-HEAD_TABLE_COUNT = 47
+HEAD_TABLE_COUNT = 48
 WORKSPACE_BINDING_REVISION = "0015_remove_community"
 # 0009 introduced school ownership. Revisions before 0015 have no workspace
 # UUID, generation or demo flag, so only personal copies can be activated.
@@ -45,6 +46,7 @@ SCHEMA_FINGERPRINTS = {
     "0013_m3d_personal_wiki": "9b4f64b489eaaa66c32e790e7929e586990cf743ecf462f09216a2a07f0e62f5",
     "0014_m4b_community": "268135ea6344ebbad93f6143936500d27dc42afbec7d5b572c08e737f8fcee2d",
     "0015_remove_community": "b8f6d79c9ac2e4c62de77fe4024e8c5347df9612a0351da571b5a950da94ec20",
+    "0017_turn_context": "1800e0ba33c0f93c2e7d6977f1d05a8e17cac477fbc882c3de8891d745f4a6df",
     "0016_project": "e81df1291688a6f82d6127b1d2938e495d1720b63b485f74fe52edb885f08668",
 }
 

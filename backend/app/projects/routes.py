@@ -1,7 +1,7 @@
 """Private project metadata and source selection endpoints."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import Request, APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from app.auth.service import Actor, require_student
@@ -55,3 +55,14 @@ def context_options(
 ):
     service.owned_project(db, actor, project_id)
     return candidates.context_options(actor, db, project_id, q=q, kinds=kinds, cursor=cursor, limit=limit)
+
+
+def optional_project(request: Request) -> int | None:
+    from app.core.errors import invalid
+    values = request.query_params.getlist("project_id")
+    if not values:
+        return None
+    value = values[0]
+    if len(values) != 1 or not value.isascii() or not value.isdecimal() or len(value) > 19 or int(value) < 1:
+        raise invalid("项目参数无效")
+    return int(value)

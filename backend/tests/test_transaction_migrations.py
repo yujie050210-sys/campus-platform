@@ -30,8 +30,8 @@ PROJECT_DIR = BACKEND_DIR.parent
 MIGRATIONS_DIR = BACKEND_DIR / "migrations"
 BASELINE = "0001_baseline"
 MID = "0002_transaction_foundation"
-HEAD = "0016_project"
-BUSINESS_TABLES = 47
+HEAD = "0017_turn_context"
+BUSINESS_TABLES = 48
 # 冻结历史 0001 的逐字节哈希（B03-01 不得回改）。
 FROZEN_0001_SHA256 = "3d2edd94d5e0ed36048f1f3ad71e24a6ad21eb591bf4a8df9f81f5f2229b17dc"
 API = "/api/v1"

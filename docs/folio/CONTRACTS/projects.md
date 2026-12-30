@@ -1,6 +1,6 @@
 # 项目与来源契约
 
-以 [PR #4](https://github.com/yujie050210-sys/campus-platform/pull/4) 的 `0016_project` 为准。下列路径相对 `/api/v1`，`{p}` 为当前所有者的项目 ID。服务从认证上下文取所有者，写操作按现有 CSRF 规则执行。项目创建、修改和替换来源支持 `X-Idempotency-Key`。
+项目七接口沿用 [PR #4](https://github.com/yujie050210-sys/campus-platform/pull/4) 的 `0016_project`。0017 增加按轮复核和撤权清理。下列路径相对 `/api/v1`，`{p}` 为当前所有者的项目 ID。服务从认证上下文取所有者，写操作按现有 CSRF 规则执行。项目创建、修改和替换来源支持 `X-Idempotency-Key`。
 
 ## 七个入口
 
@@ -18,7 +18,7 @@
 
 ## 保存意向与重新授权
 
-`SourceIntent={kind,source_id,version,mode?}`。`kind` 取 `file`、`pack`、`session`，ID 和版本都是字符串。`mode` 缺省为 `default`，也可传 `fixed`。两种模式的历史版本语义见 [O-005](../OPEN.md#遗留清单)。
+`SourceIntent={kind,source_id,version,mode?}`。`kind` 取 `file`、`pack`、`session`，ID 和版本都是字符串。`mode` 缺省为 `default`，也可传 `fixed`。文件 default 只匹配最新可读版本，fixed 可明确选择仍可读的历史版本。知识包与会话均要求当前版本一致。
 
 - `file` 使用文档 ID 与版本 ID。仅限所有者可读的个人文件和当前学校可读的校园资料。
 - `pack` 使用导入批次标识和成员版本 ID 集合的摘要。任一成员失去可读性，整包退出候选。
@@ -26,7 +26,7 @@
 
 `project_source` 只保存选择意向。读取时逐项复核权限和版本，隐藏失效项。替换时在写事务内逐项复核，幂等重放也先复核。任一项失效则整体拒绝，原列表保持不变。`sources: []` 清空项目来源。最多 100 项，同一 `(kind,source_id)` 只能出现一次。
 
-项目不存在、归属不符或提交的来源已不可用返回 404。版本不匹配返回 409 `REVISION_CONFLICT`，先刷新再提交。重复来源、非法参数或游标返回 422。并发写入可能返回 409 `MUTATION_IN_PROGRESS`。
+项目不存在、归属不符或提交的来源已不可用返回 404。项目版本不匹配返回 409 `REVISION_CONFLICT`。可读来源的选择版本已变化返回 409 `SOURCE_UNAVAILABLE`，先刷新再提交。重复来源、非法参数或游标返回 422。并发写入可能返回 409 `MUTATION_IN_PROGRESS`。
 
 ## 候选与分页
 

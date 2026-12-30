@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    event,
     false,
     true,
     text,
@@ -1003,3 +1004,43 @@ class ProjectSource(Base):
     source_id: Mapped[str] = mapped_column(String(64))
     version: Mapped[str] = mapped_column(String(96))
     mode: Mapped[str] = mapped_column(String(16), server_default="default")
+
+
+class ConversationTurn(Base):
+    __tablename__ = "conversation_turn"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "client_request_id", name="uq_turn_owner_request"),
+        UniqueConstraint("user_message_id", name="uq_turn_user_message"),
+        UniqueConstraint("assistant_message_id", name="uq_turn_assistant_message"),
+        CheckConstraint("project_revision >= 1", name="ck_turn_revision"),
+        CheckConstraint("user_message_id <> assistant_message_id", name="ck_turn_messages"),
+        CheckConstraint("length(request_hash) = 64", name="ck_turn_request_hash"),
+        CheckConstraint("length(assembly_hash) = 64", name="ck_turn_assembly_hash"),
+        CheckConstraint("assembly_version = 1", name="ck_turn_assembly_version"),
+        CheckConstraint("length(CAST(assembly_json AS BLOB)) <= 262144",
+                        name="ck_turn_assembly_size").ddl_if(dialect="sqlite"),
+        CheckConstraint("octet_length(assembly_json) <= 262144",
+                        name="ck_turn_assembly_size").ddl_if(dialect="postgresql"),
+        Index("ix_turn_conversation", "conversation_id", "id"),
+        Index("ix_turn_project", "project_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("project.id", ondelete="RESTRICT"))
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversation.id", ondelete="CASCADE"))
+    client_request_id: Mapped[str] = mapped_column(String(64))
+    project_revision: Mapped[int] = mapped_column(Integer)
+    user_message_id: Mapped[int] = mapped_column(ForeignKey("message.id", ondelete="CASCADE"))
+    assistant_message_id: Mapped[int] = mapped_column(ForeignKey("message.id", ondelete="CASCADE"))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    assembly_version: Mapped[int] = mapped_column(Integer, default=1)
+    assembly_json: Mapped[str] = mapped_column(Text)
+    assembly_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+@event.listens_for(ConversationTurn, "before_update")
+@event.listens_for(ConversationTurn, "before_delete")
+def _immutable_turn(mapper, connection, target):
+    raise ValueError("ConversationTurn is immutable")

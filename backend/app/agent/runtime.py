@@ -19,6 +19,7 @@ from app.core.clock import clock, iso
 from app.core.config import settings
 from app.core.errors import conflict, invalid, not_found
 from app.core.idempotency import claim, finish, replay
+from app.projects.service import owned_project
 from app.db.models import AgentAction, AgentRun, Conversation, MutationRecord, StudyTask
 from app.study import service as study
 from app.study.summary import study_summary
@@ -146,14 +147,17 @@ def _topics(message: str) -> list[str]:
     return parts[:8]
 
 
-def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | None, key: str | None) -> dict:
+def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | None, key: str | None, *, project_id: int | None = None) -> dict:
     payload_key = {"message": message, "conversation_id": conversation_id}
     text = (message or "").strip()
     if not text:
         raise invalid("请输入你的学习需求")
 
+    if project_id is not None and conversation_id is None:
+        raise invalid("指定项目时必须关联会话")
     conversation = _visible_conversation(actor, db, conversation_id) if conversation_id is not None else None
     if conversation is not None:
+        _check_project(actor, db, conversation, project_id)
         require_legacy_context(conversation)
 
     # 保留 B03-02 §2.2 的顺序，幂等键判定先于来源不可访问的 404。
@@ -165,6 +169,15 @@ def run_agent(actor: Actor, db: Session, message: str, conversation_id: int | No
         if existing is not None:
             cached = replay(db, key, actor.user_id, "agent.run", payload_key)
             if cached:
+                run = db.get(AgentRun, cached["run"]["id"], populate_existing=True)
+                if (run is None or run.user_id != actor.user_id or run.conversation_id != conversation_id
+                        or conversation_id is not None and conversation is None):
+                    raise not_found()
+                if cached.get("action"):
+                    action = db.get(AgentAction, cached["action"]["id"], populate_existing=True)
+                    if (action is None or action.user_id != actor.user_id or action.run_id != run.id
+                            or cached["action"].get("run_id") != run.id):
+                        raise not_found()
                 return cached
 
     if conversation_id is not None and conversation is None:
@@ -351,17 +364,29 @@ def _visible_conversation(actor: Actor, db: Session, conversation_id: int) -> Co
     )
 
 
-def _ensure_action_context(actor: Actor, db: Session, action: AgentAction, *, replaying=False) -> None:
+def _check_project(actor, db, conversation, project_id):
+    if project_id is not None and project_id != conversation.project_id:
+        raise not_found()
+    if conversation.project_id is not None:
+        owned_project(db, actor, conversation.project_id)
+
+
+def _ensure_action_context(actor: Actor, db: Session, action: AgentAction, *, project_id=None, replaying=False) -> None:
     """Check the legacy mode of any visible source before executing or replaying an action."""
-    if action.run_id is None:
-        return
-    run = db.get(AgentRun, action.run_id, populate_existing=True)
-    if run is not None and run.conversation_id is None:
+    run = db.get(AgentRun, action.run_id, populate_existing=True) if action.run_id else None
+    if run is not None and run.user_id != actor.user_id:
+        raise not_found()
+    if action.run_id is None or run is not None and run.conversation_id is None:
+        if project_id is not None:
+            raise not_found()
         return
     conversation = _visible_conversation(actor, db, run.conversation_id) if run is not None else None
     if conversation is not None:
+        _check_project(actor, db, conversation, project_id)
         require_legacy_context(conversation)
-    elif not replaying:
+    elif replaying:
+        raise not_found()
+    else:
         raise conflict("来源会话已清理，该操作已失效", "ACTION_CONTEXT_UNAVAILABLE")
 
 
@@ -382,7 +407,7 @@ def _action_view(action: AgentAction) -> dict:
     }
 
 
-def confirm_action(actor: Actor, db: Session, action_id: int, preview_hash: str, key: str | None) -> dict:
+def confirm_action(actor: Actor, db: Session, action_id: int, preview_hash: str, key: str | None, *, project_id: int | None = None) -> dict:
     """原子确认（B03-03 冻结 §2.3–§2.6）。
 
     单一外层事务：本函数只 flush，不 commit/rollback；失败一律 raise，由 HTTP
@@ -409,14 +434,18 @@ def confirm_action(actor: Actor, db: Session, action_id: int, preview_hash: str,
         if not isinstance(current.result, dict) or current.result.get("scrubbed"):
             raise conflict("幂等结果已清理，请重新发起", "MUTATION_KEY_INVALID")
         action = db.get(AgentAction, action_id, populate_existing=True)
-        if action is not None and action.user_id == actor.user_id:
-            _ensure_action_context(actor, db, action, replaying=True)
+        if action is None or action.user_id != actor.user_id:
+            raise not_found()
+        saved = current.result.get("action", {})
+        if saved.get("id") != action.id or saved.get("run_id") != action.run_id:
+            raise not_found()
+        _ensure_action_context(actor, db, action, project_id=project_id, replaying=True)
         return current.result
 
     action = db.get(AgentAction, action_id, populate_existing=True)
     if action is None or action.user_id != actor.user_id:
         raise not_found("操作不存在或已不可访问")
-    _ensure_action_context(actor, db, action)
+    _ensure_action_context(actor, db, action, project_id=project_id)
     if action.status == "cancelled":
         if json.loads(action.payload_json or "{}").get("scrubbed"):
             raise conflict("Wiki 或来源已清理，请重新生成预览", "SOURCE_BINDING_CHANGED")
@@ -651,9 +680,14 @@ def scrub_wiki_agent_records(db, user_id, *, document_ids=None, wiki_ids=None,
     db.flush()
 
 
-def cancel_action(actor: Actor, db: Session, action_id: int) -> dict:
+def cancel_action(actor: Actor, db: Session, action_id: int, *, project_id: int | None = None) -> dict:
     from app.core.db_locks import acquire_user_write_lock_in_tx
     acquire_user_write_lock_in_tx(db, actor.user_id)
+    action = db.get(AgentAction, action_id, populate_existing=True)
+    if action is None or action.user_id != actor.user_id:
+        raise not_found()
+    if project_id is not None:
+        _ensure_action_context(actor, db, action, project_id=project_id, replaying=True)
     db.execute(update(AgentAction).where(AgentAction.id == action_id, AgentAction.user_id == actor.user_id,
         AgentAction.status == 'pending').values(status='cancelled').execution_options(synchronize_session=False))
     action = db.get(AgentAction, action_id, populate_existing=True)
@@ -662,10 +696,17 @@ def cancel_action(actor: Actor, db: Session, action_id: int) -> dict:
     return {"action": _action_view(action)}
 
 
-def list_actions(actor: Actor, db: Session, limit: int = 10) -> list[dict]:
+def list_actions(actor: Actor, db: Session, limit: int = 10, *, project_id: int | None = None) -> list[dict]:
+    stmt = select(AgentAction).where(AgentAction.user_id == actor.user_id)
+    if project_id is not None:
+        owned_project(db, actor, project_id)
+        stmt = stmt.join(AgentRun, AgentRun.id == AgentAction.run_id).join(
+            Conversation, Conversation.id == AgentRun.conversation_id
+        ).where(AgentRun.user_id == actor.user_id, Conversation.user_id == actor.user_id,
+                Conversation.project_id == project_id, Conversation.deleted_at.is_(None),
+                Conversation.context_mode == "legacy")
     actions = db.scalars(
-        select(AgentAction)
-        .where(AgentAction.user_id == actor.user_id)
+        stmt
         .order_by(AgentAction.created_at.desc())
         .limit(limit)
     ).all()

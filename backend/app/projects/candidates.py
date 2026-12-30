@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app.auth.service import effective_school_id
 from app.core.clock import clock, iso
-from app.core.errors import invalid
+from app.core.errors import conflict, invalid, not_found
 from app.db.models import Conversation, Document, DocumentVersion, Message, School
 from app.knowledge.sources import knowledge_access_reason
 from app.projects.schemas import SOURCE_KINDS
@@ -72,9 +72,16 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
     today = clock.local_date()
     stmt = (select(Document, DocumentVersion)
             .join(DocumentVersion, DocumentVersion.document_id == Document.id)
-            .where(or_(*branches)).order_by(Document.id, DocumentVersion.version_no.desc()))
+            .where(or_(*branches)).order_by(Document.id, DocumentVersion.version_no.desc(), DocumentVersion.id.desc()))
     if lock:
-        stmt = stmt.with_for_update(read=True)
+        # Separate the two row locks so the database cannot invert the L1 order.
+        document_ids = db.scalars(select(Document.id).join(DocumentVersion).where(or_(*branches))
+                                  .distinct()).all()
+        db.scalars(select(Document.id).where(Document.id.in_(document_ids))
+                   .order_by(Document.id).with_for_update(read=True)).all()
+        version_ids = db.scalars(select(DocumentVersion.id).where(DocumentVersion.document_id.in_(document_ids))
+                                 .order_by(DocumentVersion.id).with_for_update(read=True)).all()
+        stmt = stmt.where(DocumentVersion.id.in_(version_ids))
     packs = defaultdict(list)
     for document, version in db.execute(stmt.execution_options(populate_existing=True)):
         local_campus = document.scope == "campus" and document.school_id == school_id
@@ -82,6 +89,7 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
         usable = (local_campus or owned_file) and knowledge_access_reason(
             actor, db, document, version, today=today, school=school,
         ) is None
+        usable = usable and (not version.published_at or version.published_at <= today)
         if usable and "file" in kinds:
             yield Candidate("file", str(document.id), str(version.id), document.title,
                             document.scope, _file_preview(version))
@@ -102,8 +110,6 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
 
 
 def _available(actor, db, project_id, kinds, identities=None, *, lock=False):
-    if "file" in kinds or "pack" in kinds:
-        yield from _document_candidates(actor, db, kinds, identities, lock=lock)
     if "session" in kinds:
         stmt = select(Conversation).where(
             Conversation.user_id == actor.user_id,
@@ -113,24 +119,42 @@ def _available(actor, db, project_id, kinds, identities=None, *, lock=False):
         if identities is not None:
             stmt = stmt.where(Conversation.id.in_(_row_ids(identities["session"])))
             if lock:
-                stmt = stmt.with_for_update(read=True)
+                stmt = stmt.order_by(Conversation.id).with_for_update(read=True)
             for session in db.scalars(stmt.execution_options(populate_existing=True)):
                 yield Candidate("session", str(session.id), iso(session.last_message_at), session.title, "project", "")
-            return
-        count = select(func.count(Message.id)).where(
-            Message.conversation_id == Conversation.id,
-            Message.role.in_(("user", "assistant")), Message.reason_code != "rag_pending",
-        ).scalar_subquery()
-        for session, messages in db.execute(stmt.add_columns(count).execution_options(populate_existing=True)):
-            yield Candidate("session", str(session.id), iso(session.last_message_at), session.title,
-                            "project", f"{messages} 条消息")
+        else:
+            count = select(func.count(Message.id)).where(
+                Message.conversation_id == Conversation.id,
+                Message.role.in_(("user", "assistant")), Message.reason_code != "rag_pending",
+            ).scalar_subquery()
+            for session, messages in db.execute(stmt.add_columns(count).execution_options(populate_existing=True)):
+                yield Candidate("session", str(session.id), iso(session.last_message_at), session.title,
+                                "project", f"{messages} 条消息")
+    if "file" in kinds or "pack" in kinds:
+        yield from _document_candidates(actor, db, kinds, identities, lock=lock)
 
 
-def for_intents(actor, db, project_id, items, *, lock=False):
+def for_intents(actor, db, project_id, items, *, lock=False, acquire_locks=None):
     identities = defaultdict(set)
     for item in items:
         identities[item.kind].add(item.source_id)
-    return {ref(option) for option in _available(actor, db, project_id, identities, identities, lock=lock)}
+    if acquire_locks is None:
+        acquire_locks = lock
+    options = list(_available(actor, db, project_id, identities, identities, lock=acquire_locks))
+    latest = {}
+    available = {ref(option) for option in options}
+    for option in options:
+        latest.setdefault((option.kind, option.source_id), option.version)
+    allowed = set()
+    for item in items:
+        current = latest.get((item.kind, item.source_id))
+        if current == item.version or (item.kind == "file" and item.mode == "fixed" and ref(item) in available):
+            allowed.add(ref(item))
+        elif lock:
+            if current is None or (item.kind == "file" and ref(item) not in available):
+                raise not_found()
+            raise conflict("来源版本已变化，请刷新后重试", "SOURCE_UNAVAILABLE")
+    return allowed
 
 
 def _cursor_token(position, binding):
