@@ -287,7 +287,7 @@ def export_data(actor: Actor = Depends(require_student), db: Session = Depends(g
         "checkins": [{"date": c.local_date.isoformat(), "note": c.note} for c in checkins],
         "personal_documents": [{"id": d.id, "title": d.title, "scope": d.scope} for d in documents],
         "conversations": [
-            {"id": c.id, "scope": c.scope, "title": c.title, "created_at": iso(c.created_at)} for c in conversations
+            {"id": c.id, "scope": "project" if c.context_mode == "per_turn" else c.scope, "title": c.title, "created_at": iso(c.created_at)} for c in conversations
         ],
         "messages": messages,
         "course_meetings": [
@@ -399,6 +399,14 @@ def _delete_request(payload: DeleteInput, actor: Actor, db: Session):
         raise AppError("WORKSPACE_STALE", "工作区已变化", 409)
     # 清理与幂等失效共享同一外层事务：任一步失败都整体回滚，绝不半成功。
     try:
+        from app.projects import revocation
+        revocation.lock_catalog(db, exclusive=True)
+        removed_sessions = db.scalars(select(Conversation.id).where(
+            Conversation.user_id == user.id)).all() if "conversations" in scopes else []
+        removed_versions = db.scalars(select(DocumentVersion).join(Document).where(
+            Document.scope == "personal", Document.owner_id == user.id
+        )).all() if "personal_documents" in scopes else []
+        revocation.revoke(db, conversations=removed_sessions, versions=removed_versions)
         if "conversations" in scopes:
             from app.admin.eval_candidates import retract_candidates_for_user
             answer_ids = select(Message.id).join(Conversation, Conversation.id == Message.conversation_id).where(

@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app.auth.service import effective_school_id
 from app.core.clock import clock, iso
-from app.core.errors import invalid
+from app.core.errors import conflict, invalid, not_found
 from app.db.models import Conversation, Document, DocumentVersion, Message, School
 from app.knowledge.sources import knowledge_access_reason
 from app.projects.schemas import SOURCE_KINDS
@@ -72,7 +72,7 @@ def _document_candidates(actor, db, kinds, identities, *, lock):
     today = clock.local_date()
     stmt = (select(Document, DocumentVersion)
             .join(DocumentVersion, DocumentVersion.document_id == Document.id)
-            .where(or_(*branches)).order_by(Document.id, DocumentVersion.version_no.desc()))
+            .where(or_(*branches)).order_by(Document.id, DocumentVersion.version_no.desc(), DocumentVersion.id.desc()))
     if lock:
         stmt = stmt.with_for_update(read=True)
     packs = defaultdict(list)
@@ -130,7 +130,21 @@ def for_intents(actor, db, project_id, items, *, lock=False):
     identities = defaultdict(set)
     for item in items:
         identities[item.kind].add(item.source_id)
-    return {ref(option) for option in _available(actor, db, project_id, identities, identities, lock=lock)}
+    options = list(_available(actor, db, project_id, identities, identities, lock=lock))
+    latest = {}
+    available = {ref(option) for option in options}
+    for option in options:
+        latest.setdefault((option.kind, option.source_id), option.version)
+    allowed = set()
+    for item in items:
+        current = latest.get((item.kind, item.source_id))
+        if current == item.version or (item.kind == "file" and item.mode == "fixed" and ref(item) in available):
+            allowed.add(ref(item))
+        elif lock:
+            if current is None or (item.kind == "file" and ref(item) not in available):
+                raise not_found()
+            raise conflict("来源版本已变化，请刷新后重试", "SOURCE_UNAVAILABLE")
+    return allowed
 
 
 def _cursor_token(position, binding):

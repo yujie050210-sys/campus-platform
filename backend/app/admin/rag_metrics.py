@@ -49,7 +49,7 @@ def _window(days: int) -> tuple:
 
 def _cohort(school_id: int | None = None):
     statement = select(Message.id).join(Conversation, Conversation.id == Message.conversation_id).join(User, User.id == Conversation.user_id).where(
-        Conversation.scope == "campus", Conversation.deleted_at.is_(None), Message.role == "assistant",
+        Conversation.context_mode == "legacy", Conversation.scope == "campus", Conversation.deleted_at.is_(None), Message.role == "assistant",
         Message.reason_code != "rag_pending",
         Message.answer_status.in_((*TERMINAL_STATUSES, "cancelled")),
     )

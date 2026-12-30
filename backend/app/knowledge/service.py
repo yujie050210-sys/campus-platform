@@ -796,6 +796,22 @@ def _require_publishable_pdf(db: Session, version: DocumentVersion) -> None:
         raise conflict("PDF 存在缺页，不能发布", "DOCUMENT_INCOMPLETE")
 
 
+from app.projects import revocation
+
+
+def _campus_change(fn):
+    from functools import wraps
+    from app.projects.service import write_transaction
+
+    @wraps(fn)
+    def change(actor, db, *args, **kwargs):
+        with write_transaction(db, actor) as live:
+            revocation.lock_catalog(db, exclusive=True)
+            return fn(live, db, *args, **kwargs)
+    return change
+
+
+@_campus_change
 def publish_version(
     actor: Actor, db: Session, version_id: int, replaces: list[int], expected_version: int | None = None
 ) -> dict:
@@ -814,6 +830,7 @@ def publish_version(
         raise invalid("生效日期不能晚于失效日期")
 
     replaced: list[int] = []
+    removed = []
     for target_id in replaces:
         # 只能替代同一文档下的校园版本；个人/跨域 ID 与不存在 ID 同一 404。
         target = require_campus_version(actor, db, target_id)
@@ -826,25 +843,27 @@ def publish_version(
         target.status = "withdrawn"
         target.withdraw_reason = f"已被版本 {version.version_no} 替代"
         replaced.append(target.id)
+        removed.append(target)
 
+    revocation.revoke(db, versions=removed)
     version.status = "published"
     version.published_at = version.published_at or clock.local_date()
     audit(db, actor.user_id, "version.published", "version", version.id, json.dumps({"replaces": replaced}))
-    db.commit()
     document = db.get(Document, version.document_id)
     return {"version": version_view(version, document), "replaced_ids": replaced}
 
 
+@_campus_change
 def withdraw_version(actor: Actor, db: Session, version_id: int, reason: str) -> dict:
     version = require_campus_version(actor, db, version_id)
     if version.status != "published":
         raise conflict("只有已发布版本可以下架", "INVALID_STATE")
     if not reason.strip():
         raise invalid("请填写下架原因")
+    revocation.revoke(db, versions=[version])
     version.status = "withdrawn"
     version.withdraw_reason = reason.strip()[:300]
     audit(db, actor.user_id, "version.withdrawn", "version", version.id, json.dumps({"reason": reason}))
-    db.commit()
     return version_view(version, db.get(Document, version.document_id))
 
 
@@ -929,11 +948,13 @@ def resolve_access(actor: Actor, db: Session, scope: str, document_ids: list[int
     }
 
 
-def get_source(actor: Actor, db: Session, citation_id: int) -> dict:
+def get_source(actor: Actor, db: Session, citation_id: int, *, project_id: int | None = None) -> dict:
     # The same user lock as privacy deletion makes the live check and click one
     # operation. Refresh after acquisition so a stale identity map cannot revive
     # an already deleted conversation. Transient missing-source projections are
     # retained for legacy callers and never create click records.
+    if not 0 < citation_id < 2**31:
+        raise not_found()
     initial = db.get(MessageCitation, citation_id)
     if initial is not None and initial.scope_snapshot == "campus":
         db_locks.enter_user_write_tx(db, actor.user_id)
@@ -949,6 +970,10 @@ def get_source(actor: Actor, db: Session, citation_id: int) -> dict:
             or conversation.deleted_at is not None or message.role != "assistant"):
         raise not_found("来源不存在")
 
+    from app.conversations.service import _owned, message_view
+    _owned(actor, db, conversation.id, project_id)
+    if conversation.context_mode == "per_turn" and message_view(db, message, actor).get("masked"):
+        raise not_found()
     try:
         projection = citation_source_projection(actor, db, citation)
     except AppError as exc:
@@ -959,7 +984,7 @@ def get_source(actor: Actor, db: Session, citation_id: int) -> dict:
         raise not_found("来源不存在")
     version = db.get(DocumentVersion, citation.version_id)
     document = db.get(Document, version.document_id) if version else None
-    if (conversation.scope == "campus" and document is not None and document.scope == "campus"
+    if (conversation.context_mode == "legacy" and conversation.scope == "campus" and document is not None and document.scope == "campus"
             and projection["accessible"]):
         # The source endpoint is the explicit drawer-open event. List projections
         # never call this function; database uniqueness handles repeat/racing opens.
@@ -1038,6 +1063,8 @@ def delete_personal_document(actor: Actor, db: Session, document_id: int, key: s
         return cached
 
     versions = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document.id)).all()
+    revocation.lock_catalog(db, exclusive=True)
+    revocation.revoke(db, versions=versions)
     version_ids = [version.id for version in versions]
     # This UPDATE locks the same task rows that the build replacement locks.
     db.execute(update(IngestionTask).where(IngestionTask.version_id.in_(version_ids)).values(
@@ -1256,7 +1283,7 @@ def admin_overview(db: Session, *, school_id=None, owner_id=None) -> dict:
             select(func.count(Feedback.id))
             .join(Message, Message.id == Feedback.message_id)
             .join(Conversation, Conversation.id == Message.conversation_id)
-            .where(Feedback.status != "resolved", Conversation.scope == "campus", Conversation.user_id == owner_id, Conversation.deleted_at.is_(None))
+            .where(Feedback.status != "resolved", Conversation.context_mode == "legacy", Conversation.scope == "campus", Conversation.user_id == owner_id, Conversation.deleted_at.is_(None))
         )
         or 0
     )

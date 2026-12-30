@@ -11,7 +11,7 @@ from sqlalchemy import bindparam, select, text as sql_text, delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.auth.service import Actor, effective_school_id
+from app.auth.service import Actor, audit, effective_school_id
 from app.core import db_locks, idempotency
 from app.core.clock import clock, iso
 from app.core.config import settings
@@ -22,6 +22,7 @@ from app.db.models import (
     Feedback,
     Message,
     MessageCitation,
+    MutationRecord,
     RetrievalRecord,
     UserLlmSetting,
     RetrievalTicketUse,
@@ -75,7 +76,7 @@ def _completed_metrics(actor: Actor, result: dict, started, **extra) -> dict:
 def conversation_view(item: Conversation, message_count: int | None = None) -> dict:
     return {
         "id": item.id,
-        "scope": item.scope,
+        "scope": "project" if item.context_mode == "per_turn" else item.scope,
         "project_id": item.project_id,
         "context_mode": item.context_mode,
         "title": item.title,
@@ -159,8 +160,10 @@ def list_conversations(actor: Actor, db: Session, scope: str | None = None, *, p
     else:
         projects.owned_project(db, actor, project_id)
         stmt = stmt.where(Conversation.project_id == project_id)
-    if scope:
-        stmt = stmt.where(Conversation.scope == scope)
+    if scope == "project":
+        stmt = stmt.where(Conversation.context_mode == "per_turn")
+    elif scope:
+        stmt = stmt.where(Conversation.context_mode == "legacy", Conversation.scope == scope)
     items = db.scalars(stmt.order_by(Conversation.last_message_at.desc())).all()
     return [conversation_view(i) for i in items]
 
@@ -169,7 +172,7 @@ def create_conversation(
     actor: Actor, db: Session, scope: str, title: str | None, *,
     project_id: int | None = None, context_mode: str = "legacy", key: str | None = None,
 ) -> dict:
-    if scope not in SCOPES:
+    if scope not in SCOPES and not (scope == "project" and context_mode == "per_turn"):
         raise invalid("未知的会话范围")
     if context_mode not in ("legacy", "per_turn") or (project_id is not None) != (context_mode == "per_turn"):
         raise invalid("显式项目与 per_turn 模式必须同时提供")
@@ -180,10 +183,23 @@ def create_conversation(
         project = (projects.owned_project(db, actor, project_id, lock=True) if project_id is not None
                    else projects.default_project(db, actor))
         target = f"project:{project.id}"
-        claim = idempotency.claim(db, key, actor.user_id, action, data, target=target)
-        if claim.result is not None:
-            _owned(actor, db, claim.result["id"], project.id)
-            return claim.result
+        record = db.get(MutationRecord, (actor.user_id, action, key)) if key else None
+        if record is not None:
+            fingerprint = idempotency._fingerprint(data, target)
+            if context_mode == "per_turn":
+                for alias in SCOPES:
+                    old = idempotency._fingerprint({**data, "scope": alias}, target)
+                    if old == record.request_hash:
+                        fingerprint = old
+                        break
+            receipt = idempotency._judge_existing(record, fingerprint)
+            conversation = _owned(actor, db, receipt.result["id"], project.id)
+            if conversation.context_mode != context_mode:
+                raise not_found()
+            return conversation_view(conversation, 0)
+        if context_mode == "per_turn" and scope != "project":
+            raise invalid("逐轮会话必须指定 project 范围")
+        idempotency.claim(db, key, actor.user_id, action, data, target=target)
         conversation = Conversation(
             user_id=actor.user_id, scope=scope, title=title, project_id=project.id, context_mode=context_mode,
         )
@@ -228,9 +244,13 @@ def rename_conversation(
 
 
 def delete_conversation(actor: Actor, db: Session, conversation_id: int, *, project_id: int | None = None) -> dict:
-    conversation = _owned(actor, db, conversation_id, project_id)
-    conversation.deleted_at = clock.now().replace(tzinfo=None)
-    db.commit()
+    from app.projects import revocation
+    with projects.write_transaction(db, actor) as live:
+        revocation.lock_catalog(db)
+        conversation = _owned(live, db, conversation_id, project_id)
+        revocation.revoke(db, conversations=[conversation.id])
+        conversation.deleted_at = clock.now().replace(tzinfo=None)
+        audit(db, live.user_id, "conversation.deleted", "conversation", conversation.id)
     return {"ok": True}
 
 
@@ -857,12 +877,16 @@ def stream_message(actor, db, conversation_id, content, client_request_id):
 
 
 def submit_feedback(
-    actor: Actor, db: Session, message_id: int, rating: str, issue_type: str, comment: str
+    actor: Actor, db: Session, message_id: int, rating: str, issue_type: str, comment: str,
+    *, project_id: int | None = None,
 ) -> dict:
-    message = db.get(Message, message_id)
+    db_locks.enter_user_write_tx(db, actor.user_id)
+    message = db.get(Message, message_id, populate_existing=True) if 0 < message_id < 2**31 else None
     if message is None:
         raise not_found("消息不存在")
-    _owned(actor, db, message.conversation_id)
+    conversation = _owned(actor, db, message.conversation_id, project_id)
+    if conversation.context_mode == "per_turn" and message_view(db, message, actor).get("masked"):
+        raise not_found()
     if message.role != 'assistant' or message.answer_status == 'rag_pending' or message.reason_code == 'rag_pending':
         raise not_found("消息不存在")
     if rating not in {"up", "down"}:

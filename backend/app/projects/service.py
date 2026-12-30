@@ -9,7 +9,7 @@ from app.core import db_locks, idempotency
 from app.core.clock import clock, iso
 from app.core.errors import AppError, conflict, invalid, not_found, unauthorized
 from app.db.models import DEFAULT_PROJECT_NAME, Project, ProjectSource, User, UserSession
-from app.projects import candidates
+from app.projects import candidates, revocation
 
 
 @contextmanager
@@ -150,10 +150,9 @@ def replace_sources(actor, db, project_id, payload, key):
     data = payload.model_dump()
     items = payload.sources
     with write_transaction(db, actor) as live:
+        revocation.lock_catalog(db)
         project = owned_project(db, live, project_id, lock=True)
-        allowed = candidates.for_intents(live, db, project.id, items, lock=True)
-        if any(candidates.ref(item) not in allowed for item in items):
-            raise not_found()
+        candidates.for_intents(live, db, project.id, items, lock=True)
         if len({(item.kind, item.source_id) for item in items}) != len(items):
             raise invalid("项目来源不能重复")
         claim = idempotency.claim(db, key, actor.user_id, action, data, target=target)

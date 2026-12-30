@@ -645,7 +645,7 @@ def list_feedback(
         .join(Message, Message.id == Feedback.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
         .join(User, User.id == Conversation.user_id)
-        .where(Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
+        .where(Conversation.context_mode == "legacy", Conversation.scope == "campus", Conversation.deleted_at.is_(None), Conversation.user_id == actor.user_id,
                func.coalesce(User.school_id, 3442) == effective_school_id(actor),
                Feedback.user_id == actor.user_id, Message.answer_status != 'rag_pending',
                Message.reason_code != "rag_pending", Message.role == "assistant")
