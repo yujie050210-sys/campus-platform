@@ -1,10 +1,13 @@
 /**
- * F02-02 项目层状态：项目列表、当前项目会话（per_turn 与 legacy 历史分组）、置顶、
- * 以及 @ 选择的「三态」资料（本轮 / 会话固定 / 项目默认）与「仅用所选资料」。
+ * F02-02 项目层状态 + F02-03（0017）按轮授权的状态隔离。
  *
  * 边界：
- * - 项目默认写入后端（PUT /projects/{p}/sources，mode=default，带 expected_revision）。
- * - 本轮、会话固定、仅用所选资料只留在本机（按工作区+代次隔离），逐轮发送在后续阶段接入。
+ * - 项目默认写入后端（PUT /projects/{p}/sources，带 expected_revision）。
+ * - 本轮、会话固定、仅用所选资料、本轮加入标记与草稿只留在本机，按
+ *   `workspace_id / generation / project_id / conversation_id` 隔离；新会话用唯一临时槽，
+ *   创建成功后迁到真实会话 ID。
+ * - 工作区或代次变化一律清空旧状态，旧缓存不迁入新代次。
+ * - 候选缓存绑定工作区、代次、项目、来源与版本；项目默认来源只在当前项目内共享。
  * - 任何请求失败都不抛给界面：列表保持可用并给出 error 文案。
  */
 import { computed, ref } from "vue";
@@ -22,11 +25,14 @@ import {
   type Project,
   type ProjectSource,
   type ProjectSourceKind,
+  type ProjectSourcesResult,
+  type TurnSourceInput,
 } from "../api/projects";
 import type { Conversation } from "../api/types";
 import { useAuth } from "./auth";
 
 export type ContextState = "turn" | "session" | "project";
+export type ContextMode = "default" | "fixed";
 
 export interface ContextItem {
   kind: ProjectSourceKind;
@@ -36,11 +42,20 @@ export interface ContextItem {
   owner: string;
   preview: string;
   state: ContextState;
+  /** 本轮提交时的 mode；会话固定为 fixed，本轮与项目默认为 default。 */
+  mode?: ContextMode;
 }
 
 export interface PinnedSession {
   id: number;
   projectId: number;
+}
+
+export interface TurnRefreshPlan {
+  /** 用户明确确认改用的新版本。 */
+  updates: { key: string; kind: ProjectSourceKind; source_id: string; version: string; title?: string }[];
+  /** 已不可用，或过期 default 未确认新版的来源。 */
+  removes: string[];
 }
 
 export const CONTEXT_STATE_LABELS: Record<ContextState, string> = {
@@ -51,6 +66,12 @@ export const CONTEXT_STATE_LABELS: Record<ContextState, string> = {
 
 export function contextKey(item: { kind: string; source_id: string }): string {
   return `${item.kind}:${item.source_id}`;
+}
+
+/** 提交 mode：会话固定用 fixed；本轮与项目默认用 default。 */
+export function contextModeOf(item: Pick<ContextItem, "state" | "mode">): ContextMode {
+  if (item.mode === "fixed" || item.mode === "default") return item.mode;
+  return item.state === "session" ? "fixed" : "default";
 }
 
 function messageOf(err: unknown, fallback: string): string {
@@ -85,8 +106,37 @@ function isContextItem(value: unknown): value is ContextItem {
     typeof v.source_id === "string" &&
     typeof v.version === "string" &&
     typeof v.title === "string" &&
-    (v.state === "turn" || v.state === "session" || v.state === "project")
+    (v.state === "turn" || v.state === "session" || v.state === "project") &&
+    (v.mode === undefined || v.mode === "default" || v.mode === "fixed")
   );
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function newToken(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function itemListMap(value: unknown, owned: (key: string) => boolean): Record<string, ContextItem[]> {
+  const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const next: Record<string, ContextItem[]> = {};
+  for (const [key, list] of Object.entries(source)) {
+    if (owned(key) && Array.isArray(list)) next[key] = list.filter(isContextItem);
+  }
+  return next;
+}
+
+function stringListMap(value: unknown, owned: (key: string) => boolean): Record<string, string[]> {
+  const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const next: Record<string, string[]> = {};
+  for (const [key, list] of Object.entries(source)) {
+    if (owned(key)) next[key] = stringList(list);
+  }
+  return next;
 }
 
 export const useProjects = defineStore("folio-projects", () => {
@@ -99,19 +149,38 @@ export const useProjects = defineStore("folio-projects", () => {
   const dataProjectId = ref<number | null>(null);
   const sessions = ref<Conversation[]>([]);
   const sources = ref<ProjectSource[]>([]);
-  const sourcesRevision = ref(1);
+  const sourcesRevision = ref(0);
+  /** 当前项目的来源清单与 revision 是否来自一次成功读取；否则禁止发送。 */
+  const sourcesReady = ref(false);
   const dataError = ref("");
   const sourcesError = ref("");
+  /** 项目版本或来源版本已变化、尚未经用户确认：禁止发送。 */
+  const refreshRequired = ref(false);
   let dataSeq = 0;
+  let dataLoading: { projectId: number; seq: number; promise: Promise<void> } | null = null;
 
   const pinned = ref<PinnedSession[]>([]);
-  const turnItems = ref<ContextItem[]>([]);
+  /** 槽键（工作区:代次:项目:会话）→ 本轮选择。 */
+  const turnItems = ref<Record<string, ContextItem[]>>({});
+  /** 槽键 → 会话固定。 */
   const sessionPins = ref<Record<string, ContextItem[]>>({});
-  const onlySelectedByProject = ref<Record<string, boolean>>({});
-  /** 候选标题缓存：后端 sources 列表不带标题，用它补标签展示。 */
+  /** 槽键 → 「仅用所选资料」。 */
+  const onlySelectedBySlot = ref<Record<string, boolean>>({});
+  /** 槽键 → 开启「仅用所选资料」时用户显式加入本轮的项目默认项。 */
+  const defaultIncludes = ref<Record<string, string[]>>({});
+  /** 槽键 → 草稿（仅内存，不落盘）。 */
+  const drafts = ref<Record<string, string>>({});
+  /** 完整归属键（工作区:代次:项目:类型:来源:版本）→ 候选。 */
   const optionCache = ref<Record<string, ContextOption>>({});
+  /** 同一来源最近一次候选，仅用于补标题与归属展示，不参与选版。 */
+  const latestOptions = ref<Record<string, ContextOption>>({});
+  /** 项目 → 当前新会话临时槽令牌（不进入响应式状态）。 */
+  const newSlots = new Map<number, string>();
+  /** 槽位变化计数：临时槽轮换、迁移或清空后，界面据此重新绑定草稿。 */
+  const slotEpoch = ref(0);
   let persistChain: Promise<void> = Promise.resolve();
   let localLoadedFor = "";
+  let loadedStamp = "";
 
   const defaultProject = computed<Project | null>(
     () => projects.value.find((p) => p.is_default) ?? projects.value[0] ?? null,
@@ -122,14 +191,44 @@ export const useProjects = defineStore("folio-projects", () => {
     return projects.value.find((p) => p.id === id) ?? null;
   }
 
-  function storageKey(prefix: string): string {
+  /* ---------------- 工作区与槽 ---------------- */
+
+  function workspaceStamp(): string {
+    const auth = useAuth();
+    return `${auth.workspaceId || ""}:${auth.generation || 0}`;
+  }
+
+  function storageKey(): string {
     const auth = useAuth();
     if (!auth.workspaceId || !auth.generation) return "";
-    return `folio.${prefix}.v1.${auth.workspaceId}.${auth.generation}`;
+    return `folio.ctx.v2.${auth.workspaceId}.${auth.generation}`;
+  }
+
+  function isOwnedSlot(key: string): boolean {
+    return key.startsWith(`${workspaceStamp()}:`);
+  }
+
+  function clearSelectionState() {
+    pinned.value = [];
+    turnItems.value = {};
+    sessionPins.value = {};
+    onlySelectedBySlot.value = {};
+    defaultIncludes.value = {};
+    drafts.value = {};
+    optionCache.value = {};
+    latestOptions.value = {};
+    newSlots.clear();
+    slotEpoch.value += 1;
   }
 
   function loadLocal() {
-    const key = storageKey("ctx");
+    const stamp = workspaceStamp();
+    if (stamp !== loadedStamp) {
+      // 工作区或代次变化：旧状态一律清空，不迁入新代次
+      clearSelectionState();
+      loadedStamp = stamp;
+    }
+    const key = storageKey();
     if (!key || key === localLoadedFor) return;
     localLoadedFor = key;
     const raw = readJson<Record<string, unknown>>(key, {});
@@ -137,37 +236,113 @@ export const useProjects = defineStore("folio-projects", () => {
     pinned.value = pins
       .map((p) => ({ id: Number((p as PinnedSession)?.id), projectId: Number((p as PinnedSession)?.projectId) }))
       .filter((p) => Number.isInteger(p.id) && p.id > 0 && Number.isInteger(p.projectId) && p.projectId > 0);
-    turnItems.value = Array.isArray(raw.turn) ? raw.turn.filter(isContextItem) : [];
-    const sp = (raw.session && typeof raw.session === "object" ? raw.session : {}) as Record<string, unknown>;
-    const nextSession: Record<string, ContextItem[]> = {};
-    for (const [k, list] of Object.entries(sp)) {
-      if (Array.isArray(list)) nextSession[k] = list.filter(isContextItem);
-    }
-    sessionPins.value = nextSession;
+    // 临时槽令牌只在本机内存有效：重开后不恢复任何新会话临时槽，避免复用旧的 "new"。
+    const keep = (key: string) => isOwnedSlot(key) && !/:n[^:]*$/.test(key);
+    turnItems.value = itemListMap(raw.turn, keep);
+    sessionPins.value = itemListMap(raw.session, keep);
+    defaultIncludes.value = stringListMap(raw.includes, keep);
     const only = (raw.only && typeof raw.only === "object" ? raw.only : {}) as Record<string, unknown>;
     const nextOnly: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(only)) if (v === true) nextOnly[k] = true;
-    onlySelectedByProject.value = nextOnly;
+    for (const [k, v] of Object.entries(only)) if (v === true && keep(k)) nextOnly[k] = true;
+    onlySelectedBySlot.value = nextOnly;
   }
 
   function saveLocal() {
-    const key = storageKey("ctx");
+    const key = storageKey();
     if (!key) return;
     writeJson(key, {
       pinned: pinned.value,
       turn: turnItems.value,
       session: sessionPins.value,
-      only: onlySelectedByProject.value,
+      only: onlySelectedBySlot.value,
+      includes: defaultIncludes.value,
     });
   }
 
+  /** 代次变化或退出：清空全部本机状态与项目数据，旧代次内容不得继续展示。 */
   function resetLocal() {
     localLoadedFor = "";
-    pinned.value = [];
-    turnItems.value = [];
-    sessionPins.value = {};
-    onlySelectedByProject.value = {};
+    loadedStamp = "";
+    clearSelectionState();
+    dataSeq += 1;
+    dataLoading = null;
+    dataProjectId.value = null;
+    sessions.value = [];
+    sources.value = [];
+    sourcesRevision.value = 0;
+    sourcesReady.value = false;
+    dataError.value = "";
+    sourcesError.value = "";
+    refreshRequired.value = false;
   }
+
+  function newSlotToken(projectId: number): string {
+    const existing = newSlots.get(projectId);
+    if (existing) return existing;
+    const token = newToken();
+    newSlots.set(projectId, token);
+    return token;
+  }
+
+  function slotKey(projectId: number, conversationId: number | null): string {
+    loadLocal();
+    const suffix = conversationId !== null ? `c${conversationId}` : `n${newSlotToken(projectId)}`;
+    return `${workspaceStamp()}:${projectId}:${suffix}`;
+  }
+
+  function isLiveSlot(key: string): boolean {
+    if (!isOwnedSlot(key)) return false;
+    const match = /^([^:]*):([^:]*):([^:]*):n(.+)$/.exec(key);
+    if (!match) return true;
+    return newSlots.get(Number(match[3])) === match[4];
+  }
+
+  function dropSlot(key: string) {
+    if (!key) return;
+    const nextTurn = { ...turnItems.value };
+    const nextSession = { ...sessionPins.value };
+    const nextOnly = { ...onlySelectedBySlot.value };
+    const nextIncludes = { ...defaultIncludes.value };
+    const nextDrafts = { ...drafts.value };
+    delete nextTurn[key];
+    delete nextSession[key];
+    delete nextOnly[key];
+    delete nextIncludes[key];
+    delete nextDrafts[key];
+    turnItems.value = nextTurn;
+    sessionPins.value = nextSession;
+    onlySelectedBySlot.value = nextOnly;
+    defaultIncludes.value = nextIncludes;
+    drafts.value = nextDrafts;
+  }
+
+  /** 开始一次新的项目会话：丢弃旧临时槽并换新令牌，返回被丢弃的槽键。 */
+  function beginNewConversation(projectId: number | null): string {
+    loadLocal();
+    if (projectId === null) return "";
+    const token = newSlots.get(projectId);
+    let dropped = "";
+    if (token) {
+      dropped = `${workspaceStamp()}:${projectId}:n${token}`;
+      dropSlot(dropped);
+    }
+    newSlots.set(projectId, newToken());
+    slotEpoch.value += 1;
+    saveLocal();
+    return dropped;
+  }
+
+  function draftFor(key: string): string {
+    if (!isLiveSlot(key)) return "";
+    return drafts.value[key] ?? "";
+  }
+
+  function setDraftFor(key: string, text: string): void {
+    if (!isLiveSlot(key)) return;
+    drafts.value = { ...drafts.value, [key]: text };
+  }
+
+  /* ---------------- 项目 ---------------- */
 
   async function loadProjects(force = false): Promise<void> {
     if (loading.value) return;
@@ -228,22 +403,53 @@ export const useProjects = defineStore("folio-projects", () => {
       .filter((c): c is Conversation & { projectId: number } => c !== null);
   });
 
-  function rememberOptions(options: ContextOption[]) {
-    if (!options.length) return;
-    const next = { ...optionCache.value };
-    for (const option of options) next[contextKey(option)] = option;
-    optionCache.value = next;
+  /* ---------------- 候选缓存 ---------------- */
+
+  function optionCacheKey(projectId: number, option: { kind: string; source_id: string; version: string }): string {
+    return `${workspaceStamp()}:${projectId}:${option.kind}:${option.source_id}:${option.version}`;
   }
 
-  async function reloadSources(projectId: number): Promise<void> {
+  function latestOptionKey(projectId: number, option: { kind: string; source_id: string }): string {
+    return `${workspaceStamp()}:${projectId}:${option.kind}:${option.source_id}`;
+  }
+
+  function rememberOptions(projectId: number, options: ContextOption[]) {
+    if (!options.length || !Number.isInteger(projectId) || projectId <= 0) return;
+    const next = { ...optionCache.value };
+    const latest = { ...latestOptions.value };
+    for (const option of options) {
+      next[optionCacheKey(projectId, option)] = option;
+      latest[latestOptionKey(projectId, option)] = option;
+    }
+    optionCache.value = next;
+    latestOptions.value = latest;
+  }
+
+  /** 标题与归属展示：优先同版本候选，其次同来源最近一次候选；版本始终以调用方为准。 */
+  function cachedOption(
+    projectId: number,
+    source: { kind: string; source_id: string; version: string },
+  ): ContextOption | null {
+    const exact = optionCache.value[optionCacheKey(projectId, source)];
+    if (exact) return exact;
+    const latest = latestOptions.value[latestOptionKey(projectId, source)];
+    return latest ? { ...latest, version: source.version } : null;
+  }
+
+  /* ---------------- 项目数据 ---------------- */
+
+  async function reloadSources(projectId: number): Promise<ProjectSourcesResult> {
+    const seq = dataSeq;
     const res = await getProjectSources(projectId);
+    // 迟到响应：项目已切换或已重载，不回写当前视图
+    if (seq !== dataSeq || dataProjectId.value !== projectId) return res;
     sources.value = res.items;
     sourcesRevision.value = res.revision;
+    sourcesReady.value = true;
+    return res;
   }
 
-  async function loadProjectData(projectId: number): Promise<void> {
-    const seq = ++dataSeq;
-    dataProjectId.value = projectId;
+  async function fetchProjectData(projectId: number, seq: number): Promise<void> {
     dataError.value = "";
     try {
       const [convs, src] = await Promise.all([
@@ -254,27 +460,48 @@ export const useProjects = defineStore("folio-projects", () => {
       sessions.value = convs;
       sources.value = src.items;
       sourcesRevision.value = src.revision;
+      sourcesReady.value = true;
       // 补标题：后端 sources 不带标题，取一页候选做缓存（失败不阻塞）
       if (src.items.some((s) => !s.title)) {
         const options = await listContextOptions(projectId, { limit: 100 });
         if (seq !== dataSeq) return;
-        rememberOptions(options.items);
+        rememberOptions(projectId, options.items);
       }
     } catch (err) {
       if (seq !== dataSeq) return;
       sessions.value = [];
       sources.value = [];
+      sourcesRevision.value = 0;
+      sourcesReady.value = false;
       dataError.value = messageOf(err, "项目会话暂不可用");
     }
   }
 
-  async function createSession(
-    projectId: number,
-    input: { scope?: string; title?: string } = {},
-  ): Promise<Conversation> {
+  async function loadProjectData(projectId: number): Promise<void> {
+    loadLocal();
+    if (dataLoading && dataLoading.projectId === projectId) return dataLoading.promise;
+    const seq = ++dataSeq;
+    // 换项目才是全新上下文：旧项目的「待确认刷新」随之作废；同一项目的重新载入不清除。
+    if (dataProjectId.value !== projectId) refreshRequired.value = false;
+    dataProjectId.value = projectId;
+    const promise = fetchProjectData(projectId, seq).finally(() => {
+      if (dataLoading?.seq === seq) dataLoading = null;
+    });
+    dataLoading = { projectId, seq, promise };
+    return promise;
+  }
+
+  async function createSession(projectId: number, input: { title?: string } = {}): Promise<Conversation> {
     const conv = await createProjectConversation(projectId, input);
-    if (dataProjectId.value === projectId) sessions.value = [conv, ...sessions.value];
+    noteSessionCreated(projectId, conv);
     return conv;
+  }
+
+  /** 新建会话后同步到左栏列表（仅当前项目）。 */
+  function noteSessionCreated(projectId: number, conv: Conversation): void {
+    if (dataProjectId.value !== projectId) return;
+    if (sessions.value.some((c) => c.id === conv.id)) return;
+    sessions.value = [conv, ...sessions.value];
   }
 
   /* ---------------- 置顶 ---------------- */
@@ -290,9 +517,6 @@ export const useProjects = defineStore("folio-projects", () => {
   }
 
   /* ---------------- 三态资料选择 ---------------- */
-  function pinKey(projectId: number, conversationId: number | null): string {
-    return `${projectId}:${conversationId ?? "new"}`;
-  }
 
   function ownerLabel(): string {
     return projectById(dataProjectId.value)?.name || "当前项目";
@@ -307,12 +531,15 @@ export const useProjects = defineStore("folio-projects", () => {
       owner: option.owner || ownerLabel(),
       preview: option.preview,
       state,
+      mode: state === "session" ? "fixed" : "default",
     };
   }
 
-  function projectItems(): ContextItem[] {
+  /** 项目默认只在当前已加载项目的成功读取结果内共享。 */
+  function projectItems(projectId: number): ContextItem[] {
+    if (dataProjectId.value !== projectId || !sourcesReady.value) return [];
     return sources.value.map((s) => {
-      const cached = optionCache.value[contextKey(s)];
+      const cached = cachedOption(projectId, s);
       return {
         kind: s.kind,
         source_id: s.source_id,
@@ -321,23 +548,74 @@ export const useProjects = defineStore("folio-projects", () => {
         owner: cached?.owner || ownerLabel(),
         preview: cached?.preview || "",
         state: "project" as const,
+        mode: s.mode,
       };
     });
-  }
-
-  function sessionItems(projectId: number, conversationId: number | null): ContextItem[] {
-    return sessionPins.value[pinKey(projectId, conversationId)] ?? [];
   }
 
   /** 合并三态：同一资料只出现一次，优先级 项目默认 > 会话固定 > 本轮。 */
   function itemsFor(projectId: number | null, conversationId: number | null): ContextItem[] {
     if (projectId === null) return [];
     loadLocal();
+    const slot = slotKey(projectId, conversationId);
     const merged = new Map<string, ContextItem>();
-    for (const item of turnItems.value) merged.set(contextKey(item), item);
-    for (const item of sessionItems(projectId, conversationId)) merged.set(contextKey(item), item);
-    for (const item of projectItems()) merged.set(contextKey(item), item);
+    for (const item of turnItems.value[slot] ?? []) merged.set(contextKey(item), item);
+    for (const item of sessionPins.value[slot] ?? []) merged.set(contextKey(item), item);
+    for (const item of projectItems(projectId)) merged.set(contextKey(item), item);
     return Array.from(merged.values());
+  }
+
+  function onlySelected(projectId: number | null, conversationId: number | null = null): boolean {
+    if (projectId === null) return false;
+    loadLocal();
+    return onlySelectedBySlot.value[slotKey(projectId, conversationId)] === true;
+  }
+
+  function setOnlySelected(projectId: number, value: boolean, conversationId: number | null = null) {
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    const next = { ...onlySelectedBySlot.value };
+    if (value) next[slot] = true;
+    else delete next[slot];
+    onlySelectedBySlot.value = next;
+    saveLocal();
+  }
+
+  function isDefaultIncluded(projectId: number, conversationId: number | null, key: string): boolean {
+    loadLocal();
+    return (defaultIncludes.value[slotKey(projectId, conversationId)] ?? []).includes(key);
+  }
+
+  /** 开启「仅用所选资料」时，把项目默认项显式加入本轮（项目默认本身保持挂载）。 */
+  function setDefaultIncluded(projectId: number, conversationId: number | null, key: string, value: boolean) {
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    const current = defaultIncludes.value[slot] ?? [];
+    const next = value ? Array.from(new Set([...current, key])) : current.filter((k) => k !== key);
+    defaultIncludes.value = { ...defaultIncludes.value, [slot]: next };
+    saveLocal();
+  }
+
+  /**
+   * 本轮最终清单：仅用所选关闭时合并项目默认、本轮与会话固定；
+   * 开启时只用本轮与会话固定，项目默认须由用户显式加入。
+   */
+  function finalItems(projectId: number, conversationId: number | null): ContextItem[] {
+    const only = onlySelected(projectId, conversationId);
+    const included = new Set(defaultIncludes.value[slotKey(projectId, conversationId)] ?? []);
+    return itemsFor(projectId, conversationId).filter(
+      (item) => item.state !== "project" || !only || included.has(contextKey(item)),
+    );
+  }
+
+  /** 提交给 /turns 的来源清单：只含最终清单，不带 only_selected；超过上限时由调用方拒绝发送，不静默截断。 */
+  function turnSources(projectId: number, conversationId: number | null): TurnSourceInput[] {
+    return finalItems(projectId, conversationId).map((item) => ({
+        kind: item.kind,
+        source_id: item.source_id,
+        version: item.version,
+        mode: contextModeOf(item),
+      }));
   }
 
   function stateOf(
@@ -348,33 +626,18 @@ export const useProjects = defineStore("folio-projects", () => {
     return itemsFor(projectId, conversationId).find((i) => contextKey(i) === key)?.state ?? null;
   }
 
-  function onlySelected(projectId: number | null): boolean {
-    if (projectId === null) return false;
-    loadLocal();
-    return onlySelectedByProject.value[String(projectId)] === true;
-  }
-
-  function setOnlySelected(projectId: number, value: boolean) {
-    loadLocal();
-    const next = { ...onlySelectedByProject.value };
-    if (value) next[String(projectId)] = true;
-    else delete next[String(projectId)];
-    onlySelectedByProject.value = next;
-    saveLocal();
-  }
-
-  function dropEverywhere(key: string): { wasProject: boolean } {
+  /** 只在当前槽内移除；项目默认项（当前项目共享）按既有语义一并移除。 */
+  function dropInSlot(projectId: number, slot: string, key: string): { wasProject: boolean } {
+    const ownsProject = dataProjectId.value === projectId;
     const before = sources.value.length;
-    sources.value = sources.value.filter((s) => contextKey(s) !== key);
-    turnItems.value = turnItems.value.filter((i) => contextKey(i) !== key);
-    const nextPins: Record<string, ContextItem[]> = {};
-    for (const [k, list] of Object.entries(sessionPins.value)) {
-      const filtered = list.filter((i) => contextKey(i) !== key);
-      if (filtered.length) nextPins[k] = filtered;
-    }
-    sessionPins.value = nextPins;
-    saveLocal();
-    return { wasProject: sources.value.length !== before };
+    if (ownsProject) sources.value = sources.value.filter((s) => contextKey(s) !== key);
+    const turn = (turnItems.value[slot] ?? []).filter((i) => contextKey(i) !== key);
+    const session = (sessionPins.value[slot] ?? []).filter((i) => contextKey(i) !== key);
+    const includes = (defaultIncludes.value[slot] ?? []).filter((k) => k !== key);
+    turnItems.value = { ...turnItems.value, [slot]: turn };
+    sessionPins.value = { ...sessionPins.value, [slot]: session };
+    defaultIncludes.value = { ...defaultIncludes.value, [slot]: includes };
+    return { wasProject: ownsProject && sources.value.length !== before };
   }
 
   /**
@@ -386,6 +649,10 @@ export const useProjects = defineStore("folio-projects", () => {
   function persistDefaults(): Promise<void> {
     const projectId = dataProjectId.value;
     if (projectId === null) return persistChain;
+    if (!sourcesReady.value) {
+      sourcesError.value = "项目资料尚未载入，未保存项目默认资料";
+      return persistChain;
+    }
     const snapshot = {
       seq: dataSeq,
       revision: sourcesRevision.value,
@@ -409,7 +676,8 @@ export const useProjects = defineStore("folio-projects", () => {
         try {
           await reloadSources(projectId);
         } catch {
-          /* 回读失败：保留本地视图 */
+          // 回读失败：没有可信 revision，禁止发送直到重新载入
+          if (current()) sourcesReady.value = false;
         }
         sourcesError.value = conflict
           ? "项目资料已被其他窗口修改，已刷新为最新状态"
@@ -430,7 +698,7 @@ export const useProjects = defineStore("folio-projects", () => {
   ): Promise<void> {
     loadLocal();
     const key = contextKey(option);
-    rememberOptions([option]);
+    rememberOptions(projectId, [option]);
     const existing = stateOf(projectId, conversationId, key);
     if (existing) {
       await removeItem(projectId, conversationId, key);
@@ -447,19 +715,23 @@ export const useProjects = defineStore("folio-projects", () => {
   ): Promise<void> {
     loadLocal();
     const key = contextKey(option);
-    rememberOptions([option]);
-    const { wasProject } = dropEverywhere(key);
+    const slot = slotKey(projectId, conversationId);
+    rememberOptions(projectId, [option]);
+    const { wasProject } = dropInSlot(projectId, slot, key);
     const item = toItem(option, state);
     if (state === "turn") {
-      turnItems.value = [...turnItems.value, item];
+      turnItems.value = { ...turnItems.value, [slot]: [...(turnItems.value[slot] ?? []), item] };
     } else if (state === "session") {
-      const k = pinKey(projectId, conversationId);
-      sessionPins.value = { ...sessionPins.value, [k]: [...(sessionPins.value[k] ?? []), item] };
-    } else {
+      sessionPins.value = { ...sessionPins.value, [slot]: [...(sessionPins.value[slot] ?? []), item] };
+    } else if (dataProjectId.value === projectId && sourcesReady.value) {
       sources.value = [
         ...sources.value.filter((s) => contextKey(s) !== key),
         { kind: option.kind, source_id: option.source_id, version: option.version, mode: "default", title: option.title },
       ];
+    } else {
+      sourcesError.value = "项目资料尚未载入，未保存项目默认资料";
+      saveLocal();
+      return;
     }
     saveLocal();
     if (wasProject || state === "project") await persistDefaults();
@@ -471,30 +743,201 @@ export const useProjects = defineStore("folio-projects", () => {
     key: string,
   ): Promise<void> {
     loadLocal();
-    const wasProject = sources.value.some((s) => contextKey(s) === key);
-    dropEverywhere(key);
+    const wasProject =
+      dataProjectId.value === projectId && sources.value.some((s) => contextKey(s) === key);
+    dropInSlot(projectId, slotKey(projectId, conversationId), key);
+    saveLocal();
     if (wasProject) await persistDefaults();
-    void conversationId;
   }
 
-  function clearTurn() {
-    if (!turnItems.value.length) return;
-    turnItems.value = [];
+  /** 清空某个槽的本轮选择（会话固定与项目默认保留）。 */
+  function clearTurn(projectId: number, conversationId: number | null) {
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    if (!turnItems.value[slot]?.length) return;
+    turnItems.value = { ...turnItems.value, [slot]: [] };
     saveLocal();
   }
 
-  /** 新会话拿到 id 后，把「会话固定」从临时槽迁到真实会话。 */
+  /** 成功后只移除本次已提交的本轮选择；发送期间新加的选择保留。 */
+  function clearSubmittedTurn(
+    projectId: number,
+    conversationId: number | null,
+    submitted: TurnSourceInput[],
+  ): void {
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    const done = new Set(submitted.map((s) => `${s.kind}:${s.source_id}:${s.version}:${s.mode}`));
+    const list = turnItems.value[slot] ?? [];
+    const next = list.filter(
+      (item) => !done.has(`${item.kind}:${item.source_id}:${item.version}:${contextModeOf(item)}`),
+    );
+    if (next.length === list.length) return;
+    turnItems.value = { ...turnItems.value, [slot]: next };
+    saveLocal();
+  }
+
+  /** 新会话拿到 id 后，把本轮选择、会话固定、仅用所选、加入标记与草稿从临时槽迁到真实会话。 */
   function adoptNewSessionPins(projectId: number, conversationId: number) {
     loadLocal();
-    const from = pinKey(projectId, null);
-    const to = pinKey(projectId, conversationId);
-    const pending = sessionPins.value[from];
-    if (!pending?.length) return;
-    const next = { ...sessionPins.value };
-    delete next[from];
-    next[to] = [...pending, ...(next[to] ?? [])];
-    sessionPins.value = next;
+    const from = slotKey(projectId, null);
+    const to = slotKey(projectId, conversationId);
+    newSlots.delete(projectId);
+    if (from === to) return;
+    const merge = (a: ContextItem[], b: ContextItem[]) => {
+      const merged = new Map<string, ContextItem>();
+      for (const item of [...a, ...b]) merged.set(contextKey(item), item);
+      return Array.from(merged.values());
+    };
+    turnItems.value = { ...turnItems.value, [to]: merge(turnItems.value[to] ?? [], turnItems.value[from] ?? []) };
+    sessionPins.value = { ...sessionPins.value, [to]: merge(sessionPins.value[to] ?? [], sessionPins.value[from] ?? []) };
+    onlySelectedBySlot.value = {
+      ...onlySelectedBySlot.value,
+      ...(onlySelectedBySlot.value[from] ? { [to]: true } : {}),
+    };
+    defaultIncludes.value = {
+      ...defaultIncludes.value,
+      [to]: Array.from(new Set([...(defaultIncludes.value[to] ?? []), ...(defaultIncludes.value[from] ?? [])])),
+    };
+    if (drafts.value[from] !== undefined && drafts.value[to] === undefined) {
+      drafts.value = { ...drafts.value, [to]: drafts.value[from] };
+    }
+    dropSlot(from);
+    slotEpoch.value += 1;
     saveLocal();
+  }
+
+  /* ---------------- 逐轮发送前置 ---------------- */
+
+  /** 等待项目默认写入完成（含失败后的回读）。 */
+  function sourcesSettled(): Promise<void> {
+    return persistChain;
+  }
+
+  /** 取得可用于发送的项目 revision；来源清单降级或 revision 不可信时抛出，由调用方拒绝发送。 */
+  async function readyRevision(projectId: number): Promise<number> {
+    loadLocal();
+    await persistChain;
+    if (refreshRequired.value) {
+      // 版本已变化或刷新失败：只能由用户确认刷新结果后解除，禁止自动重试发送。
+      throw new Error("项目资料版本已变化，请先确认刷新结果后再发送");
+    }
+    if (dataProjectId.value !== projectId || !sourcesReady.value) await loadProjectData(projectId);
+    if (dataProjectId.value !== projectId || !sourcesReady.value || sourcesRevision.value < 1) {
+      throw new Error(dataError.value || "项目资料清单暂不可用");
+    }
+    return sourcesRevision.value;
+  }
+
+  /**
+   * REVISION_CONFLICT / SOURCE_UNAVAILABLE 后的刷新（§7.3）：重新读取项目来源与当前授权候选。
+   * 只返回刷新结果，由用户逐项确认；这里不改任何选择、不替换版本、不回退全库检索。
+   * 刷新失败时置 refreshRequired，发送保持禁止，直到用户完成一次成功确认。
+   */
+  async function refreshForTurn(
+    projectId: number,
+    lookups: { kind: ProjectSourceKind; source_id: string; title: string }[] = [],
+  ): Promise<{ revision: number; options: ContextOption[]; degraded: boolean; message: string }> {
+    loadLocal();
+    await persistChain;
+    refreshRequired.value = true;
+    try {
+      const res = await reloadSources(projectId);
+      const first = await listContextOptions(projectId, { limit: 100 });
+      if (dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
+      if (first.degraded) throw new Error(first.message || "资料候选暂不可用");
+      const options = [...first.items];
+      const seen = new Set(options.map(contextKey));
+      // 首页之外的来源按标题搜索补查；补查失败即视为刷新失败，不做「查不到就移除」。
+      for (const lookup of lookups) {
+        if (seen.has(`${lookup.kind}:${lookup.source_id}`) || !lookup.title) continue;
+        const page = await listContextOptions(projectId, { q: lookup.title, kinds: [lookup.kind], limit: 100 });
+        if (dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
+        if (page.degraded) throw new Error(page.message || "资料候选暂不可用");
+        for (const option of page.items) {
+          if (seen.has(contextKey(option))) continue;
+          seen.add(contextKey(option));
+          options.push(option);
+        }
+      }
+      rememberOptions(projectId, options);
+      return { revision: res.revision, options, degraded: false, message: "" };
+    } catch (err) {
+      if (dataProjectId.value === projectId) sourcesReady.value = false;
+      throw err instanceof Error ? err : new Error("资料刷新失败");
+    }
+  }
+
+  /**
+   * 用户确认后的版本刷新：项目默认项以完整清单和最新 revision 显式 PUT，
+   * 本轮与会话固定只在当前槽内更新或移除。已隐藏或不可访问的选择不会自动恢复。
+   */
+  async function applyTurnRefresh(
+    projectId: number,
+    conversationId: number | null,
+    plan: TurnRefreshPlan,
+  ): Promise<{ revision: number }> {
+    loadLocal();
+    await persistChain;
+    if (dataProjectId.value !== projectId || !sourcesReady.value) {
+      throw new Error("项目资料清单暂不可用");
+    }
+    const slot = slotKey(projectId, conversationId);
+    const updates = new Map(plan.updates.map((u) => [u.key, u]));
+    const removes = new Set(plan.removes);
+    // 用户确认即代表已看过刷新结果；之后用 PUT 返回的新 revision 发全新一轮。
+    refreshRequired.value = false;
+    const patch = (list: ContextItem[]) =>
+      list
+        .filter((item) => !removes.has(contextKey(item)))
+        .map((item) => {
+          const update = updates.get(contextKey(item));
+          return update ? { ...item, version: update.version, title: update.title || item.title } : item;
+        });
+    const local = new Set(
+      [...(turnItems.value[slot] ?? []), ...(sessionPins.value[slot] ?? [])].map(contextKey),
+    );
+    const nextSources: ProjectSource[] = sources.value
+      .filter((s) => !removes.has(contextKey(s)))
+      .map((s) => {
+        const update = updates.get(contextKey(s));
+        return update ? { ...s, version: update.version, title: update.title || s.title } : { ...s };
+      });
+    // 刷新后被隐藏的项目默认项：只有用户明确确认新版时才按新版本重新挂载。
+    for (const update of plan.updates) {
+      if (local.has(update.key) || nextSources.some((s) => contextKey(s) === update.key)) continue;
+      nextSources.push({
+        kind: update.kind,
+        source_id: update.source_id,
+        version: update.version,
+        mode: "default",
+        title: update.title,
+      });
+    }
+    const strip = (s: ProjectSource) => `${s.kind}:${s.source_id}:${s.version}:${s.mode}`;
+    let revision = sourcesRevision.value;
+    if (nextSources.map(strip).join("|") !== sources.value.map(strip).join("|")) {
+      const res = await replaceProjectSources(projectId, {
+        expected_revision: sourcesRevision.value,
+        sources: nextSources,
+      });
+      if (dataProjectId.value === projectId) {
+        sources.value = res.items;
+        sourcesRevision.value = res.revision;
+        sourcesReady.value = true;
+        sourcesError.value = "";
+      }
+      revision = res.revision;
+    }
+    turnItems.value = { ...turnItems.value, [slot]: patch(turnItems.value[slot] ?? []) };
+    sessionPins.value = { ...sessionPins.value, [slot]: patch(sessionPins.value[slot] ?? []) };
+    defaultIncludes.value = {
+      ...defaultIncludes.value,
+      [slot]: (defaultIncludes.value[slot] ?? []).filter((key) => !removes.has(key)),
+    };
+    saveLocal();
+    refreshRequired.value = false;
+    return { revision };
   }
 
   return {
@@ -507,12 +950,17 @@ export const useProjects = defineStore("folio-projects", () => {
     sessions,
     sources,
     sourcesRevision,
+    sourcesReady,
+    refreshRequired,
     dataError,
     sourcesError,
     pinned,
     turnItems,
     sessionPins,
+    onlySelectedBySlot,
+    defaultIncludes,
     optionCache,
+    slotEpoch,
     defaultProject,
     projectSessions,
     legacySessions,
@@ -522,20 +970,37 @@ export const useProjects = defineStore("folio-projects", () => {
     loadLocal,
     saveLocal,
     resetLocal,
+    workspaceStamp,
+    slotKey,
+    beginNewConversation,
+    draftFor,
+    setDraftFor,
     loadProjects,
     createProject,
     loadProjectData,
+    reloadSources,
     createSession,
+    noteSessionCreated,
     isPinned,
     togglePin,
+    rememberOptions,
     itemsFor,
+    finalItems,
+    turnSources,
     stateOf,
     onlySelected,
     setOnlySelected,
+    isDefaultIncluded,
+    setDefaultIncluded,
     toggleOption,
     setItemState,
     removeItem,
     clearTurn,
+    clearSubmittedTurn,
     adoptNewSessionPins,
+    sourcesSettled,
+    readyRevision,
+    refreshForTurn,
+    applyTurnRefresh,
   };
 });

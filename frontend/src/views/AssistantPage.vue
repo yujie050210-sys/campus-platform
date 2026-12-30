@@ -7,7 +7,8 @@ import SourceDrawer from "../components/SourceDrawer.vue";
 import AgentPreview from "../components/AgentPreview.vue";
 import SlidingSegmented from "../components/SlidingSegmented.vue";
 import { api, ApiError, formatDateTime, newIdempotencyKey, newRequestId } from "../api/client";
-import { createProjectConversation, withProjectQuery } from "../api/projects";
+import { createProjectConversation, sendTurn, withProjectQuery, type TurnSourceInput } from "../api/projects";
+import { firstQueryValue, normalizeCitationId } from "../api/citations";
 import ContextPicker from "../components/ContextPicker.vue";
 import { FOLIO_PANEL_KEY } from "../components/panel";
 import { useProjects } from "../stores/projects";
@@ -20,6 +21,7 @@ import {
   resolveDesktopGatewayTarget,
   streamLocalGatewayChat,
 } from "../api/localGateway";
+import { isProjectConversation, isSessionCitation } from "../api/types";
 import type {
   AgentAction,
   AgentClarify,
@@ -33,6 +35,7 @@ import type {
   OfflineSearchHit,
   PrepareRetrievalResponse,
 } from "../api/types";
+import { contextKey } from "../stores/projects";
 import { searchOfflineBm25 } from "../offline/bm25";
 import { getActiveLocalDb } from "../offline/db";
 import { attachNetworkListeners, isBrowserOnline, isNetworkError, isOnlineRef } from "../offline/network";
@@ -116,7 +119,8 @@ const error = ref("");
 const draft = ref("");
 const composing = ref(false);
 const listError = ref("");
-const sourceCitation = ref<number | null>(null);
+/** 引用编号保持字符串：文档引用是正整数，会话引用是 `s-{turn_id}-{citation_no}`。 */
+const sourceCitation = ref<string | null>(null);
 const composerInputRef = ref<HTMLTextAreaElement | null>(null);
 
 // M4-A：桌面本机网关配置、流式草稿、Prepare Replay 对账状态机与纯内存离线临时回答
@@ -210,6 +214,8 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 type AgentRunView = {
+  /** 创建该 run 时已验证的项目归属；未绑定项目的旧 run 为 null。 */
+  projectId: number | null;
   /** 原始需求：澄清后选候选时用它 + 候选标题重新发起一次 run。 */
   message: string;
   reply: string;
@@ -296,6 +302,7 @@ function isCompareContextStillValid(ctx: ReaskContext): boolean {
 }
 
 function isCitationInvalid(citation: Citation): boolean {
+  if (isSessionCitation(citation)) return citation.accessible === false;
   if (citation.accessible === false || citation.usable === false) return true;
   if (citation.source_ref && citation.source_ref.usable === false) return true;
   if (citation.state && citation.state !== "available") return true;
@@ -304,6 +311,7 @@ function isCitationInvalid(citation: Citation): boolean {
 }
 
 function citationInvalidSummary(citation: Citation): string {
+  if (isSessionCitation(citation)) return "会话资料已不可用";
   const rawReason = citation.reason || citation.source_ref?.block_reason || "";
   const rawState = citation.state && citation.state !== "available" ? citation.state : "";
   const label =
@@ -315,6 +323,8 @@ function citationInvalidSummary(citation: Citation): string {
 }
 
 function isMessageMasked(message: Message): boolean {
+  // F02-03 §4.3：逐轮回答整体掩码时正文与引用均为空，只展示掩码提示。
+  if (message.masked === true) return true;
   if ((message.content || "").trim() !== "") return false;
   if (message.citations.some(isCitationInvalid)) return true;
   if (message.answer_status === "answered") return true;
@@ -476,6 +486,20 @@ function reasonLabel(code: string | undefined): string {
   return Object.prototype.hasOwnProperty.call(REASON_LABELS, code) ? REASON_LABELS[code] : "";
 }
 
+/** 引用展示：会话引用只有固定标题与定位，没有版本、发布单位与生效日期。 */
+function citeVersionLabel(citation: Citation): string {
+  return isSessionCitation(citation) ? "" : ` · v${citation.version_no}`;
+}
+function citePublisher(citation: Citation): string {
+  return isSessionCitation(citation) ? "会话资料" : citation.publisher || "未知发布单位";
+}
+function citePublishedAt(citation: Citation): string {
+  return isSessionCitation(citation) ? "" : citation.published_at || "";
+}
+function citeEffectiveAt(citation: Citation): string {
+  return isSessionCitation(citation) ? "" : citation.effective_at || "";
+}
+
 function upsertMessage(list: Message[], message: Message) {
   const index = list.findIndex((item) => item.id === message.id);
   if (index >= 0) {
@@ -610,7 +634,8 @@ async function loadMessages(id: number) {
     messages.value = data.items;
     newMessageIds.value = [];
     const conv = conversations.value.find((item) => item.id === id);
-    if (conv) scope.value = conv.scope as Scope;
+    // 逐轮会话（scope="project"）不属于旧三值范围：不转换，旧范围选择状态保持不变
+    if (conv && conv.scope !== "project") scope.value = conv.scope;
     await nextTick();
     scrollToBottom(true);
   } catch (err) {
@@ -661,7 +686,7 @@ function newConversation() {
 async function openConversation(item: Conversation) {
   resetCompareState();
   currentId.value = item.id;
-  scope.value = item.scope as Scope;
+  if (item.scope !== "project") scope.value = item.scope;
   await router.replace(convRoute(item.id));
   await loadMessages(item.id);
 }
@@ -670,7 +695,7 @@ async function ensureConversation(target: Scope): Promise<number> {
   if (currentId.value) return currentId.value;
   const conv =
     projectId.value !== null
-      ? await createProjectConversation(projectId.value, { scope: target })
+      ? await createProjectConversation(projectId.value)
       : await api<Conversation>("/conversations", { method: "POST", body: { scope: target } });
   conversations.value.unshift(conv);
   currentId.value = conv.id;
@@ -1013,12 +1038,137 @@ async function sendOfflineLocalAnswer(text: string, snapshot: number) {
   }
 }
 
-/**
- * 项目模式（per_turn）本轮不开放按轮发送（0017 未实现）：只创建会话并保留草稿，
- * 不调用旧发送入口（per_turn 会被后端 409 拒绝），也不伪造已发送的消息。
- * 项目内的 legacy 会话仍走原发送链路。
- */
-async function resolveProjectSend(text: string): Promise<"handled" | "legacy"> {
+/* ---------------- F02-03（0017）逐轮发送 ---------------- */
+
+/** 发送前置拒绝：未产生请求号，草稿与已选资料保持不变。 */
+class TurnRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TurnRefusal";
+  }
+}
+
+/** 逐轮在途 / 待对账上下文：按项目与会话槽保存，切换会话后仍可按原请求号对账。 */
+interface TurnPending {
+  projectId: number;
+  conversationId: number;
+  content: string;
+  clientRequestId: string;
+  optimisticId: number;
+  /** 本次已提交的最终清单：成功后只清除这些。 */
+  sources: TurnSourceInput[];
+  expectedRevision: number;
+  /** 结果未知：必须复用原请求号与原业务输入对账。 */
+  unknown: boolean;
+}
+
+interface TurnRefreshItem {
+  key: string;
+  kind: TurnSourceInput["kind"];
+  source_id: string;
+  title: string;
+  mode: TurnSourceInput["mode"];
+  oldVersion: string;
+  state: "unchanged" | "updated" | "missing";
+  newVersion: string;
+  newTitle: string;
+  /** updated 项必须由用户明确选择，不预选、不静默替换。 */
+  choice: "keep" | "update" | "remove" | null;
+}
+
+/** 待对账的逐轮请求按「项目:会话」槽保存：切换会话不丢，也不阻塞别的会话。 */
+const turnPendingBySlot = ref<Record<string, TurnPending>>({});
+const turnSending = ref(false);
+let lastRefreshCode = "REVISION_CONFLICT";
+
+function pendingKey(projectId: number, conversationId: number): string {
+  return `${projectId}:${conversationId}`;
+}
+const currentTurnPending = computed<TurnPending | null>(
+  () =>
+    (projectId.value !== null && currentId.value !== null
+      ? turnPendingBySlot.value[pendingKey(projectId.value, currentId.value)]
+      : undefined) ?? null,
+);
+const turnRefresh = ref<{
+  code: string;
+  projectId: number;
+  /** null 表示新会话临时槽。 */
+  conversationId: number | null;
+  items: TurnRefreshItem[];
+  busy: boolean;
+  error: string;
+} | null>(null);
+/** 当前会话是否有待对账的逐轮请求。 */
+const turnUnknown = computed(() => currentTurnPending.value?.unknown === true);
+const turnRefreshPanel = computed(() => {
+  const panel = turnRefresh.value;
+  return panel && panel.projectId === projectId.value && panel.conversationId === currentId.value
+    ? panel
+    : null;
+});
+const turnRefreshReady = computed(
+  () => Boolean(turnRefreshPanel.value) && turnRefreshPanel.value!.items.every((item) => item.choice !== null),
+);
+const usedTurnRequestIds = new Set<string>();
+/** 创建结果未知时复用同一创建键，避免重复建会话。 */
+let pendingCreate: { projectId: number; title: string; key: string } | null = null;
+
+/** 确定性拒绝（服务端明确未写入）：修正后可用新请求号重发。 */
+const DETERMINISTIC_TURN_CODES = new Set([
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "ORIGIN_REJECTED",
+  "CSRF_INVALID",
+  "NOT_FOUND",
+  "CONTEXT_MODE_UNSUPPORTED",
+  "REVISION_CONFLICT",
+  "SOURCE_UNAVAILABLE",
+  "MUTATION_KEY_CONFLICT",
+  "MUTATION_KEY_INVALID",
+  "MUTATION_KEY_EXPIRED",
+  "WORKSPACE_STALE",
+  "WORKSPACE_BUSY",
+  "LOCAL_GATEWAY_REQUIRES_DESKTOP",
+  "VALIDATION_ERROR",
+  "CONTEXT_REQUIRED",
+  "NO_EVIDENCE",
+  "CONTEXT_TOO_LARGE",
+  "RATE_LIMITED",
+  "GENERATION_ERROR",
+  "LLM_CONFIG_INVALID",
+]);
+// INTERNAL_ERROR 不在此列：500 可能发生在短写事务提交之后，按「结果未知」沿用原请求号对账。
+
+const TURN_FAILURE_HINTS: Record<string, string> = {
+  CONTEXT_REQUIRED: "本轮没有可用资料，请先在输入框下方添加资料",
+  NO_EVIDENCE: "所选资料里没有可用的内容，请调整选择",
+  CONTEXT_TOO_LARGE: "所选资料超出本轮装配上限，请减少后重试",
+  NOT_FOUND: "会话或所选资料已不可访问，请重新选择",
+  CONTEXT_MODE_UNSUPPORTED: "该会话不支持按轮发送",
+  MUTATION_KEY_CONFLICT: "同一请求号已用于其他内容，请重新发送",
+  MUTATION_KEY_INVALID: "原请求号已失效，请重新发送",
+  MUTATION_KEY_EXPIRED: "原请求号已过期，请重新发送",
+  WORKSPACE_STALE: "工作区状态已变更，请刷新工作区后重试",
+  WORKSPACE_BUSY: "工作区正在维护，请稍后重试",
+  LOCAL_GATEWAY_REQUIRES_DESKTOP: "按轮发送暂不支持本机网关配置，请切换模型模式",
+  RATE_LIMITED: "请求过于频繁，请稍后再发送",
+  GENERATION_ERROR: "模型生成失败，本轮没有写入任何内容",
+  LLM_CONFIG_INVALID: "模型服务配置不合法，请检查 AI 设置",
+};
+
+function conversationMode(conv: Conversation | null): "legacy" | "per_turn" | "unknown" {
+  if (!conv) return "unknown";
+  const mode = (conv as { context_mode?: unknown }).context_mode;
+  if (mode === "per_turn") return "per_turn";
+  if (mode === "legacy" || mode === null) return "legacy";
+  // 旧后端不带 context_mode：旧三值按 legacy 解释；scope=project 却读不到模式时不得猜，拒绝发送。
+  if (mode === undefined) return conv.scope === "project" ? "unknown" : "legacy";
+  return "unknown";
+}
+
+/** 先确定模式：legacy 走原链路；项目新会话按 per_turn 创建；模式读不到则拒绝。 */
+async function resolveSendMode(): Promise<"legacy" | "per_turn" | "unknown"> {
   const pid = projectId.value;
   if (pid === null) return "legacy";
   let conv = currentConversation.value;
@@ -1027,46 +1177,482 @@ async function resolveProjectSend(text: string): Promise<"handled" | "legacy"> {
       const data = await api<{ conversation?: Conversation }>(convPath(currentId.value));
       conv = data?.conversation ?? null;
       if (conv) conversations.value = [conv, ...conversations.value.filter((c) => c.id !== conv!.id)];
-    } catch (err) {
-      error.value = (err as ApiError).message || "会话读取失败，消息未发送";
-      return "handled";
+    } catch {
+      return "unknown";
     }
   }
-  if (conv && conv.context_mode !== "per_turn") return "legacy";
-  if (conv) {
-    notice.value = "这是按轮发送的项目会话：发送通道将在下一阶段接入，本条消息尚未发送，草稿已保留。";
-    return "handled";
+  if (!conv) return currentId.value === null ? "per_turn" : "unknown";
+  const mode = conversationMode(conv);
+  if (mode === "per_turn" && conv.project_id !== pid) return "unknown";
+  return mode;
+}
+
+function isTurnResultUnknown(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  if (isNetworkError(err) || err.status <= 0) return true;
+  return !DETERMINISTIC_TURN_CODES.has(err.code);
+}
+
+function turnFailureMessage(err: unknown): string {
+  if (err instanceof TurnRefusal) return err.message;
+  if (!(err instanceof ApiError)) {
+    const base = err instanceof Error ? err.message : "发送失败";
+    return `${base}。本轮未发送，草稿与已选资料已保留。`;
   }
-  if (sending.value) return "handled";
+  const hint = TURN_FAILURE_HINTS[err.code];
+  const base = err.message || "发送失败";
+  return hint ? `${hint}（${base}）。本轮未发送，草稿与已选资料已保留。` : `${base}。本轮未发送，草稿与已选资料已保留。`;
+}
+
+function newTurnRequestId(): string {
+  let candidate = newRequestId("turn").slice(0, 64);
+  let attempts = 0;
+  while (usedTurnRequestIds.has(candidate) && attempts < 20) {
+    attempts += 1;
+    candidate = `${newRequestId("turn").slice(0, 60)}-${attempts}`;
+  }
+  usedTurnRequestIds.add(candidate);
+  return candidate;
+}
+
+/** 同一请求号只退回一次草稿，避免对账再次失败时把正文重复拼进输入框。 */
+const draftsRestored = new Set<string>();
+
+/** 成功后只清除本次已提交的正文：发送期间新输入的内容原样保留。 */
+function withoutCommitted(current: string, content: string): string {
+  if (current === content) return "";
+  if (current.startsWith(`${content}\n`)) return current.slice(content.length + 1);
+  return current;
+}
+
+function restoreTurnDraft(content: string, requestId = "") {
+  if (requestId) {
+    if (draftsRestored.has(requestId)) return;
+    draftsRestored.add(requestId);
+  }
+  const current = draft.value;
+  draft.value = current && current !== content ? `${content}\n${current}` : content;
+}
+
+/** 把输入框内容镜像到当前槽：切换会话后回到该槽时草稿仍在。 */
+function syncDraftToSlot(slot: string) {
+  if (slot) projects?.setDraftFor(slot, draft.value);
+}
+
+/** 迟到失败 / 迟到未知：把正文退回该会话槽的草稿，不覆盖槽里更新的输入。 */
+function restoreDraftIntoSlot(slot: string, content: string, requestId: string) {
+  if (!slot || !projects || draftsRestored.has(requestId)) return;
+  draftsRestored.add(requestId);
+  const current = projects.draftFor(slot);
+  if (current === content || current.startsWith(`${content}\n`)) return;
+  projects.setDraftFor(slot, current ? `${content}\n${current}` : content);
+}
+
+function removeOptimisticTurn(optimisticId: number, conversationId: number) {
+  if (currentId.value !== conversationId) return;
+  messages.value = messages.value.filter((m) => m.id !== optimisticId);
+}
+
+/** 项目新会话：在线创建 scope=project 会话，创建成功后把临时槽状态迁到真实会话 ID。 */
+async function ensureProjectConversation(text: string, stillLive: () => boolean): Promise<number> {
+  const pid = projectId.value;
+  if (pid === null) throw new TurnRefusal("当前不在项目内，无法创建按轮会话");
+  const title = text.slice(0, 60);
+  const key =
+    pendingCreate && pendingCreate.projectId === pid && pendingCreate.title === title
+      ? pendingCreate.key
+      : newIdempotencyKey();
+  pendingCreate = { projectId: pid, title, key };
+  const created = await createProjectConversation(pid, { title, idempotencyKey: key });
+  pendingCreate = null;
+  if (!isProjectConversation(created)) {
+    throw new TurnRefusal("新建会话不是按轮模式，本轮未发送，草稿已保留");
+  }
+  if (!stillLive()) {
+    // 创建期间用户已切走：会话已在服务端建好，只同步到项目列表，不改当前视图与路由
+    projects?.noteSessionCreated(pid, created);
+    return created.id;
+  }
+  conversations.value = [created, ...conversations.value.filter((c) => c.id !== created.id)];
+  projects?.noteSessionCreated(pid, created);
+  projects?.adoptNewSessionPins(pid, created.id);
+  currentId.value = created.id;
+  await router.replace(convRoute(created.id));
+  return created.id;
+}
+
+/** 同一 POST 提交或对账；成功（含重放与掩码）后按 Turn 与消息 ID 对账，不重复追加。 */
+async function postTurn(ctx: TurnPending, snapshot: number, token: number): Promise<void> {
+  const res = await sendTurn(ctx.conversationId, ctx.projectId, {
+    client_request_id: ctx.clientRequestId,
+    content: ctx.content,
+    expected_revision: ctx.expectedRevision,
+    sources: ctx.sources,
+  });
+  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
+  const live =
+    token === viewToken &&
+    snapshot === sendToken &&
+    projectId.value === ctx.projectId &&
+    currentId.value === ctx.conversationId;
+  if (live) {
+    applyMessageResponse(ctx.conversationId, { user: res.user, assistant: res.assistant }, ctx.optimisticId);
+  } else {
+    // 迟到成功：只清理该会话槽的已提交选择，不写入当前视图
+    removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
+  }
+  projects?.clearSubmittedTurn(ctx.projectId, ctx.conversationId, ctx.sources);
+  // 成功后只清除本次已提交的正文：发送期间新输入的内容留在输入框与该槽里
+  if (live) {
+    draft.value = withoutCommitted(draft.value, ctx.content);
+    syncDraftToSlot(projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "");
+  } else if (projects) {
+    const slot = projects.slotKey(ctx.projectId, ctx.conversationId);
+    projects.setDraftFor(slot, withoutCommitted(projects.draftFor(slot), ctx.content));
+  }
+  if (live) {
+    notice.value = res.replayed ? "已按原请求号对账：同一轮回答，没有重复生成。" : "";
+    error.value = "";
+    await nextTick();
+    scrollToBottom();
+    void loadConversations();
+  }
+}
+
+async function openTurnRefresh(
+  code: string,
+  ctx: { projectId: number; conversationId: number | null; sources: TurnSourceInput[] },
+) {
+  const store = projects;
+  if (!store) return;
+  const live = () => projectId.value === ctx.projectId && currentId.value === ctx.conversationId;
+  const titles = new Map(
+    store.itemsFor(ctx.projectId, ctx.conversationId).map((item) => [contextKey(item), item.title]),
+  );
+  lastRefreshCode = code;
+  turnRefresh.value = {
+    code,
+    projectId: ctx.projectId,
+    conversationId: ctx.conversationId,
+    items: [],
+    busy: true,
+    error: "",
+  };
+  try {
+    const fresh = await store.refreshForTurn(
+      ctx.projectId,
+      ctx.sources.map((source) => ({
+        kind: source.kind,
+        source_id: source.source_id,
+        title: titles.get(`${source.kind}:${source.source_id}`) || "",
+      })),
+    );
+    const byKey = new Map(fresh.options.map((option) => [contextKey(option), option]));
+    const items: TurnRefreshItem[] = ctx.sources.map((source) => {
+      const key = `${source.kind}:${source.source_id}`;
+      const option = byKey.get(key);
+      const base = {
+        key,
+        kind: source.kind,
+        source_id: source.source_id,
+        title: titles.get(key) || source.source_id,
+        mode: source.mode,
+        oldVersion: source.version,
+      };
+      if (!option) {
+        return { ...base, state: "missing", newVersion: "", newTitle: "", choice: "remove" };
+      }
+      if (option.version === source.version) {
+        return { ...base, state: "unchanged", newVersion: option.version, newTitle: option.title, choice: "keep" };
+      }
+      // fixed 的文件/知识包可继续固定仍可读的原版本；default 与会话来源必须重新确认。
+      const keepAllowed = source.mode === "fixed" && source.kind !== "session";
+      return {
+        ...base,
+        state: "updated",
+        newVersion: option.version,
+        newTitle: option.title,
+        choice: keepAllowed ? "keep" : null,
+      };
+    });
+    if (!live()) return;
+    turnRefresh.value = { code, projectId: ctx.projectId, conversationId: ctx.conversationId, items, busy: false, error: "" };
+  } catch (err) {
+    if (!live()) return;
+    // 刷新失败：禁止发送，不回退全库检索；草稿与安全的选择保持不变。
+    turnRefresh.value = {
+      code,
+      projectId: ctx.projectId,
+      conversationId: ctx.conversationId,
+      items: [],
+      busy: false,
+      error: `资料刷新失败（${err instanceof Error ? err.message : "未知错误"}）。本轮未发送，草稿已保留；请稍后重试刷新。`,
+    };
+  }
+}
+
+function refreshChoiceOptions(item: TurnRefreshItem): { value: "keep" | "update" | "remove"; label: string }[] {
+  if (item.state === "missing") return [{ value: "remove", label: "已不可用，移除" }];
+  if (item.state === "unchanged") return [{ value: "keep", label: "保留" }, { value: "remove", label: "移除" }];
+  const options: { value: "keep" | "update" | "remove"; label: string }[] = [];
+  if (item.mode === "fixed" && item.kind !== "session") options.push({ value: "keep", label: "保留原版本" });
+  options.push({ value: "update", label: "改用新版本" }, { value: "remove", label: "移除" });
+  return options;
+}
+
+function refreshStateLabel(item: TurnRefreshItem): string {
+  if (item.state === "missing") return "已撤回、删除或不可访问";
+  if (item.state === "unchanged") return "未变化";
+  return "已有新版本";
+}
+
+async function retryTurnRefresh() {
+  const panel = turnRefresh.value;
+  const store = projects;
+  if (!panel || !store || panel.busy) return;
+  const sources = store.turnSources(panel.projectId, panel.conversationId);
+  await openTurnRefresh(panel.code, { projectId: panel.projectId, conversationId: panel.conversationId, sources });
+}
+
+async function confirmTurnRefresh(resend: boolean) {
+  const panel = turnRefresh.value;
+  const store = projects;
+  if (!panel || !store || panel.busy || !turnRefreshReady.value) return;
+  panel.busy = true;
+  panel.error = "";
+  try {
+    await store.applyTurnRefresh(panel.projectId, panel.conversationId, {
+      updates: panel.items
+        .filter((item) => item.choice === "update")
+        .map((item) => ({
+          key: item.key,
+          kind: item.kind,
+          source_id: item.source_id,
+          version: item.newVersion,
+          title: item.newTitle,
+        })),
+      removes: panel.items.filter((item) => item.choice === "remove").map((item) => item.key),
+    });
+    turnRefresh.value = null;
+    notice.value = resend ? "已按你的确认更新资料，正在重新发送。" : "已按你的确认更新资料，草稿已保留。";
+    if (resend) await send();
+  } catch (err) {
+    panel.busy = false;
+    panel.error = `确认失败（${err instanceof Error ? err.message : "未知错误"}），资料未改动。`;
+  }
+}
+
+async function handleTurnFailure(ctx: TurnPending, err: unknown): Promise<void> {
+  const code = err instanceof ApiError ? err.code : "";
+  const waiting = code === "MUTATION_IN_PROGRESS";
+  const live =
+    projectId.value === ctx.projectId &&
+    currentId.value === ctx.conversationId &&
+    !unmounted;
+  const slot = projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "";
+  if (waiting || isTurnResultUnknown(err)) {
+    // 结果未知：保留原请求与原请求号，优先用同一 POST 对账，不自动换键。
+    turnPendingBySlot.value = {
+      ...turnPendingBySlot.value,
+      [pendingKey(ctx.projectId, ctx.conversationId)]: { ...ctx, unknown: true },
+    };
+    if (!live) {
+      restoreDraftIntoSlot(slot, ctx.content, ctx.clientRequestId);
+      return;
+    }
+    removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
+    restoreTurnDraft(ctx.content, ctx.clientRequestId);
+    syncDraftToSlot(slot);
+    error.value = waiting
+      ? "同一请求仍在处理中，请按原请求号对账确认结果。"
+      : isNetworkError(err)
+        ? "网络中断或响应超时，本轮结果尚未确认。草稿已保留，请按原请求号对账。"
+        : "本轮结果尚未确认。草稿已保留，请按原请求号对账。";
+    return;
+  }
+  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
+  if (!live) {
+    // 迟到失败：只把正文退回该会话槽的草稿，不写入当前视图
+    restoreDraftIntoSlot(slot, ctx.content, ctx.clientRequestId);
+    return;
+  }
+  removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
+  restoreTurnDraft(ctx.content, ctx.clientRequestId);
+  syncDraftToSlot(slot);
+  error.value = turnFailureMessage(err);
+  if (code === "REVISION_CONFLICT" || code === "SOURCE_UNAVAILABLE") {
+    await openTurnRefresh(code, ctx);
+  }
+}
+
+async function retryUnknownTurn() {
+  const ctx = currentTurnPending.value;
+  if (!ctx || !ctx.unknown || sending.value) return;
+  if (ctx.projectId !== projectId.value || ctx.conversationId !== currentId.value) {
+    error.value = "请回到原会话再按原请求号对账。";
+    return;
+  }
+  if (offline.value) {
+    error.value = "当前已离线：按轮发送需要联网，原请求号已保留。";
+    return;
+  }
+  const snapshot = ++sendToken;
   const token = viewToken;
   sending.value = true;
+  turnSending.value = true;
+  error.value = "";
+  try {
+    await postTurn(ctx, snapshot, token);
+  } catch (err) {
+    await handleTurnFailure(ctx, err);
+  } finally {
+    if (snapshot === sendToken) {
+      sending.value = false;
+      turnSending.value = false;
+    }
+  }
+}
+
+/** 明确放弃结果未知的原请求：之后发起的是独立新轮次，使用新请求号。 */
+function abandonUnknownTurn() {
+  const ctx = currentTurnPending.value;
+  if (!ctx) return;
+  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
+  removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
+  restoreTurnDraft(ctx.content, ctx.clientRequestId);
+  syncDraftToSlot(projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "");
+  error.value = "";
+  notice.value = "已放弃上一轮；再次发送将使用新的请求号。";
+}
+
+async function sendPerTurn(text: string) {
+  const pid = projectId.value;
+  const store = projects;
+  if (pid === null || !store) return;
+  // per_turn 离线：拒绝，不进入 BM25、分体协议、旧五入口或离线写队列。
+  if (offline.value) {
+    error.value = "当前已离线：按轮发送需要联网。草稿与已选资料已保留。";
+    return;
+  }
+  const pending = currentTurnPending.value;
+  if (pending?.unknown) {
+    if (pending.projectId === pid && pending.conversationId === currentId.value && pending.content === text) {
+      await retryUnknownTurn();
+      return;
+    }
+    error.value = "上一轮结果尚未确认：请先「按原请求号对账」或「放弃本轮」，再提交新的问题。";
+    return;
+  }
+  if (turnRefreshPanel.value) {
+    error.value = "项目资料版本已变化，请先在上方确认处理方式后再发送。";
+    return;
+  }
+  if (store.refreshRequired) {
+    error.value = "项目资料版本已变化，请先确认刷新结果后再发送。";
+    await openTurnRefresh(lastRefreshCode, {
+      projectId: pid,
+      conversationId: currentId.value,
+      sources: store.turnSources(pid, currentId.value),
+    });
+    return;
+  }
+
+  const snapshot = ++sendToken;
+  const token = viewToken;
+  sending.value = true;
+  turnSending.value = true;
   error.value = "";
   notice.value = "";
+  const optimistic: Message = {
+    id: nextOptimisticId--,
+    role: "user",
+    content: text,
+    answer_status: null,
+    reason_code: "",
+    created_at: new Date().toISOString(),
+    citations: [],
+    feedback: null,
+  };
+  messages.value.push(optimistic);
+  newMessageIds.value = [optimistic.id];
+  draft.value = "";
+  syncDraftToSlot(store.slotKey(pid, currentId.value));
+  await nextTick();
+  scrollToBottom(true);
+
+  let ctx: TurnPending | null = null;
   try {
-    const created = await createProjectConversation(pid, {
-      scope: scope.value === "study" ? "campus" : scope.value,
-      title: text.slice(0, 60),
-    });
-    if (token !== viewToken) return "handled";
-    conversations.value = [created, ...conversations.value.filter((c) => c.id !== created.id)];
-    currentId.value = created.id;
-    projects?.adoptNewSessionPins(pid, created.id);
-    await router.replace(convRoute(created.id));
-    if (token !== viewToken) return "handled";
-    notice.value = "已创建项目会话。按轮发送将在下一阶段接入，这条消息尚未发送，草稿已保留。";
+    let convId = currentId.value;
+    const stillLive = () => token === viewToken && snapshot === sendToken;
+    if (convId === null) {
+      holdDraftSlot = true;
+      try {
+        convId = await ensureProjectConversation(text, stillLive);
+        await nextTick();
+      } finally {
+        holdDraftSlot = false;
+      }
+      if (stillLive()) syncDraftToSlot(store.slotKey(pid, convId));
+    }
+    if (!stillLive()) return;
+    // 等待项目默认写入完成，再校验 revision 与最终清单
+    await store.sourcesSettled();
+    const revision = await store.readyRevision(pid);
+    if (!stillLive()) return;
+    const sources = store.turnSources(pid, convId);
+    if (!sources.length) {
+      throw new TurnRefusal("本轮还没有可用资料：请先在输入框下方添加资料，或关闭「仅用所选资料」。草稿已保留。");
+    }
+    if (sources.length > 100) {
+      throw new TurnRefusal("本轮所选资料超过 100 项上限，请减少后再发送。草稿已保留。");
+    }
+    ctx = {
+      projectId: pid,
+      conversationId: convId,
+      content: text,
+      clientRequestId: newTurnRequestId(),
+      optimisticId: optimistic.id,
+      sources,
+      expectedRevision: revision,
+      unknown: false,
+    };
+    turnPendingBySlot.value = { ...turnPendingBySlot.value, [pendingKey(pid, convId)]: ctx };
+    await postTurn(ctx, snapshot, token);
   } catch (err) {
-    if (token !== viewToken) return "handled";
-    error.value = isNetworkError(err) ? "网络已断开，未发送草稿已保留" : (err as ApiError).message;
+    if (ctx) {
+      await handleTurnFailure(ctx, err);
+    } else if (snapshot === sendToken) {
+      // 发送前置失败（创建会话、revision、最终清单）：没有产生请求号
+      if (!(err instanceof ApiError) || !isNetworkError(err)) pendingCreate = null;
+      removeOptimisticTurn(optimistic.id, currentId.value ?? -1);
+      restoreTurnDraft(text);
+      syncDraftToSlot(store.slotKey(pid, currentId.value));
+      error.value = isNetworkError(err) ? "网络已断开，未发送，草稿已保留" : turnFailureMessage(err);
+    }
   } finally {
-    if (token === viewToken) sending.value = false;
+    if (snapshot === sendToken) {
+      sending.value = false;
+      turnSending.value = false;
+    }
   }
-  return "handled";
 }
 
 async function send() {
   const text = draft.value.trim();
   if (!text || sending.value) return;
   notice.value = "";
+
+  // 先确定模式，再决定离线路径（§7.3）
+  const mode = await resolveSendMode();
+  if (sending.value) return;
+  if (mode === "unknown") {
+    error.value = "无法确认会话模式，本轮未发送，草稿已保留。请稍后重试。";
+    return;
+  }
+  if (mode === "per_turn") {
+    await sendPerTurn(text);
+    return;
+  }
 
   if (offline.value) {
     if (isDesktop.value && scope.value !== "study") {
@@ -1080,8 +1666,6 @@ async function send() {
         : "当前已离线，请联网后再发送提问";
     return;
   }
-
-  if (isProjectMode.value && (await resolveProjectSend(text)) === "handled") return;
 
   // D7：personal 下明确提示不支持云端本机网关分体协议
   if (isDesktopLocalGatewayMode.value && scope.value === "personal") {
@@ -1465,13 +2049,22 @@ async function runAgent(text: string) {
   sending.value = true;
   error.value = "";
   draft.value = "";
+  // O-002：只有已验证的项目会话才显式带 project_id 并绑定会话；未绑定会话的旧 run 不带项目参数。
+  const boundProjectId =
+    projectId.value !== null && currentId.value !== null && currentConversation.value !== null
+      ? projectId.value
+      : null;
   try {
     const data = await api<{
       run: { id: number | null; reply: string; tools: string[]; rounds: number };
       action: AgentAction | null;
       clarify?: AgentClarify | null;
-    }>("/agent/runs", { method: "POST", body: { message: text } });
+    }>(withProjectQuery("/agent/runs", boundProjectId), {
+      method: "POST",
+      body: boundProjectId === null ? { message: text } : { message: text, conversation_id: currentId.value },
+    });
     agentRuns.value.push({
+      projectId: boundProjectId,
       message: text,
       reply: data.run.reply,
       tools: data.run.tools,
@@ -1512,13 +2105,21 @@ function askService(question: string) {
 
 let sourceTrigger: HTMLElement | null = null;
 
-async function openSource(citationId: number) {
+/** 引用编号可以是数字或 `s-{turn_id}-{citation_no}` 字符串；非法编号不打开面板。 */
+async function openSource(rawId: string | number) {
+  const citationId = normalizeCitationId(rawId);
+  if (!citationId) return;
   // 记住首次打开面板的触发控件：Esc/关闭时把焦点还回去（换源不覆盖）
-  if (sourceCitation.value == null && !panel && document.activeElement instanceof HTMLElement) {
+  if (sourceCitation.value === null && !panel && document.activeElement instanceof HTMLElement) {
     sourceTrigger = document.activeElement;
   }
   if (!panel) sourceCitation.value = citationId;
-  await router.replace({ query: { ...route.query, citation: String(citationId) } });
+  await router.replace({ query: { ...route.query, citation: citationId } });
+}
+
+function openCitation(message: Message, no: number) {
+  const citation = message.citations.find((item) => item.citation_no === no);
+  if (citation) void openSource(citation.citation_id);
 }
 
 async function closeSource() {
@@ -1544,7 +2145,7 @@ async function rate(message: Message, rating: "up" | "down") {
   }
   try {
     const res = await api<{ ok?: boolean; feedback?: { id: number; rating: string; status: string } }>(
-      `/messages/${message.id}/feedback`,
+      withProjectQuery(`/messages/${message.id}/feedback`, projectId.value),
       { method: "POST", body: { rating } },
     );
     message.feedback = {
@@ -1561,7 +2162,7 @@ async function rate(message: Message, rating: "up" | "down") {
 async function submitDownFeedback(message: Message) {
   try {
     const res = await api<{ ok?: boolean; feedback?: { id: number; rating: string; status: string } }>(
-      `/messages/${message.id}/feedback`,
+      withProjectQuery(`/messages/${message.id}/feedback`, projectId.value),
       {
         method: "POST",
         body: { rating: "down", issue_type: feedbackType.value, comment: feedbackComment.value },
@@ -1612,6 +2213,14 @@ function onClarifyChoose(run: AgentRunView, candidate: AgentClarifyCandidate) {
   void runAgent(`${run.message} ${candidate.title}`);
 }
 
+/** 同项目内切换会话：作废在途的逐轮请求（迟到响应只按槽记录），不阻塞新会话。 */
+function invalidateTurnInFlight() {
+  if (!turnSending.value) return;
+  sendToken += 1;
+  sending.value = false;
+  turnSending.value = false;
+}
+
 function resetForProjectSwitch() {
   viewToken += 1;
   sendToken += 1;
@@ -1636,6 +2245,7 @@ function resetForProjectSwitch() {
   listError.value = "";
   sourceCitation.value = null;
   loading.value = false;
+  turnSending.value = false;
 }
 
 watch(
@@ -1651,14 +2261,49 @@ watch(
     if (id) {
       if (id !== currentId.value) {
         resetCompareState();
+        invalidateTurnInFlight();
         currentId.value = id;
         await loadMessages(id);
       }
     } else if (!projectChanged) {
       resetCompareState();
+      invalidateTurnInFlight();
+      // 离开会话回到「新会话」：换新的唯一临时槽，不复用上一个新会话的选择
+      if (prev?.[1] && projects && projectId.value !== null) projects.beginNewConversation(projectId.value);
       currentId.value = null;
       messages.value = [];
     }
+  },
+);
+
+/* 草稿按槽保存：项目 / 会话 / 工作区 / 代次变化时，旧槽存当前输入，新槽取回自己的草稿 */
+let boundSlot = "";
+/** 发送期间创建会话时只换绑槽位，不回填草稿：发送期间新输入的内容必须保留。 */
+let holdDraftSlot = false;
+watch(
+  () =>
+    [
+      projectId.value,
+      currentId.value,
+      auth.value?.workspaceId,
+      auth.value?.generation,
+      projects?.slotEpoch,
+    ] as const,
+  () => {
+    if (!projects || projectId.value === null) {
+      if (boundSlot) projects?.setDraftFor(boundSlot, draft.value);
+      boundSlot = "";
+      return;
+    }
+    const next = projects.slotKey(projectId.value, currentId.value);
+    if (next === boundSlot) return;
+    if (holdDraftSlot) {
+      boundSlot = next;
+      return;
+    }
+    if (boundSlot) projects.setDraftFor(boundSlot, draft.value);
+    boundSlot = next;
+    draft.value = projects.draftFor(next);
   },
 );
 
@@ -1666,6 +2311,10 @@ watch(
   () => [auth.value?.workspaceId, auth.value?.generation, auth.value?.profileGen],
   () => {
     resetCompareState();
+    // 工作区或代次变化：逐轮在途、待对账与刷新面板全部作废
+    turnPendingBySlot.value = {};
+    turnRefresh.value = null;
+    turnSending.value = false;
   },
 );
 
@@ -1673,7 +2322,7 @@ watch(
   () => route.query.citation,
   (value) => {
     if (panel) return;
-    sourceCitation.value = value ? Number(value) : null;
+    sourceCitation.value = normalizeCitationId(firstQueryValue(value)) || null;
   },
 );
 
@@ -1712,6 +2361,9 @@ onMounted(async () => {
     return;
   }
   await Promise.all([loadConversations(), loadDesktopLlmSettings()]);
+  if (projects && projectId.value !== null && projects.dataProjectId !== projectId.value) {
+    await projects.loadProjectData(projectId.value);
+  }
   if (route.params.id) {
     const id = Number(route.params.id);
     currentId.value = id;
@@ -1724,7 +2376,9 @@ onMounted(async () => {
   ) {
     scope.value = route.query.scope as Scope;
   }
-  if (!panel && route.query.citation) sourceCitation.value = Number(route.query.citation);
+  if (!panel && route.query.citation) {
+    sourceCitation.value = normalizeCitationId(firstQueryValue(route.query.citation)) || null;
+  }
   // 问 AI 交接：/assistant?q=… 预填输入框，由学生确认发送
   const handoff = route.query.q;
   if (typeof handoff === "string" && handoff.trim()) {
@@ -1788,7 +2442,10 @@ onMounted(async () => {
         </header>
 
         <div v-if="offline" class="assistant-offline-banner" role="alert" data-testid="assistant-offline-banner">
-          <span v-if="isDesktop">
+          <span v-if="isProjectMode">
+            当前已离线：项目按轮发送需要联网，不会进入本地检索或离线队列；草稿与已选资料已保留。
+          </span>
+          <span v-else-if="isDesktop">
             离线模式：已启用本地 BM25 与仅内存本机模型临时回答（不入同步队列、无云端检索票据）；学习操作需联网。
           </span>
           <span v-else>
@@ -1834,6 +2491,7 @@ onMounted(async () => {
                 v-if="run.action || run.clarify"
                 :action="run.action"
                 :clarify="run.clarify"
+                :project-id="run.projectId"
                 @resolved="onAgentResolved(run, $event)"
                 @cancel="onAgentCancelled(run, $event)"
                 @choose="onClarifyChoose(run, $event)"
@@ -1942,7 +2600,7 @@ onMounted(async () => {
                           class="cite"
                           type="button"
                           :aria-label="`查看引用 ${part.no}`"
-                          @click="openSource(message.citations.find((c) => c.citation_no === part.no)?.citation_id || 0)"
+                          @click="openCitation(message, part.no)"
                         >
                           {{ part.no }}
                         </button>
@@ -1958,7 +2616,7 @@ onMounted(async () => {
                             class="cite"
                             type="button"
                             :aria-label="`查看引用 ${part.no}`"
-                            @click="openSource(message.citations.find((c) => c.citation_no === part.no)?.citation_id || 0)"
+                            @click="openCitation(message, part.no)"
                           >
                             {{ part.no }}
                           </button>
@@ -1971,13 +2629,13 @@ onMounted(async () => {
 
                 <div v-if="message.citations.length" class="citation-row">
                   <span class="caption">来源</span>
-                  <template v-for="citation in message.citations" :key="citation.citation_id">
+                  <template v-for="citation in message.citations" :key="String(citation.citation_id)">
                     <span
                       v-if="citation.accessible === false"
                       class="citation-chip citation-chip--blocked"
                       data-testid="citation-blocked-chip"
                     >
-                      [{{ citation.citation_no }}] {{ citation.title }} · v{{ citation.version_no }}
+                      [{{ citation.citation_no }}] {{ citation.title }}{{ citeVersionLabel(citation) }}
                       <span class="citation-chip__invalid" data-testid="citation-invalid-badge">失效</span>
                     </span>
                     <button
@@ -2149,6 +2807,134 @@ onMounted(async () => {
               </div>
             </div>
 
+            <div
+              v-if="turnUnknown"
+              class="assistant-offline-banner"
+              role="alert"
+              data-testid="turn-unknown-banner"
+            >
+              <span>本轮结果尚未确认。重试会沿用原请求号与原内容对账，不会重复生成。</span>
+              <div class="row">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  data-testid="turn-retry-btn"
+                  :disabled="sending || offline"
+                  @click="retryUnknownTurn"
+                >
+                  按原请求号对账
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-quiet btn-xs"
+                  data-testid="turn-abandon-btn"
+                  :disabled="sending"
+                  @click="abandonUnknownTurn"
+                >
+                  放弃本轮
+                </button>
+              </div>
+            </div>
+
+            <section
+              v-if="turnRefreshPanel"
+              class="compare-panel"
+              aria-label="确认资料版本"
+              data-testid="turn-refresh-panel"
+            >
+              <header class="compare-panel__head">
+                <div>
+                  <span class="role-label">资料版本已变化</span>
+                  <p class="caption compare-panel__question">
+                    {{
+                      turnRefreshPanel.code === "SOURCE_UNAVAILABLE"
+                        ? "所选资料的版本已变化。请逐项确认如何处理；未确认前不会发送。"
+                        : "项目资料已被其他窗口修改。请逐项确认如何处理；未确认前不会发送。"
+                    }}
+                  </p>
+                </div>
+              </header>
+
+              <p v-if="turnRefreshPanel.busy" class="caption" data-testid="turn-refresh-loading">
+                正在重新读取项目资料与当前候选…
+              </p>
+
+              <p
+                v-else-if="turnRefreshPanel.error"
+                class="compare-alert"
+                role="alert"
+                data-testid="turn-refresh-error"
+              >
+                {{ turnRefreshPanel.error }}
+              </p>
+
+              <ul v-else class="turn-refresh-list">
+                <li
+                  v-for="item in turnRefreshPanel.items"
+                  :key="item.key"
+                  class="turn-refresh-item"
+                  :data-state="item.state"
+                  :data-testid="`turn-refresh-item-${item.key}`"
+                >
+                  <div class="turn-refresh-main">
+                    <b>{{ item.title }}</b>
+                    <small>
+                      {{ refreshStateLabel(item) }} · {{ item.mode === "fixed" ? "固定" : "默认" }} ·
+                      {{
+                        item.state === "updated"
+                          ? `v${item.oldVersion} → v${item.newVersion}`
+                          : `v${item.oldVersion}`
+                      }}
+                    </small>
+                  </div>
+                  <div class="turn-refresh-choices" role="radiogroup" :aria-label="`${item.title} 的处理方式`">
+                    <button
+                      v-for="option in refreshChoiceOptions(item)"
+                      :key="option.value"
+                      type="button"
+                      role="radio"
+                      class="fo-ctx__seg"
+                      :aria-checked="item.choice === option.value"
+                      :data-testid="`turn-refresh-choice-${item.key}-${option.value}`"
+                      @click="item.choice = option.value"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                </li>
+              </ul>
+
+              <div v-if="!turnRefreshPanel.busy" class="row">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-xs"
+                  data-testid="turn-refresh-confirm"
+                  :disabled="!turnRefreshReady || sending"
+                  @click="confirmTurnRefresh(false)"
+                >
+                  确认并保留草稿
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-xs"
+                  data-testid="turn-refresh-confirm-send"
+                  :disabled="!turnRefreshReady || sending || offline"
+                  @click="confirmTurnRefresh(true)"
+                >
+                  确认并重新发送
+                </button>
+                <button
+                  v-if="turnRefreshPanel.error"
+                  type="button"
+                  class="btn btn-quiet btn-xs"
+                  data-testid="turn-refresh-retry"
+                  @click="retryTurnRefresh"
+                >
+                  重试刷新
+                </button>
+              </div>
+            </section>
+
             <section
               v-if="compareState"
               class="compare-panel"
@@ -2275,7 +3061,7 @@ onMounted(async () => {
                     <ul v-else class="compare-cite-list">
                       <li
                         v-for="cite in entry.msg.citations"
-                        :key="cite.citation_id"
+                        :key="String(cite.citation_id)"
                         class="compare-cite-item"
                         :class="{ 'is-invalid': isCitationInvalid(cite) }"
                         :data-testid="
@@ -2285,15 +3071,15 @@ onMounted(async () => {
                         "
                       >
                         <div class="compare-cite-title">
-                          <span>[{{ cite.citation_no }}] {{ cite.title }} · v{{ cite.version_no }}</span>
+                          <span>[{{ cite.citation_no }}] {{ cite.title }}{{ citeVersionLabel(cite) }}</span>
                           <span v-if="isCitationInvalid(cite)" class="citation-chip__invalid">
                             {{ citationInvalidSummary(cite) }}
                           </span>
                         </div>
                         <p class="caption compare-cite-meta">
-                          <span>{{ cite.publisher || "未知发布单位" }}</span>
-                          <span v-if="cite.published_at"> · 发布 {{ cite.published_at }}</span>
-                          <span v-if="cite.effective_at"> · 生效 {{ cite.effective_at }}</span>
+                          <span>{{ citePublisher(cite) }}</span>
+                          <span v-if="citePublishedAt(cite)"> · 发布 {{ citePublishedAt(cite) }}</span>
+                          <span v-if="citeEffectiveAt(cite)"> · 生效 {{ citeEffectiveAt(cite) }}</span>
                           <span v-if="!isCitationInvalid(cite) && cite.locator_text"> · {{ cite.locator_text }}</span>
                         </p>
                         <button
@@ -2318,6 +3104,7 @@ onMounted(async () => {
               <button
                 v-if="
                   sending &&
+                  !turnSending &&
                   (activeGatewayRequestId !== null ||
                     ((scope as Scope) !== 'study' && pendingRequestId && pendingConversationId !== null))
                 "
@@ -2371,7 +3158,12 @@ onMounted(async () => {
       </section>
 
       <Transition name="m-drawer">
-        <SourceDrawer v-if="sourceCitation" :citation-id="sourceCitation" @close="closeSource" />
+        <SourceDrawer
+          v-if="sourceCitation !== null"
+          :citation-id="sourceCitation"
+          :project-id="projectId"
+          @close="closeSource"
+        />
       </Transition>
 
       <el-dialog
@@ -3008,6 +3800,54 @@ onMounted(async () => {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent);
   font-size: 13px;
   color: var(--ink-2);
+}
+
+.turn-refresh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-refresh-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--well-line);
+}
+
+.turn-refresh-item[data-state="missing"] {
+  color: var(--ink-3);
+}
+
+.turn-refresh-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.turn-refresh-main b {
+  font-weight: 600;
+}
+
+.turn-refresh-main small {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.turn-refresh-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .compare-grid {

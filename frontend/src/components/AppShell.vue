@@ -29,6 +29,7 @@ import { getAuthSessionGen } from "../offline/network";
 import { useMotionPreference } from "../composables/useMotionPreference";
 import FocusBar from "./FocusBar.vue";
 import SourceDrawer from "./SourceDrawer.vue";
+import { firstQueryValue, normalizeCitationId } from "../api/citations";
 import { FOLIO_PANEL_KEY, type PanelTab } from "./panel";
 import CommandPalette from "./CommandPalette.vue";
 import NotificationBell from "./NotificationBell.vue";
@@ -292,12 +293,14 @@ const panelOpen = ref(false);
 const panelTab = ref<PanelTab>("materials");
 const panelProjectId = computed(() => routeProjectId.value ?? projects.dataProjectId);
 const panelItems = computed(() => projects.itemsFor(panelProjectId.value, routeConversationId.value));
-/** 引用深链（?citation=）存在时，面板强制打开在「来源」页签。 */
-const panelCitation = computed(() => {
-  const raw = route.query.citation;
-  const id = Number(Array.isArray(raw) ? raw[0] : raw);
-  return Number.isInteger(id) && id > 0 ? id : null;
-});
+/**
+ * 引用深链（?citation=）存在时，面板强制打开在「来源」页签。
+ * 编号保持字符串：文档引用是正整数，会话引用是 `s-{turn_id}-{citation_no}`，不得统一 Number()。
+ */
+const panelCitation = computed(() => normalizeCitationId(firstQueryValue(route.query.citation)) || null);
+const panelFinalItems = computed(() =>
+  panelProjectId.value === null ? [] : projects.finalItems(panelProjectId.value, routeConversationId.value),
+);
 const panelVisible = computed(
   () => (panelOpen.value || panelCitation.value !== null) && isConversationRoute.value && !isImmersive.value,
 );
@@ -1048,7 +1051,7 @@ onMounted(async () => {
           >
             <template v-if="activePanelTab === 'materials'">
               <p class="fo-panel__hint">
-                本轮、会话固定与项目默认的资料分开列出；逐轮发送将在后续阶段接入。
+                本轮、会话固定与项目默认的资料分开列出；发送时只提交这里的最终清单。
               </p>
               <template v-if="panelProjectId === null">
                 <p class="fo-panel__empty">打开一个项目后，这里显示它已选的资料。</p>
@@ -1073,10 +1076,11 @@ onMounted(async () => {
                   </button>
                 </div>
                 <p class="fo-panel__hint">
-                  {{ projects.onlySelected(panelProjectId) ? "已开启「仅用所选资料」" : "未开启「仅用所选资料」" }}
+                  {{ projects.onlySelected(panelProjectId, routeConversationId) ? "已开启「仅用所选资料」" : "未开启「仅用所选资料」" }}
                   · {{ panelItems.filter((i) => i.state === "turn").length }} 本轮 /
                   {{ panelItems.filter((i) => i.state === "session").length }} 会话固定 /
                   {{ panelItems.filter((i) => i.state === "project").length }} 项目默认
+                  · 本轮将提交 {{ panelFinalItems.length }} 项
                 </p>
               </div>
             </template>
@@ -1084,6 +1088,7 @@ onMounted(async () => {
               <SourceDrawer
                 v-if="panelCitation !== null"
                 :citation-id="panelCitation"
+                :project-id="routeProjectId"
                 @close="clearCitation"
               />
               <p v-else class="fo-panel__placeholder">{{ panelPlaceholder }}</p>

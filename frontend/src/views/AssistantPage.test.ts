@@ -48,7 +48,7 @@ describe("AssistantPage", () => {
 });
 
 import { afterEach } from "vitest";
-import type { Conversation, Message, SourceRef } from "../api/types";
+import type { LegacyConversation, Message, SourceRef } from "../api/types";
 import { ApiError } from "../api/client";
 
 function createDeferred<T>() {
@@ -95,7 +95,7 @@ function makeMessage(overrides: Partial<Message> = {}): Message {
   };
 }
 
-function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
+function makeConversation(overrides: Partial<LegacyConversation> = {}): LegacyConversation {
   return {
     id: 10,
     scope: "campus",
