@@ -18,7 +18,7 @@
 | D-012 | 2026-12-26 | 英文 scope 必须经 `SCOPE_LABELS` 映射为中文，无豁免。未知键显示「其他」 | 避免候选归属泄露内部键 | P1 已修复，项目名见 O-008 | `frontend/src/api/projects.ts`、`frontend/src/components/ContextPicker.vue` |
 | D-013 | 2026-12-23 | UTC 跨日断言用独立 PR #5 修复，仅改测试和 mock | 统一上海业务日，保留原断言 | 已合并 | `frontend/src/offline/__tests__/mockSyncServer.ts`、`frontend/src/views/TodayPage.test.ts` |
 | D-014 | 2026-12-24 | 所有者授权将仓库改为 public，随后重跑 Actions | 私有仓库计费拦截导致任务未启动 | 已执行，重跑已启动 | `.github/workflows/ci.yml`、GitHub 仓库设置 |
-| D-015 | 2026-12-30 | 采用 Bravo 定稿的 `docs/folio/` 逐阶段交接流程 | 让下一阶段能按 SHA 复核证据和遗留 | 待文档 PR 复核 | `docs/folio/STATE.md`、`docs/folio/STAGES/_TEMPLATE.md` |
+| D-015 | 2026-12-30 | 采用 Bravo 定稿的 `docs/folio/` 逐阶段交接流程 | 让下一阶段能按 SHA 复核证据和遗留 | 已签收（PR #7） | `docs/folio/STATE.md`、`docs/folio/STAGES/_TEMPLATE.md` |
 | D-016 | 2026-12-30 | 冻结要求为 `per_turn` 会话 `scope="project"`。现行 API 以 `project_id` 和 `context_mode` 表示归属，`scope="project"` 仅用于候选 | 防止按目标形状调用现行 API 时触发 422 | 差异待确认，见 O-012 | `backend/app/conversations/service.py`、`backend/tests/test_projects.py`、`frontend/src/api/projects.ts` |
 
 [PR #5](https://github.com/yujie050210-sys/campus-platform/pull/5) · [PR #4](https://github.com/yujie050210-sys/campus-platform/pull/4) · [PR #6](https://github.com/yujie050210-sys/campus-platform/pull/6) · [计费拦截记录](https://github.com/yujie050210-sys/campus-platform/actions/runs/51436694626/attempts/1)

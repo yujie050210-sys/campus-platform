@@ -9,7 +9,7 @@
 | `legacy` | 省略项目和模式，归入当前所有者的默认项目 | 旧列表 `GET /conversations` 仅返回未删除的 legacy 会话。旧详情可直接读取 |
 | `per_turn` | 显式指定已有项目和模式 | 详情与消息读取须带 `?project_id={p}`，缺失或错配返回 404 |
 
-**冻结口径差异。** 交接要求 `per_turn` 会话 `scope="project"`。在 `e530bba`，`create_conversation` 只接受 `campus`、`personal`、`study`，缺省为 `campus`。提交 `scope="project"` 会被拒绝为 422。`project` 是会话来源候选的归属值。下一阶段需先确认 [O-012](../OPEN.md#遗留清单)，再统一两端契约。
+**冻结口径差异。** 冻结要求 `per_turn` 会话 `scope="project"`。在 `e530bba`，`create_conversation` 只接受 `campus`、`personal`、`study`，缺省为 `campus`。提交 `scope="project"` 会被拒绝为 422。`project` 是会话来源候选的归属值。下一阶段需先确认 [O-012](../OPEN.md#遗留清单)，再统一两端契约。
 
 按项目列举时 `GET /conversations?project_id={p}` 返回该项目下两种模式，按最后消息时间倒序。前端把旧会话放入历史分组。明确指定错误项目时，即使所有者相同，详情、改名、删除、消息读取和旧发送入口也返回 404。列表只展示查询项目的会话。
 
