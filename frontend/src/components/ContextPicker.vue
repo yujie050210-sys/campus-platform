@@ -3,10 +3,11 @@
  * F02-02 @ 选择器（本轮最小）：
  * - 读 GET /projects/{p}/context-options（kinds: file / pack / session，支持 q / cursor / limit）
  * - 标签显示 类型 + 归属 + 预览 + 可移除；三态 本轮 / 会话固定 / 项目默认
- * - 「仅用所选资料」开关
+ * - 「仅用所选资料」开关（按项目 + 会话槽保存）
+ * - 始终展示本轮最终清单：开启「仅用所选资料」时，项目默认项须由用户显式加入本轮
  * - 接口失败或离线：降级为可读提示，已选标签仍可查看与移除，不崩
  *
- * 逐轮发送在后续阶段接入；这里只负责选择与展示。
+ * 候选加载绑定项目、会话、工作区与代次：任一变化即取消在途请求并丢弃迟到响应。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { AtSign, Check, FileText, Loader2, MessageSquare, Package, Plus, X } from "lucide-vue-next";
@@ -24,6 +25,7 @@ import {
   useProjects,
   type ContextItem,
   type ContextState,
+  type VersionConflict,
 } from "../stores/projects";
 
 const props = defineProps<{ projectId: number; conversationId: number | null }>();
@@ -50,9 +52,21 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let controller: AbortController | null = null;
 
 const items = computed<ContextItem[]>(() => store.itemsFor(props.projectId, props.conversationId));
-const onlySelected = computed(() => store.onlySelected(props.projectId));
+const onlySelected = computed(() => store.onlySelected(props.projectId, props.conversationId));
 const selectedKeys = computed(() => new Set(items.value.map(contextKey)));
 const stateOf = (key: string): ContextState | null => store.stateOf(props.projectId, props.conversationId, key);
+/** 本轮最终清单：提交给 /turns 的就是这些。 */
+const finalItems = computed(() => store.finalItems(props.projectId, props.conversationId));
+const finalKeys = computed(() => new Set(finalItems.value.map(contextKey)));
+const isDefaultIncluded = (key: string): boolean =>
+  store.isDefaultIncluded(props.projectId, props.conversationId, key);
+/** 同一来源多个版本并存、尚未明确选择：必须由用户选定后才能发送（§3.1）。 */
+const conflicts = computed<VersionConflict[]>(() =>
+  store.versionConflicts(props.projectId, props.conversationId),
+);
+function pickVersion(conflict: VersionConflict, version: string) {
+  store.setVersionPick(props.projectId, props.conversationId, conflict.key, version);
+}
 
 function kindLabel(kind: ProjectSourceKind): string {
   return KIND_LABELS[kind];
@@ -69,24 +83,45 @@ function nextState(state: ContextState): ContextState {
 
 async function load(append = false) {
   const mySeq = ++seq;
+  const projectId = props.projectId;
+  const stamp = store.workspaceStamp();
   controller?.abort();
   controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   loading.value = true;
   if (!append) degraded.value = "";
-  const res = await listContextOptions(props.projectId, {
+  const res = await listContextOptions(projectId, {
     q: query.value,
     kinds: kindFilter.value === "all" ? PROJECT_SOURCE_KINDS : [kindFilter.value],
     cursor: append ? nextCursor.value : null,
     limit: 20,
     signal: controller?.signal,
   });
-  if (mySeq !== seq) return;
+  // 迟到响应：项目或工作区代次已变，丢弃，不回填当前列表
+  if (mySeq !== seq || projectId !== props.projectId || stamp !== store.workspaceStamp()) return;
   loading.value = false;
   loaded.value = true;
   options.value = append ? [...options.value, ...res.items] : res.items;
   nextCursor.value = res.nextCursor;
   degraded.value = res.degraded ? res.message || "资料候选暂不可用" : "";
   activeIndex.value = 0;
+}
+
+/** 项目、会话、工作区或代次变化：作废在途候选加载并清空旧列表。 */
+function invalidate() {
+  seq += 1;
+  controller?.abort();
+  controller = null;
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  loading.value = false;
+  options.value = [];
+  nextCursor.value = null;
+  loaded.value = false;
+  degraded.value = "";
+  activeIndex.value = 0;
+  if (open.value) void load(false);
 }
 
 function scheduleLoad() {
@@ -123,7 +158,12 @@ async function remove(item: ContextItem) {
 }
 
 function setOnlySelected(value: boolean) {
-  store.setOnlySelected(props.projectId, value);
+  store.setOnlySelected(props.projectId, value, props.conversationId);
+}
+
+/** 开启「仅用所选资料」时，把项目默认项显式加入或移出本轮。 */
+function toggleDefaultIncluded(item: ContextItem) {
+  store.setDefaultIncluded(props.projectId, props.conversationId, contextKey(item), !isDefaultIncluded(contextKey(item)));
 }
 
 function move(step: number) {
@@ -151,15 +191,8 @@ function onPopoverKeydown(event: KeyboardEvent) {
 watch(query, scheduleLoad);
 watch(kindFilter, () => void load(false));
 watch(
-  () => props.projectId,
-  () => {
-    seq += 1;
-    options.value = [];
-    nextCursor.value = null;
-    loaded.value = false;
-    degraded.value = "";
-    if (open.value) void load(false);
-  },
+  () => [props.projectId, props.conversationId, store.workspaceStamp()] as const,
+  invalidate,
 );
 
 onBeforeUnmount(() => {
@@ -173,7 +206,13 @@ defineExpose({ openPicker, closePicker });
 <template>
   <div class="fo-ctx">
     <div v-if="items.length || open" class="fo-ctx__chips" data-testid="context-chips">
-      <span v-for="item in items" :key="contextKey(item)" class="fo-ctx__chip" :data-kind="item.kind">
+      <span
+        v-for="item in items"
+        :key="contextKey(item)"
+        class="fo-ctx__chip"
+        :class="{ 'is-not-final': !finalKeys.has(contextKey(item)) }"
+        :data-kind="item.kind"
+      >
         <component :is="KIND_ICONS[item.kind]" :size="13" aria-hidden="true" />
         <span class="fo-ctx__chip-text">
           <b>{{ item.title }}</b>
@@ -190,10 +229,38 @@ defineExpose({ openPicker, closePicker });
         >
           {{ CONTEXT_STATE_LABELS[item.state] }}
         </button>
+        <button
+          v-if="onlySelected && item.state === 'project'"
+          type="button"
+          class="fo-ctx__include"
+          :aria-pressed="isDefaultIncluded(contextKey(item))"
+          :aria-label="`${item.title}：${isDefaultIncluded(contextKey(item)) ? '已加入本轮，点击移出' : '未加入本轮，点击加入'}`"
+          :data-testid="`context-include-${contextKey(item)}`"
+          @click="toggleDefaultIncluded(item)"
+        >
+          {{ isDefaultIncluded(contextKey(item)) ? "已加入本轮" : "加入本轮" }}
+        </button>
         <button type="button" class="fo-ctx__remove" :aria-label="`移除 ${item.title}`" @click="remove(item)">
           <X :size="12" />
         </button>
       </span>
+    </div>
+
+    <div v-if="conflicts.length" class="fo-ctx__conflicts" role="alert" data-testid="context-version-conflicts">
+      <p class="fo-ctx__note">同一资料选中了多个版本，请明确选择本轮要用的版本；未选择前不会发送。</p>
+      <div v-for="conflict in conflicts" :key="conflict.key" class="fo-ctx__conflict">
+        <b>{{ conflict.title }}</b>
+        <button
+          v-for="candidate in conflict.candidates"
+          :key="candidate.version"
+          type="button"
+          class="fo-ctx__include"
+          :data-testid="`context-version-${conflict.key}-${candidate.version}`"
+          @click="pickVersion(conflict, candidate.version)"
+        >
+          v{{ candidate.version }} · {{ CONTEXT_STATE_LABELS[candidate.state] }}
+        </button>
+      </div>
     </div>
 
     <div class="fo-ctx__bar">
@@ -221,6 +288,7 @@ defineExpose({ openPicker, closePicker });
         <span class="fo-ctx__switch" aria-hidden="true"><i /></span>
         仅用所选资料
       </button>
+      <span class="fo-ctx__final" data-testid="context-final-count">本轮将使用 {{ finalItems.length }} 项</span>
       <span v-if="store.sourcesError" class="fo-ctx__warn" role="status">{{ store.sourcesError }}</span>
     </div>
 
@@ -348,6 +416,11 @@ defineExpose({ openPicker, closePicker });
   background: var(--fo-soft, #f5f6f8);
   color: var(--fo-txt, #363940);
   font-size: 12.5px;
+}
+
+/* 已选但不在本轮最终清单里（仅用所选开启时的项目默认项）：弱化显示，不静默提交 */
+.fo-ctx__chip.is-not-final {
+  opacity: 0.62;
 }
 
 .fo-ctx__chip-text {
@@ -488,6 +561,60 @@ defineExpose({ openPicker, closePicker });
 
 .fo-ctx__only[aria-checked="true"] .fo-ctx__switch i {
   transform: translateX(10px);
+}
+
+.fo-ctx__final {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--fo-muted, #696e76);
+  white-space: nowrap;
+}
+
+.fo-ctx__include {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px dashed var(--fo-border-focus, #afb7c4);
+  border-radius: 999px;
+  background: var(--fo-base, #fff);
+  color: var(--fo-txt, #363940);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fo-ctx__include[aria-pressed="true"] {
+  border-style: solid;
+  background: var(--fo-soft, #f5f6f8);
+  color: var(--fo-ink, #1d2024);
+  font-weight: 600;
+}
+
+.fo-ctx__conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--fo-border-focus, #afb7c4);
+  border-radius: 11px;
+  background: var(--fo-soft, #f5f6f8);
+}
+
+.fo-ctx__conflicts .fo-ctx__note {
+  padding: 0;
+}
+
+.fo-ctx__conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.fo-ctx__conflict b {
+  font-weight: 500;
 }
 
 .fo-ctx__warn {

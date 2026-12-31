@@ -10,7 +10,7 @@ vi.mock("../api/client", () => {
 });
 
 import { api } from "../api/client";
-import type { SourceDetail, SourceRef } from "../api/types";
+import type { DocumentSourceDetail, SourceRef } from "../api/types";
 import SourceDrawer from "./SourceDrawer.vue";
 
 const mockedApi = vi.mocked(api);
@@ -42,7 +42,7 @@ function makeSourceRef(overrides: Partial<SourceRef> = {}): SourceRef {
   };
 }
 
-function makeSourceDetail(overrides: Partial<SourceDetail> = {}): SourceDetail {
+function makeSourceDetail(overrides: Partial<DocumentSourceDetail> = {}): DocumentSourceDetail {
   return {
     citation_id: 1,
     citation_no: 1,
@@ -180,5 +180,113 @@ describe("SourceDrawer", () => {
 
     expect(wrapper.find(".quote-block").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("不应暴露的私人正文");
+  });
+
+  /* ---------------- F02-03 §3.6 字符串引用与会话引用详情 ---------------- */
+
+  it("f1: passes a numeric citation ID as a string path and adds project_id only when given", async () => {
+    mockedApi.mockResolvedValueOnce(makeSourceDetail());
+    track(mount(SourceDrawer, { props: { citationId: 91 } }));
+    await flushPromises();
+    expect(mockedApi).toHaveBeenLastCalledWith("/sources/91");
+
+    mockedApi.mockResolvedValueOnce(makeSourceDetail());
+    const w2 = track(mount(SourceDrawer, { props: { citationId: "91", projectId: 12 } }));
+    await flushPromises();
+    expect(mockedApi).toHaveBeenLastCalledWith("/sources/91?project_id=12");
+    expect(w2.find(".source-title").text()).toBe("奖学金管理办法");
+  });
+
+  it("f2: renders a readable session citation with only the safe excerpt and no PDF reader button", async () => {
+    mockedApi.mockResolvedValueOnce({
+      kind: "session",
+      citation_id: "s-501-2",
+      citation_no: 2,
+      scope: "project",
+      title: "会话资料",
+      source_conversation_id: 31,
+      source_message_id: 706,
+      role: "user",
+      quote: "我记录的申请时间是本周五。",
+      locator_text: "会话消息",
+      accessible: true,
+      masked: false,
+    });
+    const wrapper = track(mount(SourceDrawer, { props: { citationId: "s-501-2", projectId: 12 } }));
+    await flushPromises();
+
+    expect(mockedApi).toHaveBeenLastCalledWith("/sources/s-501-2?project_id=12");
+    expect(wrapper.find('[data-testid="source-session-title"]').text()).toBe("会话资料");
+    expect(wrapper.find('[data-testid="source-session-quote"]').text()).toContain("我记录的申请时间是本周五。");
+    expect(wrapper.text()).toContain("会话消息");
+    expect(wrapper.find('[data-testid="source-open-reader-btn"]').exists()).toBe(false);
+    expect(wrapper.findAll(".alert")).toHaveLength(0);
+  });
+
+  it("f3: renders the safe mask for an unavailable session citation without leaking identity", async () => {
+    mockedApi.mockResolvedValueOnce({
+      kind: "session",
+      citation_id: "s-501-2",
+      citation_no: 2,
+      accessible: false,
+      masked: true,
+      reason: "SOURCE_UNAVAILABLE",
+      quote: "",
+    });
+    const wrapper = track(mount(SourceDrawer, { props: { citationId: "s-501-2", projectId: 12 } }));
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="source-session-masked"]').text()).toContain("会话资料已不可用");
+    expect(wrapper.find('[data-testid="source-session-quote"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("706");
+    expect(wrapper.text()).not.toContain("31");
+  });
+
+  it("f4: never calls Number() on a session citation ID and refuses an invalid ID without a request", async () => {
+    mockedApi.mockResolvedValueOnce({
+      kind: "session",
+      citation_id: "s-501-2",
+      citation_no: 2,
+      scope: "project",
+      title: "会话资料",
+      source_conversation_id: 31,
+      source_message_id: 706,
+      role: "assistant",
+      quote: "摘录",
+      locator_text: "会话消息",
+      accessible: true,
+      masked: false,
+    });
+    track(mount(SourceDrawer, { props: { citationId: "s-501-2" } }));
+    await flushPromises();
+    expect(mockedApi).toHaveBeenCalledTimes(1);
+    expect(mockedApi.mock.calls[0][0]).toBe("/sources/s-501-2");
+
+    mockedApi.mockClear();
+    const w2 = track(mount(SourceDrawer, { props: { citationId: "s-abc" } }));
+    await flushPromises();
+    expect(mockedApi).not.toHaveBeenCalled();
+    expect(w2.find(".error-text").text()).toContain("引用编号无效");
+  });
+
+  it("f5: discards a late response after switching to another citation", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    mockedApi.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveFirst = res;
+        }),
+    );
+    const wrapper = track(mount(SourceDrawer, { props: { citationId: 1 } }));
+    await flushPromises();
+
+    mockedApi.mockResolvedValueOnce(makeSourceDetail({ citation_id: 2, title: "第二条来源" }));
+    await wrapper.setProps({ citationId: 2 });
+    await flushPromises();
+    expect(wrapper.find(".source-title").text()).toBe("第二条来源");
+
+    resolveFirst(makeSourceDetail({ citation_id: 1, title: "迟到的旧来源" }));
+    await flushPromises();
+    expect(wrapper.find(".source-title").text()).toBe("第二条来源");
   });
 });

@@ -6,7 +6,20 @@ import { api, ApiError, newIdempotencyKey } from "../api/client";
 import type { AgentAction, AgentClarify, AgentClarifyCandidate } from "../api/types";
 import PlanDayBuilder from "./PlanDayBuilder.vue";
 
-const props = defineProps<{ action?: AgentAction | null; clarify?: AgentClarify | null }>();
+/**
+ * projectId：创建该 run 时已验证的项目归属（O-002）。
+ * 只有绑定会话的 run 才带项目参数；未绑定会话的旧 run 保持原行为，不得借项目参数认领。
+ */
+const props = defineProps<{
+  action?: AgentAction | null;
+  clarify?: AgentClarify | null;
+  projectId?: number | null;
+}>();
+
+function actionPath(suffix: "confirm" | "cancel"): string {
+  const base = `/agent/actions/${props.action?.id}/${suffix}`;
+  return props.projectId && props.projectId > 0 ? `${base}?project_id=${props.projectId}` : base;
+}
 const emit = defineEmits<{
   (e: "resolved", action: AgentAction): void;
   (e: "cancel", action: AgentAction): void;
@@ -41,7 +54,7 @@ async function confirm() {
   if (!props.action || busy.value || localStatus.value !== "pending") return;
   busy.value = true;
   try {
-    const data = await api<{ action: AgentAction }>(`/agent/actions/${props.action.id}/confirm`, {
+    const data = await api<{ action: AgentAction }>(actionPath("confirm"), {
       method: "POST",
       body: { preview_hash: props.action.preview_hash },
       headers: { "X-Idempotency-Key": newIdempotencyKey() },
@@ -87,7 +100,7 @@ async function cancel() {
   if (!props.action || busy.value || localStatus.value !== "pending") return;
   busy.value = true;
   try {
-    const data = await api<{ action: AgentAction }>(`/agent/actions/${props.action.id}/cancel`, {
+    const data = await api<{ action: AgentAction }>(actionPath("cancel"), {
       method: "POST",
     });
     const nextAction = data?.action;

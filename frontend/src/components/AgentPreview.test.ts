@@ -93,6 +93,50 @@ const clarify = {
   ],
 };
 
+describe("AgentPreview O-002 project parameter", () => {
+  it("adds project_id to confirm and cancel only when the run has a verified project", async () => {
+    const action = makePendingPlanAction();
+    const router = makeRouter();
+    await router.push("/");
+    await router.isReady();
+
+    mockedApi.mockResolvedValueOnce({ action: { ...action, status: "cancelled", result: {} } });
+    const withProject = mount(AgentPreview, {
+      props: { action, projectId: 12 },
+      global: { plugins: [router], stubs: { PlanDayBuilder: true } },
+    });
+    await withProject.find('[data-testid="agent-cancel-btn"]').trigger("click");
+    await flushPromises();
+    expect(mockedApi).toHaveBeenLastCalledWith("/agent/actions/42/cancel?project_id=12", { method: "POST" });
+
+    mockedApi.mockResolvedValueOnce({ action: { ...action, status: "succeeded", result: {} } });
+    const withProjectConfirm = mount(AgentPreview, {
+      props: { action, projectId: 12 },
+      global: { plugins: [router], stubs: { PlanDayBuilder: true } },
+    });
+    await withProjectConfirm.find('[data-testid="agent-confirm-btn"]').trigger("click");
+    await flushPromises();
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      "/agent/actions/42/confirm?project_id=12",
+      expect.objectContaining({ method: "POST", body: { preview_hash: "hash-abc" } }),
+    );
+
+    mockedApi.mockResolvedValueOnce({ action: { ...action, status: "succeeded", result: {} } });
+    const legacy = mount(AgentPreview, {
+      props: { action },
+      global: { plugins: [router], stubs: { PlanDayBuilder: true } },
+    });
+    await legacy.find('[data-testid="agent-confirm-btn"]').trigger("click");
+    await flushPromises();
+    expect(mockedApi).toHaveBeenLastCalledWith(
+      "/agent/actions/42/confirm",
+      expect.objectContaining({ method: "POST", body: { preview_hash: "hash-abc" } }),
+    );
+    // 未绑定项目的旧 run 不带项目参数
+    expect(String(mockedApi.mock.calls[mockedApi.mock.calls.length - 1][0])).not.toContain("project_id");
+  });
+});
+
 describe("AgentPreview clarify", () => {
   it("lists every candidate without preselecting or offering a write action", () => {
     const wrapper = mount(AgentPreview, { props: { action: null, clarify } });

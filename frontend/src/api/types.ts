@@ -177,7 +177,8 @@ export interface TodayResponse {
   stale_truncated?: boolean;
 }
 
-export interface Citation {
+/** 文档引用：沿用原数字 ID 与原字段；逐轮新引用附 `kind:"document"`，旧引用缺 kind 时按文档解释。 */
+export interface DocumentCitation {
   citation_id: number;
   citation_no: number;
   title: string;
@@ -192,6 +193,27 @@ export interface Citation {
   accessible?: boolean;
   usable?: boolean;
   source_ref?: SourceRef;
+  kind?: "document";
+}
+
+/** 会话引用（F02-03 §3.6）：ID 为 `s-{turn_id}-{citation_no}` 字符串，标题固定「会话资料」，定位固定「会话消息」。 */
+export interface SessionCitation {
+  kind: "session";
+  citation_id: string;
+  citation_no: number;
+  scope: "project";
+  title: string;
+  source_conversation_id: number;
+  source_message_id: number;
+  role: "user" | "assistant";
+  locator_text: string;
+  accessible: boolean;
+}
+
+export type Citation = DocumentCitation | SessionCitation;
+
+export function isSessionCitation(citation: Citation | null | undefined): citation is SessionCitation {
+  return Boolean(citation && citation.kind === "session");
 }
 
 export interface Message {
@@ -204,19 +226,75 @@ export interface Message {
   created_at: string;
   citations: Citation[];
   feedback: { rating: string; issue_type: string; status: string } | null;
+  /** F02-03 §4.3：逐轮回答按当前可见性整体掩码（正文与引用均不展示）。 */
+  masked?: boolean;
+  mask_reason?: string;
 }
 
-export interface Conversation {
+interface ConversationBase {
   id: number;
-  scope: "campus" | "personal" | "study";
   title: string;
   created_at: string;
   last_message_at: string;
   message_count: number | null;
-  /** F02-02：项目归属；旧会话由后端归入默认项目。 */
+}
+
+/** 旧会话：scope 保持 campus/personal/study 三值，使用旧发送入口。 */
+export interface LegacyConversation extends ConversationBase {
+  scope: "campus" | "personal" | "study";
+  /** 0016 之前的旧后端可能不带；缺省按 legacy 解释。 */
+  context_mode?: "legacy" | null;
+  /** 旧会话由后端归入默认项目。 */
   project_id?: number | null;
-  /** F02-02：legacy=旧发送入口；per_turn=项目内按轮发送（旧发送入口禁用）。 */
-  context_mode?: "legacy" | "per_turn" | null;
+}
+
+/** 逐轮会话（F02-03 §1.3 A 方案）：per_turn 一律对外投影 scope="project"，并带项目归属。 */
+export interface ProjectConversation extends ConversationBase {
+  scope: "project";
+  context_mode: "per_turn";
+  project_id: number;
+}
+
+export type Conversation = LegacyConversation | ProjectConversation;
+
+export function isProjectConversation(
+  conversation: Conversation | null | undefined,
+): conversation is ProjectConversation {
+  return Boolean(conversation && conversation.context_mode === "per_turn");
+}
+
+/* ---------- F02-03 逐轮（Turn）请求、响应与公开上下文 ---------- */
+
+export interface Turn {
+  id: number;
+  conversation_id: number;
+  project_id: number;
+  client_request_id: string;
+  /** 首次提交时的项目版本；重放不随项目前进而改变。 */
+  project_revision: number;
+  created_at: string;
+}
+
+export interface TurnContextSource {
+  kind: "file" | "pack" | "session";
+  source_id: string;
+  version: string;
+  mode: "default" | "fixed";
+  /** 该来源是否确有内容进入模型输入。 */
+  used: boolean;
+}
+
+/** 公开上下文：只含来源身份与是否入模，不含来源正文、快照或检索片段。整体掩码时为 null。 */
+export interface TurnPublicContext {
+  sources: TurnContextSource[];
+}
+
+export interface TurnResponse {
+  turn: Turn;
+  user: Message;
+  assistant: Message;
+  context: TurnPublicContext | null;
+  replayed: boolean;
 }
 
 export interface PdfLocator {
@@ -227,7 +305,9 @@ export interface PdfLocator {
   heading?: string | null;
 }
 
-export interface SourceDetail {
+/** 文档来源详情（现有 `GET /sources/{citation_id}` 形状）。 */
+export interface DocumentSourceDetail {
+  kind?: "document";
   citation_id: number;
   citation_no: number;
   title: string;
@@ -247,6 +327,43 @@ export interface SourceDetail {
   /** M3-D：可访问时透出的文档与版本标识，不可访问时为 null。 */
   document_id?: number | null;
   version_id?: number | null;
+}
+
+/** 会话引用详情可读（F02-03 §3.6）：只含安全摘录与定位，不含来源会话标题。 */
+export interface SessionSourceDetail {
+  kind: "session";
+  citation_id: string;
+  citation_no: number;
+  scope: "project";
+  title: string;
+  source_conversation_id: number;
+  source_message_id: number;
+  role: "user" | "assistant";
+  quote: string;
+  locator_text: string;
+  accessible: true;
+  masked: false;
+}
+
+/** 会话引用安全掩码：目标可见且引用身份合法，但来源已不可展示。 */
+export interface MaskedSessionSourceDetail {
+  kind: "session";
+  citation_id: string;
+  citation_no?: number;
+  accessible: false;
+  masked: true;
+  reason: string;
+  quote: "";
+}
+
+export type SessionSourceDetailResult = SessionSourceDetail | MaskedSessionSourceDetail;
+
+export type SourceDetail = DocumentSourceDetail | SessionSourceDetailResult;
+
+export function isSessionSourceDetail(
+  detail: SourceDetail | null | undefined,
+): detail is SessionSourceDetailResult {
+  return Boolean(detail && detail.kind === "session");
 }
 
 export interface AgentAction {
@@ -606,7 +723,9 @@ export interface RetrievalRow {
   selected: boolean;
 }
 
-export interface AdminMessage extends Message {
+/** 管理端只处理 legacy 校园会话（逐轮一律排除），引用恒为文档引用。 */
+export interface AdminMessage extends Omit<Message, "citations"> {
+  citations: DocumentCitation[];
   retrieval: RetrievalRow[];
 }
 

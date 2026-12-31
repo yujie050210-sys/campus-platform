@@ -1,15 +1,17 @@
 /**
- * F02-02 项目层 API（codex/0016-project 契约）。
+ * F02-02 项目层 API（codex/0016-project 契约）+ F02-03 逐轮发送（0017 turns 契约）。
  *
  * - 项目：GET/POST /projects，GET/PATCH /projects/{p}（expected_revision，409 REVISION_CONFLICT）
  * - 来源意向：GET/PUT /projects/{p}/sources（整体替换，空数组清空）
  * - 候选：GET /projects/{p}/context-options?q&kinds&cursor&limit
+ * - 逐轮：POST /conversations/{id}/turns?project_id={p}（独立、在线、非流式）
  *
  * context-options 宽松解析且永不抛出：字段缺失、旧后端、离线都降级为空列表 + degraded，
  * 供 @ 选择器在失败时继续可用。其余接口失败照常抛 ApiError，由调用方决定回退。
  */
-import { api } from "./client";
-import type { Conversation } from "./types";
+import { api, ApiError } from "./client";
+import { normalizeCitationId } from "./citations";
+import type { Conversation, Message, TurnPublicContext, TurnResponse } from "./types";
 
 export type ProjectSourceKind = "file" | "pack" | "session";
 export const PROJECT_SOURCE_KINDS: readonly ProjectSourceKind[] = ["file", "pack", "session"];
@@ -156,9 +158,17 @@ export function parseSource(raw: unknown): ProjectSource | null {
 
 export function parseSourcesResult(raw: unknown, fallbackProjectId: number): ProjectSourcesResult {
   const r = rec(raw);
+  // 来源版本是写入和逐轮发送的并发前置条件，不能猜测成初始版本。
+  const revision = r.revision;
+  if (
+    typeof revision !== "number" || !Number.isInteger(revision) || revision < 1 || revision > 2 ** 31 - 1 ||
+    (r.project_id !== undefined && r.project_id !== fallbackProjectId) || !Array.isArray(r.items)
+  ) {
+    throw new Error("项目资料清单或版本无效，请重新加载");
+  }
   return {
-    project_id: positiveInt(r.project_id) ?? fallbackProjectId,
-    revision: positiveInt(r.revision) ?? 1,
+    project_id: fallbackProjectId,
+    revision,
     items: itemsOf(r.items)
       .map(parseSource)
       .filter((s): s is ProjectSource => s !== null),
@@ -199,6 +209,139 @@ export function parseContextOptions(raw: unknown): { items: ContextOption[]; nex
 
 function parseConversations(raw: unknown): Conversation[] {
   return itemsOf(raw).filter((item): item is Conversation => positiveInt(rec(item).id) !== null);
+}
+
+/* ---------------- F02-03 逐轮（Turn） ---------------- */
+
+export interface TurnSourceInput {
+  kind: ProjectSourceKind;
+  source_id: string;
+  version: string;
+  mode: ProjectSourceMode;
+}
+
+export interface TurnInput {
+  /** 幂等键：4～64 字符，不裁剪、不改写；网络未知后的对账必须复用原值。 */
+  client_request_id: string;
+  content: string;
+  expected_revision: number;
+  /** 本轮全部选择；服务端不追加项目默认或其他知识库内容。 */
+  sources: TurnSourceInput[];
+}
+
+/** 非流式逐轮生成的上限：模型生成可能超过桌面端默认 15 秒，超时按「结果未知」对账。 */
+export const TURN_TIMEOUT_MS = 180_000;
+
+/** 引用元素必须是对象且带合法编号（文档正整数或 `s-{turn_id}-{citation_no}`）；坏元素直接丢弃，不让渲染层抛错。 */
+function isCitationLike(value: unknown): boolean {
+  const r = rec(value);
+  return positiveInt(r.citation_no) !== null && normalizeCitationId(r.citation_id) !== "";
+}
+
+function parseMessage(raw: unknown, role: "user" | "assistant"): Message | null {
+  const r = rec(raw);
+  if (positiveInt(r.id) === null || r.role !== role || typeof r.content !== "string") return null;
+  return {
+    id: positiveInt(r.id)!,
+    role,
+    request_id: typeof r.request_id === "string" ? r.request_id : null,
+    content: r.content,
+    answer_status: (r.answer_status ?? null) as Message["answer_status"],
+    reason_code: text(r.reason_code),
+    created_at: text(r.created_at),
+    citations: (Array.isArray(r.citations) ? r.citations.filter(isCitationLike) : []) as Message["citations"],
+    feedback: (r.feedback ?? null) as Message["feedback"],
+    ...(r.masked === true ? { masked: true } : {}),
+    ...(typeof r.mask_reason === "string" ? { mask_reason: r.mask_reason } : {}),
+  };
+}
+
+function parseTurnContext(raw: unknown): TurnPublicContext | null {
+  if (raw === null || raw === undefined) return null;
+  const list = itemsOf(rec(raw).sources);
+  const sources = list.flatMap((item) => {
+    const r = rec(item);
+    if (!isKind(r.kind) || !text(r.source_id) || !text(r.version)) return [];
+    return [{
+      kind: r.kind,
+      source_id: text(r.source_id),
+      version: text(r.version),
+      mode: isMode(r.mode) ? r.mode : "default",
+      used: r.used === true,
+    }];
+  });
+  return { sources };
+}
+
+/**
+ * 200 响应必须是完整 Turn：定位信息、两条消息与公开上下文齐全。
+ * 形状不合法时抛 status=0 的 ApiError，由调用方按「结果未知」沿用原请求号对账，不换键重发。
+ */
+export function parseTurnResponse(raw: unknown): TurnResponse {
+  const r = rec(raw);
+  const turn = rec(r.turn);
+  const id = positiveInt(turn.id);
+  const conversationId = positiveInt(turn.conversation_id);
+  const projectId = positiveInt(turn.project_id);
+  const revision = positiveInt(turn.project_revision);
+  const requestId = text(turn.client_request_id);
+  const user = parseMessage(r.user, "user");
+  const assistant = parseMessage(r.assistant, "assistant");
+  if (
+    id === null ||
+    conversationId === null ||
+    projectId === null ||
+    revision === null ||
+    !requestId ||
+    !user ||
+    !assistant ||
+    typeof r.replayed !== "boolean"
+  ) {
+    throw new ApiError("TURN_RESPONSE_INVALID", "逐轮响应格式无效，需沿用原请求号对账", 0);
+  }
+  return {
+    turn: {
+      id,
+      conversation_id: conversationId,
+      project_id: projectId,
+      client_request_id: requestId,
+      project_revision: revision,
+      created_at: text(turn.created_at),
+    },
+    user,
+    assistant,
+    context: parseTurnContext(r.context),
+    replayed: r.replayed,
+  };
+}
+
+/**
+ * 逐轮发送与对账共用同一 POST：重放不新增路由。
+ * 只提交本轮最终清单，不带 `only_selected`（服务端 extra="forbid"）。
+ */
+export async function sendTurn(
+  conversationId: number,
+  projectId: number,
+  input: TurnInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<TurnResponse> {
+  const raw = await api<unknown>(withProjectQuery(`/conversations/${conversationId}/turns`, projectId), {
+    method: "POST",
+    body: {
+      client_request_id: input.client_request_id,
+      content: input.content,
+      expected_revision: input.expected_revision,
+      sources: input.sources.map((source) => ({
+        kind: source.kind,
+        source_id: source.source_id,
+        version: source.version,
+        mode: source.mode,
+      })),
+    },
+    signal: options.signal,
+    timeoutMs: TURN_TIMEOUT_MS,
+  });
+  return parseTurnResponse(raw);
 }
 
 function newKey(): string {
@@ -304,21 +447,24 @@ export async function listProjectConversations(projectId: number): Promise<Conve
   return parseConversations(await api<unknown>(`/conversations?project_id=${projectId}`));
 }
 
-/** 项目内会话：显式 project_id + per_turn（后端要求两者同时提供）。 */
+/**
+ * 项目内逐轮会话（F02-03 §1.3 A 方案）：固定提交 `project_id` + `context_mode="per_turn"` + `scope="project"`。
+ * `idempotencyKey` 由调用方在「创建结果未知」时复用，同键同标题同项目按创建重放返回原会话。
+ */
 export async function createProjectConversation(
   projectId: number,
-  input: { scope?: string; title?: string } = {},
+  input: { title?: string; idempotencyKey?: string } = {},
 ): Promise<Conversation> {
   const body: Record<string, unknown> = {
     project_id: projectId,
     context_mode: "per_turn",
+    scope: "project",
   };
-  if (input.scope) body.scope = input.scope;
   if (input.title) body.title = input.title;
   return api<Conversation>("/conversations", {
     method: "POST",
     body,
-    headers: { "X-Idempotency-Key": newKey() },
+    headers: { "X-Idempotency-Key": input.idempotencyKey || newKey() },
   });
 }
 
