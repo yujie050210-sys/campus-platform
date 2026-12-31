@@ -11,7 +11,7 @@ import { createProjectConversation, sendTurn, withProjectQuery, type TurnSourceI
 import { firstQueryValue, normalizeCitationId } from "../api/citations";
 import ContextPicker from "../components/ContextPicker.vue";
 import { FOLIO_PANEL_KEY } from "../components/panel";
-import { useProjects } from "../stores/projects";
+import { useProjects, type TurnPending, type ContextItem } from "../stores/projects";
 import { listenFocusAssistant } from "../api/desktop";
 import {
   cancelDesktopLocalGatewayStream,
@@ -1049,23 +1049,6 @@ class TurnRefusal extends Error {
   }
 }
 
-/** 逐轮在途 / 待对账上下文：按项目与会话槽保存，切换会话后仍可按原请求号对账。 */
-interface TurnPending {
-  projectId: number;
-  conversationId: number;
-  content: string;
-  clientRequestId: string;
-  optimisticId: number;
-  /** 本次已提交的最终清单：成功后只清除这些。 */
-  sources: TurnSourceInput[];
-  includedDefaults: string[];
-  expectedRevision: number;
-  /** 结果未知：必须复用原请求号与原业务输入对账。 */
-  unknown: boolean;
-  /** 发起时的工作区/代次计数：变化后本请求的一切结果作废（§7.2）。 */
-  workspaceEpoch: number;
-}
-
 interface TurnRefreshItem {
   key: string;
   kind: TurnSourceInput["kind"];
@@ -1082,20 +1065,20 @@ interface TurnRefreshItem {
   keepAllowed: boolean;
 }
 
-/** 待对账的逐轮请求按「项目:会话」槽保存：切换会话不丢，也不阻塞别的会话。 */
-const turnPendingBySlot = ref<Record<string, TurnPending>>({});
+/** 独立请求按请求号对账，在同一会话重新挂载页面时仍可找回。 */
+const pendingTurns = projects?.pendingTurns ?? new Map<string, TurnPending>();
+const pendingCreate = projects?.pendingCreates ?? new Map<string, { title: string; key: string; busy: boolean }>();
 const turnSending = ref(false);
 let lastRefreshCode = "REVISION_CONFLICT";
 
-function pendingKey(projectId: number, conversationId: number): string {
-  return `${projectId}:${conversationId}`;
-}
-const currentTurnPending = computed<TurnPending | null>(
-  () =>
-    (projectId.value !== null && currentId.value !== null
-      ? turnPendingBySlot.value[pendingKey(projectId.value, currentId.value)]
-      : undefined) ?? null,
-);
+const currentTurnPending = computed<TurnPending | null>(() => {
+  if (!projects || projectId.value === null || currentId.value === null) return null;
+  const slot = projects.slotKey(projectId.value, currentId.value);
+  for (const ctx of pendingTurns.values()) {
+    if (ctx.slot === slot && ctx.unknown && ctx.workspace === projects.workspaceIdentity()) return ctx;
+  }
+  return null;
+});
 interface TurnRefreshPanel {
   seq: number;
   code: string;
@@ -1104,6 +1087,7 @@ interface TurnRefreshPanel {
   conversationId: number | null;
   /** 触发刷新的原始来源清单：重试刷新沿用它，不受之后改选择的影响。 */
   sources: TurnSourceInput[];
+  origins: ContextItem[];
   items: TurnRefreshItem[];
   busy: boolean;
   error: string;
@@ -1125,10 +1109,6 @@ const turnRefreshReady = computed(() => {
   return Boolean(panel && !panel.busy && !panel.error && panel.items.every((item) => item.choice !== null));
 });
 const usedTurnRequestIds = new Set<string>();
-/** 每个新会话临时槽独立保留结果未知的创建键。 */
-const pendingCreate = new Map<string, { title: string; key: string }>();
-/** 工作区 / 代次变化计数：在途逐轮请求与待对账状态一律作废（§7.2）。 */
-let turnWorkspaceEpoch = 0;
 /** 各会话上一次刷新确认中明确选了「保留原版本」的项。 */
 const keptChoicesBySlot = new Map<string, Set<string>>();
 /** 已明确选过「保留原版本」却仍被服务端以 SOURCE_UNAVAILABLE 拒绝的 fixed 项：不再提供保留，避免循环。 */
@@ -1247,7 +1227,7 @@ function turnFailureMessage(err: unknown): string {
 function newTurnRequestId(): string {
   let candidate = newRequestId("turn").slice(0, 64);
   let attempts = 0;
-  while (usedTurnRequestIds.has(candidate) && attempts < 20) {
+  while ((usedTurnRequestIds.has(candidate) || pendingTurns.has(candidate)) && attempts < 20) {
     attempts += 1;
     candidate = `${newRequestId("turn").slice(0, 60)}-${attempts}`;
   }
@@ -1255,38 +1235,12 @@ function newTurnRequestId(): string {
   return candidate;
 }
 
-/** 同一请求号只退回一次草稿，避免对账再次失败时把正文重复拼进输入框。 */
-const draftsRestored = new Set<string>();
-
-/** 成功后只清除本次已提交的正文：发送期间新输入的内容原样保留。 */
-function withoutCommitted(current: string, content: string): string {
-  if (current === content) return "";
-  // 发送期间在已提交正文后追加的新输入：只去掉已提交的那一段，其余原样保留
-  if (current.startsWith(content)) return current.slice(content.length).replace(/^\n/, "");
-  return current;
-}
-
-function restoreTurnDraft(content: string, requestId = "") {
-  if (requestId) {
-    if (draftsRestored.has(requestId)) return;
-    draftsRestored.add(requestId);
-  }
-  const current = draft.value;
-  draft.value = current && current !== content ? `${content}\n${current}` : content;
-}
-
-/** 把输入框内容镜像到当前槽：切换会话后回到该槽时草稿仍在。 */
-function syncDraftToSlot(slot: string) {
-  if (slot) projects?.setDraftFor(slot, draft.value);
-}
-
-/** 迟到失败 / 迟到未知：把正文退回该会话槽的草稿，不覆盖槽里更新的输入。 */
-function restoreDraftIntoSlot(slot: string, content: string, requestId: string) {
-  if (!slot || !projects || draftsRestored.has(requestId)) return;
-  draftsRestored.add(requestId);
-  const current = projects.draftFor(slot);
-  if (current === content || current.startsWith(`${content}\n`)) return;
-  projects.setDraftFor(slot, current ? `${content}\n${current}` : content);
+/** 保存退回正文时的编辑序号，只有输入框未经编辑时才能在对账成功后撤销这次回填。 */
+function restoreDraftIntoSlot(slot: string, content: string) {
+  if (!projects) return;
+  const previous = projects.draftFor(slot);
+  projects.setDraftFor(slot, previous && previous !== content ? `${content}\n${previous}` : content);
+  return { edit: projects.draftEdit(slot), previous };
 }
 
 function removeOptimisticTurn(optimisticId: number, conversationId: number) {
@@ -1302,12 +1256,13 @@ async function ensureProjectConversation(
 ): Promise<number> {
   const pid = projectId.value;
   if (pid === null) throw new TurnRefusal("当前不在项目内，无法创建按轮会话");
-  const epoch = turnWorkspaceEpoch;
+  const workspace = projects?.workspaceIdentity();
   const title = text.slice(0, 60);
   // 只有确定性拒绝才清空创建键；网络/超时结果未知时保留同键重试，避免重复建空会话
   const pending = pendingCreate.get(fromSlot);
+  if (pending?.busy) throw new TurnRefusal("会话正在创建，草稿已保留，请稍后再发送");
   const key = pending?.title === title ? pending.key : newIdempotencyKey();
-  pendingCreate.set(fromSlot, { title, key });
+  pendingCreate.set(fromSlot, { title, key, busy: true });
   const clearKey = () => {
     if (pendingCreate.get(fromSlot)?.key === key) pendingCreate.delete(fromSlot);
   };
@@ -1316,15 +1271,14 @@ async function ensureProjectConversation(
     created = await createProjectConversation(pid, { title, idempotencyKey: key });
   } catch (err) {
     if (!isTurnResultUnknown(err)) clearKey();
+    else if (pendingCreate.get(fromSlot)?.key === key) pendingCreate.set(fromSlot, { title, key, busy: false });
     throw err;
   }
-  if (epoch !== turnWorkspaceEpoch) return created.id;
+  if (workspace !== projects?.workspaceIdentity()) return created.id;
+  clearKey();
   if (!isProjectConversation(created) || created.project_id !== pid) {
     throw new TurnRefusal("新建会话不是按轮模式，本轮未发送，草稿已保留");
   }
-  clearKey();
-  // 已切走时草稿监听器已保存临时槽，不能再用当前输入框覆盖它。
-  if (stillLive()) syncDraftToSlot(fromSlot);
   projects?.noteSessionCreated(pid, created);
   projects?.adoptNewSessionPins(pid, created.id, fromSlot);
   if (!stillLive()) return created.id;
@@ -1342,11 +1296,8 @@ async function postTurn(ctx: TurnPending, snapshot: number, token: number): Prom
     expected_revision: ctx.expectedRevision,
     sources: ctx.sources,
   });
-  if (ctx.workspaceEpoch !== turnWorkspaceEpoch) {
-    // 工作区或代次已变化：旧代次的回答一律丢弃，不写当前视图、不动新代次状态（§7.2）
-    return;
-  }
-  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
+  if (!projects || ctx.workspace !== projects.workspaceIdentity()) return;
+  pendingTurns.delete(ctx.clientRequestId);
   const live =
     token === viewToken &&
     snapshot === sendToken &&
@@ -1358,15 +1309,9 @@ async function postTurn(ctx: TurnPending, snapshot: number, token: number): Prom
     // 迟到成功：只清理该会话槽的已提交选择，不写入当前视图
     removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
   }
-  projects?.clearSubmittedTurn(ctx.projectId, ctx.conversationId, ctx.sources, ctx.includedDefaults);
-  // 首次发送已清空输入框；只有对账时才可能需要移除曾退回的正文。
-  const restored = draftsRestored.delete(ctx.clientRequestId);
-  if (live) {
-    if (restored) draft.value = withoutCommitted(draft.value, ctx.content);
-    syncDraftToSlot(projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "");
-  } else if (restored && projects) {
-    const slot = projects.slotKey(ctx.projectId, ctx.conversationId);
-    projects.setDraftFor(slot, withoutCommitted(projects.draftFor(slot), ctx.content));
+  projects.clearSubmittedTurn(ctx.projectId, ctx.conversationId, ctx.sources, ctx.includedDefaults);
+  if (ctx.restored && projects.draftEdit(ctx.slot) === ctx.restored.edit) {
+    projects.setDraftFor(ctx.slot, ctx.restored.previous);
   }
   if (live) {
     notice.value = res.replayed ? "已按原请求号对账：同一轮回答，没有重复生成。" : "";
@@ -1379,13 +1324,11 @@ async function postTurn(ctx: TurnPending, snapshot: number, token: number): Prom
 
 async function openTurnRefresh(
   code: string,
-  ctx: { projectId: number; conversationId: number | null; sources: TurnSourceInput[] },
+  ctx: { projectId: number; conversationId: number | null; sources: TurnSourceInput[]; origins: ContextItem[] },
 ) {
   const store = projects;
   if (!store) return;
-  const titles = new Map(
-    store.itemsFor(ctx.projectId, ctx.conversationId).map((item) => [contextKey(item), item.title]),
-  );
+  const titles = new Map(ctx.origins.map((item) => [contextKey(item), item.title]));
   lastRefreshCode = code;
   const seq = ++turnRefreshSeq;
   const slotKeyForPanel = refreshSlotKey(ctx.projectId, ctx.conversationId);
@@ -1395,6 +1338,7 @@ async function openTurnRefresh(
     projectId: ctx.projectId,
     conversationId: ctx.conversationId,
     sources: ctx.sources.map((source) => ({ ...source })),
+    origins: ctx.origins,
     items: [],
     busy: true,
     error: "",
@@ -1474,18 +1418,18 @@ async function retryTurnRefresh() {
   const store = projects;
   if (!panel || !store || panel.busy) return;
   // 沿用触发刷新的原始清单：失败后用户改过的选择不应改变待确认项
-  await openTurnRefresh(panel.code, {
-    projectId: panel.projectId,
-    conversationId: panel.conversationId,
-    sources: panel.sources,
-  });
+  await openTurnRefresh(panel.code, panel);
 }
 
 async function confirmTurnRefresh(resend: boolean) {
   const panel = turnRefreshPanel.value;
   const store = projects;
   if (!panel || !store || panel.busy || !turnRefreshReady.value) return;
-  const epoch = turnWorkspaceEpoch;
+  const workspace = store.workspaceIdentity();
+  const token = viewToken;
+  const slot = store.slotKey(panel.projectId, panel.conversationId);
+  const original = draft.value;
+  const edit = store.draftEdit(slot);
   const viewProject = projectId.value;
   const viewConversation = currentId.value;
   const viewPath = routeViewKey();
@@ -1502,6 +1446,7 @@ async function confirmTurnRefresh(resend: boolean) {
   panel.error = "";
   try {
     await store.applyTurnRefresh(panel.projectId, panel.conversationId, {
+      origins: panel.origins,
       updates: panel.items
         .filter((item) => item.choice === "update")
         .map((item) => ({
@@ -1515,11 +1460,15 @@ async function confirmTurnRefresh(resend: boolean) {
     });
     if (turnRefreshBySlot.value[refreshSlotKey(panel.projectId, panel.conversationId)]?.seq !== panel.seq) return;
     turnRefreshBySlot.value = { ...turnRefreshBySlot.value, [refreshSlotKey(panel.projectId, panel.conversationId)]: null };
-    if (epoch !== turnWorkspaceEpoch) return;
+    if (unmounted || workspace !== store.workspaceIdentity() || token !== viewToken) return;
     // 确认期间用户已切走：不改当前视图的提示，也不把正文发到别的会话
     const sameView =
       projectId.value === viewProject && currentId.value === viewConversation && routeViewKey() === viewPath;
     if (!sameView) return;
+    if (resend && (draft.value !== original || store.draftEdit(slot) !== edit)) {
+      notice.value = "资料已更新。确认期间草稿有修改，请检查后手动发送。";
+      return;
+    }
     notice.value = resend ? "已按你的确认更新资料，正在重新发送。" : "已按你的确认更新资料，草稿已保留。";
     if (resend) await send();
   } catch (err) {
@@ -1532,28 +1481,13 @@ async function confirmTurnRefresh(resend: boolean) {
 async function handleTurnFailure(ctx: TurnPending, err: unknown): Promise<void> {
   const code = err instanceof ApiError ? err.code : "";
   const waiting = code === "MUTATION_IN_PROGRESS";
-  if (ctx.workspaceEpoch !== turnWorkspaceEpoch) {
-    // 工作区或代次已变化：旧请求作废，不留待对账、不回填草稿、不写当前视图，也不动新代次的待对账记录
-    return;
-  }
-  const live =
-    projectId.value === ctx.projectId &&
-    currentId.value === ctx.conversationId &&
-    !unmounted;
-  const slot = projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "";
+  if (!projects || ctx.workspace !== projects.workspaceIdentity()) return;
+  const live = !unmounted && projectId.value === ctx.projectId && currentId.value === ctx.conversationId;
+  if (!ctx.restored) ctx.restored = restoreDraftIntoSlot(ctx.slot, ctx.content);
+  if (live) removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
   if (waiting || isTurnResultUnknown(err)) {
-    // 结果未知：保留原请求与原请求号，优先用同一 POST 对账，不自动换键。
-    turnPendingBySlot.value = {
-      ...turnPendingBySlot.value,
-      [pendingKey(ctx.projectId, ctx.conversationId)]: { ...ctx, unknown: true },
-    };
-    if (!live) {
-      restoreDraftIntoSlot(slot, ctx.content, ctx.clientRequestId);
-      return;
-    }
-    removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
-    restoreTurnDraft(ctx.content, ctx.clientRequestId);
-    syncDraftToSlot(slot);
+    pendingTurns.set(ctx.clientRequestId, { ...ctx, unknown: true });
+    if (!live) return;
     error.value = waiting
       ? "同一请求仍在处理中，请按原请求号对账确认结果。"
       : isNetworkError(err)
@@ -1561,15 +1495,8 @@ async function handleTurnFailure(ctx: TurnPending, err: unknown): Promise<void> 
         : "本轮结果尚未确认。草稿已保留，请按原请求号对账。";
     return;
   }
-  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
-  if (!live) {
-    // 迟到失败：只把正文退回该会话槽的草稿，不写入当前视图
-    restoreDraftIntoSlot(slot, ctx.content, ctx.clientRequestId);
-    return;
-  }
-  removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
-  restoreTurnDraft(ctx.content, ctx.clientRequestId);
-  syncDraftToSlot(slot);
+  pendingTurns.delete(ctx.clientRequestId);
+  if (!live) return;
   error.value = turnFailureMessage(err);
   // 选过「保留原版本」仍被服务端拒绝（404 / 409）：记下该旧版，刷新面板不再提供保留，避免来回循环
   const kept = keptChoicesBySlot.get(refreshSlotKey(ctx.projectId, ctx.conversationId));
@@ -1577,7 +1504,8 @@ async function handleTurnFailure(ctx: TurnPending, err: unknown): Promise<void> 
     if (source.mode !== "fixed" || source.kind !== "file") return false;
     return kept?.has(`${source.kind}:${source.source_id}:${source.version}`) === true;
   });
-  if ((code === "SOURCE_UNAVAILABLE" || code === "NOT_FOUND") && rejectedKept.length) {
+  // 多来源错误没有逐项归因，不能因此禁用其他仍然可读的固定版本。
+  if (ctx.sources.length === 1 && (code === "SOURCE_UNAVAILABLE" || code === "NOT_FOUND") && rejectedKept.length) {
     for (const source of rejectedKept) {
       keptFixedVersions.add(
         keptKey(ctx.projectId, ctx.conversationId, `${source.kind}:${source.source_id}`, source.version),
@@ -1606,14 +1534,14 @@ async function retryUnknownTurn() {
   }
   const snapshot = ++sendToken;
   const token = viewToken;
-  const epoch = turnWorkspaceEpoch;
+  if (ctx.workspace !== projects?.workspaceIdentity()) return;
   sending.value = true;
   turnSending.value = true;
   error.value = "";
   try {
-    await postTurn({ ...ctx, workspaceEpoch: epoch }, snapshot, token);
+    await postTurn(ctx, snapshot, token);
   } catch (err) {
-    await handleTurnFailure({ ...ctx, workspaceEpoch: epoch }, err);
+    await handleTurnFailure(ctx, err);
   } finally {
     if (snapshot === sendToken) {
       sending.value = false;
@@ -1626,10 +1554,8 @@ async function retryUnknownTurn() {
 function abandonUnknownTurn() {
   const ctx = currentTurnPending.value;
   if (!ctx) return;
-  delete turnPendingBySlot.value[pendingKey(ctx.projectId, ctx.conversationId)];
+  pendingTurns.delete(ctx.clientRequestId);
   removeOptimisticTurn(ctx.optimisticId, ctx.conversationId);
-  restoreTurnDraft(ctx.content, ctx.clientRequestId);
-  syncDraftToSlot(projects ? projects.slotKey(ctx.projectId, ctx.conversationId) : "");
   error.value = "";
   notice.value = "已放弃上一轮；再次发送将使用新的请求号。";
 }
@@ -1662,14 +1588,14 @@ async function sendPerTurn(text: string) {
     await openTurnRefresh(lastRefreshCode, {
       projectId: pid,
       conversationId: currentId.value,
-      sources: store.turnSources(pid, currentId.value),
+      ...store.turnSelection(pid, currentId.value),
     });
     return;
   }
 
   const snapshot = ++sendToken;
   const token = viewToken;
-  const epoch = turnWorkspaceEpoch;
+  const workspace = store.workspaceIdentity();
   let originSlot = store.slotKey(pid, currentId.value);
   sending.value = true;
   turnSending.value = true;
@@ -1688,25 +1614,19 @@ async function sendPerTurn(text: string) {
   messages.value.push(optimistic);
   newMessageIds.value = [optimistic.id];
   draft.value = "";
-  syncDraftToSlot(originSlot);
   await nextTick();
   scrollToBottom(true);
 
   let ctx: TurnPending | null = null;
   let restored = false;
   const viewIsOurs = () =>
-    token === viewToken && snapshot === sendToken && epoch === turnWorkspaceEpoch && projectId.value === pid;
+    !unmounted && token === viewToken && snapshot === sendToken &&
+    workspace === store.workspaceIdentity() && projectId.value === pid;
   /** 把尚未发出的正文退回发起会话：视图仍在原处时回填输入框，否则只写回该会话槽。 */
   const restoreSubmitted = () => {
-    if (restored || epoch !== turnWorkspaceEpoch) return;
+    if (restored || workspace !== store.workspaceIdentity()) return;
     restored = true;
-    if (viewIsOurs() || boundSlot === originSlot) {
-      restoreTurnDraft(text);
-      syncDraftToSlot(originSlot);
-    } else {
-      // 视图已切走：不覆盖当前输入框，正文退回发起会话槽
-      restoreDraftIntoSlot(originSlot, text, `pre-${snapshot}`);
-    }
+    restoreDraftIntoSlot(originSlot, text);
   };
   /** POST /turns 尚未发出就被导航或代次变化中止：移除乐观消息，正文绝不静默丢失。 */
   const abortBeforePost = () => {
@@ -1719,7 +1639,7 @@ async function sendPerTurn(text: string) {
     if (convId === null) {
       convId = await ensureProjectConversation(text, viewIsOurs, originSlot);
       // 会话已建：发起槽随之改为真实会话槽，之后被中止时正文退回这里
-      if (epoch === turnWorkspaceEpoch) originSlot = store.slotKey(pid, convId);
+      if (workspace === store.workspaceIdentity()) originSlot = store.slotKey(pid, convId);
       if (!viewIsOurs()) return abortBeforePost();
     }
     // 等待项目默认写入完成，再校验 revision 与最终清单
@@ -1734,7 +1654,7 @@ async function sendPerTurn(text: string) {
         `「${first.title}」同时选中了多个版本（${first.candidates.map((c) => `v${c.version}`).join("、")}），请在输入框下方明确选择要用的版本。草稿已保留。`,
       );
     }
-    const { sources, includedDefaults } = store.turnSelection(pid, convId);
+    const { sources, origins, includedDefaults } = store.turnSelection(pid, convId);
     if (!sources.length) {
       throw new TurnRefusal("本轮还没有可用资料：请先在输入框下方添加资料，或关闭「仅用所选资料」。草稿已保留。");
     }
@@ -1751,9 +1671,11 @@ async function sendPerTurn(text: string) {
       includedDefaults,
       expectedRevision: revision,
       unknown: false,
-      workspaceEpoch: epoch,
+      workspace,
+      slot: originSlot,
+      origins,
     };
-    turnPendingBySlot.value = { ...turnPendingBySlot.value, [pendingKey(pid, convId)]: ctx };
+    pendingTurns.set(ctx.clientRequestId, ctx);
     await postTurn(ctx, snapshot, token);
   } catch (err) {
     if (ctx) {
@@ -2435,7 +2357,8 @@ watch(
       resetCompareState();
       invalidateTurnInFlight();
       viewToken += 1;
-      // 离开会话回到「新会话」：换新的唯一临时槽，不复用上一个新会话的选择
+      loading.value = false;
+      // 返回项目首页时保留尚未完成的创建和草稿。
       if (prev?.[1] && projects && projectId.value !== null) projects.beginNewConversation(projectId.value);
       currentId.value = null;
       messages.value = [];
@@ -2443,43 +2366,34 @@ watch(
   },
 );
 
-/* 草稿按槽保存：项目 / 会话 / 工作区 / 代次变化时，旧槽存当前输入，新槽取回自己的草稿 */
+/* 按输入即时保存到内存槽。页面卸载后，原请求仍能只向自己的槽退回草稿。 */
+const draftSlot = computed(() => {
+  if (!projects || projectId.value === null) return "";
+  void projects.slotEpoch;
+  return projects.slotKey(projectId.value, currentId.value);
+});
 let boundSlot = "";
 watch(
-  () =>
-    [
-      projectId.value,
-      currentId.value,
-      auth.value?.workspaceId,
-      auth.value?.generation,
-      projects?.slotEpoch,
-    ] as const,
-  () => {
-    if (!projects || projectId.value === null) {
-      if (boundSlot) projects?.setDraftFor(boundSlot, draft.value);
-      boundSlot = "";
-      return;
-    }
-    const next = projects.slotKey(projectId.value, currentId.value);
-    if (next === boundSlot) return;
-    if (boundSlot) projects.setDraftFor(boundSlot, draft.value);
-    boundSlot = next;
-    draft.value = projects.draftFor(next);
+  () => [draftSlot.value, draftSlot.value ? projects?.draftFor(draftSlot.value) : ""] as const,
+  ([slot, saved]) => {
+    if (!slot && !boundSlot) return;
+    boundSlot = slot;
+    draft.value = saved ?? "";
   },
   { immediate: true },
 );
+watch(draft, (text) => {
+  if (boundSlot && boundSlot === draftSlot.value) projects?.setDraftFor(boundSlot, text);
+}, { flush: "sync" });
 
 watch(
   () => [auth.value?.workspaceId, auth.value?.generation] as const,
   () => {
     resetCompareState();
     // 工作区或代次变化：逐轮在途、待对账与刷新面板全部作废；旧代次的迟到响应一律丢弃（§7.2）
-    turnWorkspaceEpoch += 1;
     viewToken += 1;
     loading.value = false;
     conversations.value = [];
-    pendingCreate.clear();
-    turnPendingBySlot.value = {};
     turnRefreshBySlot.value = {};
     turnRefreshSeq += 1;
     keptChoicesBySlot.clear();

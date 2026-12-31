@@ -158,9 +158,17 @@ export function parseSource(raw: unknown): ProjectSource | null {
 
 export function parseSourcesResult(raw: unknown, fallbackProjectId: number): ProjectSourcesResult {
   const r = rec(raw);
+  // 来源版本是写入和逐轮发送的并发前置条件，不能猜测成初始版本。
+  const revision = r.revision;
+  if (
+    typeof revision !== "number" || !Number.isInteger(revision) || revision < 1 || revision > 2 ** 31 - 1 ||
+    (r.project_id !== undefined && r.project_id !== fallbackProjectId) || !Array.isArray(r.items)
+  ) {
+    throw new Error("项目资料清单或版本无效，请重新加载");
+  }
   return {
-    project_id: positiveInt(r.project_id) ?? fallbackProjectId,
-    revision: positiveInt(r.revision) ?? 1,
+    project_id: fallbackProjectId,
+    revision,
     items: itemsOf(r.items)
       .map(parseSource)
       .filter((s): s is ProjectSource => s !== null),

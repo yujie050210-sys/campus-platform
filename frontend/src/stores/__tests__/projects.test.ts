@@ -374,6 +374,7 @@ describe("folio projects store", () => {
       items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
     });
     await store.loadProjectData(1);
+    const { origins } = store.turnSelection(1, 36);
     expect(await store.readyRevision(1)).toBe(4);
 
     // 刷新：GET 来源（过期 default 被隐藏）+ 候选（新版）；不 PUT、不改选择
@@ -412,6 +413,7 @@ describe("folio projects store", () => {
       items: [{ kind: "file", source_id: "28", version: "74", mode: "default", title: "申请规定 v2" }],
     });
     const applied = await store.applyTurnRefresh(1, 36, {
+      origins,
       updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "申请规定 v2" }],
       removes: [],
     });
@@ -437,7 +439,7 @@ describe("folio projects store", () => {
     await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "session");
 
     api.replaceProjectSources.mockResolvedValue({ project_id: 1, revision: 5, items: [] });
-    await store.applyTurnRefresh(1, 36, { updates: [], removes: ["file:28"] });
+    await store.applyTurnRefresh(1, 36, { origins: store.finalItems(1, 36), updates: [], removes: ["file:28"] });
 
     expect(api.replaceProjectSources).toHaveBeenLastCalledWith(1, { expected_revision: 4, sources: [] });
     expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.state}`)).toEqual(["p1:session"]);
@@ -604,6 +606,7 @@ describe("folio projects store", () => {
       return pending.promise;
     });
     const confirmation = store.applyTurnRefresh(1, 36, {
+      origins: [{ kind: "file", source_id: "28", version: "73", state: "project" }],
       updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "规定" }],
       removes: [],
     });
@@ -689,6 +692,7 @@ describe("folio projects store", () => {
       items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
     });
     await store.loadProjectData(1);
+    const { origins } = store.turnSelection(1, 36);
     api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 5, items: [] });
     api.listContextOptions.mockResolvedValue({
       items: [option({ kind: "file", source_id: "28", version: "74", title: "申请规定 v2" })],
@@ -701,6 +705,7 @@ describe("folio projects store", () => {
     api.replaceProjectSources.mockRejectedValueOnce(new ApiError("REVISION_CONFLICT", "冲突", 409));
     await expect(
       store.applyTurnRefresh(1, 36, {
+        origins,
         updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "申请规定 v2" }],
         removes: [],
       }),
@@ -714,6 +719,7 @@ describe("folio projects store", () => {
       items: [{ kind: "file", source_id: "28", version: "74", mode: "default", title: "申请规定 v2" }],
     });
     await store.applyTurnRefresh(1, 36, {
+      origins,
       updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "申请规定 v2" }],
       removes: [],
     });
@@ -731,5 +737,92 @@ describe("folio projects store", () => {
 
     expect(store.sourcesReady).toBe(false);
     await expect(store.readyRevision(1)).rejects.toThrow("来源读取失败");
+  });
+});
+
+describe("F02-03 复评 · 项目默认写入与选择归属", () => {
+  const source: ProjectSource = { kind: "file", source_id: "28", version: "73", title: "规定", mode: "default" };
+  const update = { key: "file:28", kind: "file" as const, source_id: "28", version: "74", title: "新版" };
+  const upgraded = { ...source, version: "74", title: "新版" };
+
+  it("serializes a real concurrent addition after restoring a hidden default and preserves both", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValueOnce({ project_id: 1, revision: 4, items: [source] })
+      .mockResolvedValue({ project_id: 1, revision: 5, items: [] });
+    await store.loadProjectData(1);
+    const { origins } = store.turnSelection(1, 36);
+    await store.refreshForTurn(1);
+    const first = deferred<unknown>();
+    const started = deferred<void>();
+    api.replaceProjectSources.mockImplementationOnce(() => {
+      started.resolve();
+      return first.promise;
+    }).mockImplementationOnce((project_id, body) => ({ project_id, revision: 7, items: body.sources }));
+    const confirmation = store.applyTurnRefresh(1, 36, { origins, updates: [update], removes: [] });
+    await started.promise;
+    const addition = store.setItemState(1, 36, option({ source_id: "42" }), "project");
+    expect(api.replaceProjectSources).toHaveBeenCalledTimes(1);
+    expect(api.replaceProjectSources).toHaveBeenNthCalledWith(1, 1, { expected_revision: 5, sources: [upgraded] });
+    first.resolve({ project_id: 1, revision: 6, items: [upgraded] });
+    await Promise.all([confirmation, addition]);
+    expect(api.replaceProjectSources).toHaveBeenNthCalledWith(2, 1, {
+      expected_revision: 6, sources: [upgraded, expect.objectContaining({ source_id: "42" })],
+    });
+    expect(store.sources.map((item) => item.source_id)).toEqual(["28", "42"]);
+    expect(await store.readyRevision(1)).toBe(7);
+  });
+
+  it.each(["workspace", "generation"])("does not execute queued edits after %s changes", async (change) => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    const first = deferred<unknown>();
+    const started = deferred<void>();
+    api.replaceProjectSources.mockImplementationOnce(() => {
+      started.resolve();
+      return first.promise;
+    });
+    const saving = store.setItemState(1, 36, option({ source_id: "28" }), "project");
+    await started.promise;
+    const queued = store.setItemState(1, 36, option({ source_id: "42" }), "project");
+    if (change === "workspace") auth.workspaceId = "ws-2";
+    else auth.generation += 1;
+    first.resolve({ project_id: 1, revision: 5, items: [source] });
+    await Promise.all([saving, queued]);
+    expect(api.replaceProjectSources).toHaveBeenCalledTimes(1);
+    expect(store.sourcesRevision).toBe(4);
+  });
+
+  it("upgrades the explicitly selected project version without rewriting the pin", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValueOnce({ project_id: 1, revision: 3, items: [] })
+      .mockResolvedValueOnce({ project_id: 1, revision: 4, items: [source] })
+      .mockResolvedValue({ project_id: 1, revision: 5, items: [] });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ source_id: "28", version: "72" }), "session");
+    await store.reloadSources(1);
+    store.setVersionPick(1, 36, "file:28", "73");
+    const { origins } = store.turnSelection(1, 36);
+    expect(origins[0].state).toBe("project");
+    await store.refreshForTurn(1);
+    api.replaceProjectSources.mockResolvedValue({ project_id: 1, revision: 6, items: [upgraded] });
+    await store.applyTurnRefresh(1, 36, { origins, updates: [update], removes: [] });
+    expect(api.replaceProjectSources).toHaveBeenCalledWith(1, { expected_revision: 5, sources: [upgraded] });
+    expect(store.sessionPins[store.slotKey(1, 36)][0].version).toBe("72");
+    expect(store.versionConflicts(1, 36)).toEqual([]);
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "74", mode: "default" }]);
+  });
+
+  it("never promotes a removed turn item to a project default while refreshing", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ source_id: "28", version: "73" }), "turn");
+    const { origins } = store.turnSelection(1, 36);
+    await store.refreshForTurn(1);
+    await store.removeItem(1, 36, "file:28");
+    await store.applyTurnRefresh(1, 36, { origins, updates: [update], removes: [] });
+    expect(api.replaceProjectSources).not.toHaveBeenCalled();
+    expect(store.turnSources(1, 36)).toEqual([]);
   });
 });

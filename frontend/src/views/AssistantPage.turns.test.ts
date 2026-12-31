@@ -1554,3 +1554,259 @@ describe("F02-03 复核修订 · ContextPicker 三态与最终清单", () => {
     ]);
   });
 });
+
+describe("F02-03 复评 · 请求归属与编辑时序", () => {
+  it.each(["workspace", "generation", "roundtrip"])("discards a late failure after unmount and %s change", async (change) => {
+    const posting = deferred<unknown>();
+    backend({ [`POST ${TURN_PATH}`]: () => posting.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    wrapper.unmount();
+    const auth = useAuth();
+    if (change === "generation") auth.generation += 1;
+    else auth.workspaceId = "ws-2";
+    if (change === "roundtrip") auth.workspaceId = "ws-1";
+    await store.loadProjectData(1);
+    const slot = store.slotKey(1, 36);
+    store.setDraftFor(slot, "新工作区草稿");
+    posting.reject(new TypeError("网络中断"));
+    await settle();
+    const next = await mountProject("/p/1/c/36");
+    expect(textareaValue(next.wrapper)).toBe("新工作区草稿");
+    expect(next.wrapper.find('[data-testid="turn-unknown-banner"]').exists()).toBe(false);
+  });
+
+  it.each([true, false])("preserves both drafts across home → chat → home while creating (success=%s)", async (success) => {
+    const creating = deferred<unknown>();
+    const calls = backend({ "POST /conversations": () => creating.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper, router } = await mountProject("/p/1");
+    await submitInFlight(wrapper, QUESTION);
+    await wrapper.get("textarea.composer-input").setValue("下一问");
+    await router.push("/p/1/c/36");
+    await settle();
+    await router.push("/p/1");
+    await settle();
+    expect(textareaValue(wrapper)).toBe("下一问");
+    if (success) creating.resolve(projectConversation({ id: 40 }));
+    else creating.reject(new TypeError("网络中断"));
+    await settle();
+    expect(store.draftFor(store.slotKey(1, success ? 40 : null))).toBe(QUESTION + "\n下一问");
+    expect(textareaValue(wrapper)).toBe(success ? "" : QUESTION + "\n下一问");
+    expect(calls.some((call) => call.path.includes("/turns"))).toBe(false);
+  });
+
+  it("never truncates a retyped draft sharing the original prefix during reconciliation", async () => {
+    const retry = deferred<unknown>();
+    let count = 0;
+    backend({ [`POST ${TURN_PATH}`]: () => {
+      if (++count === 1) throw new TypeError("网络中断");
+      return retry.promise;
+    } });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, "申请");
+    await wrapper.get('[data-testid="turn-retry-btn"]').trigger("click");
+    await wrapper.get("textarea.composer-input").setValue("");
+    await wrapper.get("textarea.composer-input").setValue("申请书怎么写");
+    retry.resolve(turnOk({ requestId: "turn-1", replayed: true }));
+    await settle();
+    expect(count).toBe(2);
+    expect(textareaValue(wrapper)).toBe("申请书怎么写");
+    expect(wrapper.find('[data-testid="turn-unknown-banner"]').exists()).toBe(false);
+  });
+
+  it("cancels auto-resend if the user edits while confirmation PUT is pending", async () => {
+    const saving = deferred<unknown>();
+    let reads = 0;
+    const calls = backend({
+      "GET /projects/1/sources": () => ++reads === 1
+        ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
+        : { project_id: 1, revision: 5, items: [] },
+      [`GET ${OPTIONS_ALL}`]: () => ({ items: [option({ version: "74" })], next_cursor: null }),
+      "PUT /projects/1/sources": () => saving.promise,
+      [`POST ${TURN_PATH}`]: () => { throw new ApiError("REVISION_CONFLICT", "冲突", 409); },
+    });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    await wrapper.get('[data-testid="turn-refresh-choice-file:28-update"]').trigger("click");
+    await wrapper.get('[data-testid="turn-refresh-confirm-send"]').trigger("click");
+    await settle();
+    expect(calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+    await wrapper.get("textarea.composer-input").setValue("未确认的新正文");
+    saving.resolve({ project_id: 1, revision: 6, items: [{ ...PROJECT_SOURCE, version: "74" }] });
+    await settle();
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+    expect(textareaValue(wrapper)).toBe("未确认的新正文");
+  });
+
+  it("keeps a newer uncertain request after an older success in the same chat", async () => {
+    let count = 0;
+    const first = deferred<unknown>();
+    const calls = backend({ [`POST ${TURN_PATH}`]: () => {
+      if (++count === 1) return first.promise;
+      if (count === 2) throw new TypeError("网络中断");
+      return turnOk({ requestId: "turn-2", replayed: true });
+    } });
+    await useProjects().loadProjectData(1);
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    await router.push("/p/1");
+    await settle();
+    await router.push("/p/1/c/36");
+    await settle();
+    await submit(wrapper, "第二问");
+    first.resolve(turnOk({ requestId: "turn-1" }));
+    await settle();
+    await wrapper.get('[data-testid="turn-retry-btn"]').trigger("click");
+    await settle();
+    const posts = callsTo(calls, TURN_PATH);
+    expect(posts).toHaveLength(3);
+    expect(posts[2].body).toEqual(posts[1].body);
+    expect(posts[1].body.client_request_id).not.toBe(posts[0].body.client_request_id);
+  });
+
+  it.each([true, false])("reuses the original input and key on normal retry after remount (create=%s)", async (create) => {
+    const path = create ? "/p/1" : "/p/1/c/36";
+    const endpoint = create ? "/conversations" : TURN_PATH;
+    const calls = backend({ [`POST ${endpoint}`]: () => { throw new TypeError("网络中断"); } });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper } = await mountProject(path);
+    await submit(wrapper, QUESTION);
+    wrapper.unmount();
+    if (!create) await store.toggleOption(1, 36, option({ source_id: "42" }), "turn");
+    const next = await mountProject(path);
+    expect(textareaValue(next.wrapper)).toBe(QUESTION);
+    await next.wrapper.get("form.composer").trigger("submit");
+    await settle();
+    const posts = callsTo(calls, endpoint).filter((call) => call.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body).toEqual(posts[0].body);
+    if (create) expect(idemKeys(calls)).toEqual(["idem-1", "idem-1"]);
+  });
+
+  it.each([undefined, null, 0, -1, 2.5, "4", 2147483648])("rejects an invalid sources revision %s and keeps the draft", async (revision) => {
+    const calls = backend({ "GET /projects/1/sources": () => ({ project_id: 1, revision, items: [PROJECT_SOURCE] }) });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+  });
+});
+
+describe("F02-03 复评 · 刷新与选择交互", () => {
+  it.each(["SOURCE_UNAVAILABLE", "NOT_FOUND"])("does not blame a kept file for a multi-source %s", async (code) => {
+    let count = 0;
+    backend({
+      "GET /projects/1/sources": () => ({ project_id: 1, revision: 4, items: [] }),
+      [`GET ${OPTIONS_ALL}`]: () => ({
+        items: [option({ version: "74" }), option({ source_id: "42", version: count === 1 ? "1" : "2" })],
+        next_cursor: null,
+      }),
+      [`POST ${TURN_PATH}`]: () => {
+        if (++count === 1) throw new ApiError("SOURCE_UNAVAILABLE", "冲突", 409);
+        throw new ApiError(code, "其他来源变化", code === "NOT_FOUND" ? 404 : 409);
+      },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ version: "72" }), "session");
+    await store.toggleOption(1, 36, option({ source_id: "42", version: "1" }), "turn");
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    const keep = '[data-testid="turn-refresh-choice-file:28-keep"]';
+    await wrapper.get(keep).trigger("click");
+    await wrapper.get('[data-testid="turn-refresh-confirm-send"]').trigger("click");
+    await settle();
+    expect(count).toBe(2);
+    expect(wrapper.get('[data-testid="turn-refresh-item-file:42"]').attributes("data-state")).toBe("updated");
+    expect(wrapper.get(keep).attributes("aria-checked")).toBe("false");
+  });
+
+  it("preserves a rejoined one-shot default when the previous turn finishes", async () => {
+    const posting = deferred<unknown>();
+    backend({ [`POST ${TURN_PATH}`]: () => posting.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    store.setOnlySelected(1, true, 36);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    store.setDefaultIncluded(1, 36, "file:28", false);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+    posting.resolve(turnOk({ requestId: "turn-1" }));
+    await settle();
+    expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(true);
+  });
+
+  it("uses the original title for overflow lookup on retry even after the default disappears", async () => {
+    let reads = 0;
+    let pages = 0;
+    const calls = backend({
+      "GET /projects/1/sources": () => ++reads === 1
+        ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
+        : { project_id: 1, revision: 5, items: [] },
+      "GET /projects/1/context-options?kinds=*": () => {
+        if (++pages === 1) throw new TypeError("网络中断");
+        return { items: [option({ source_id: String(pages + 100) })], next_cursor: `c${pages}` };
+      },
+      "GET /projects/1/context-options?q=*": () => ({ items: [option({ version: "74" })], next_cursor: null }),
+      [`POST ${TURN_PATH}`]: () => { throw new ApiError("REVISION_CONFLICT", "版本变化", 409); },
+    });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    await wrapper.get('[data-testid="turn-refresh-retry"]').trigger("click");
+    await settle();
+    expect(pages).toBe(21);
+    expect(calls.some(({ path }) => path.includes("q=" + encodeURIComponent("申请规定")))).toBe(true);
+    expect(wrapper.get('[data-testid="turn-refresh-item-file:28"]').attributes("data-state")).toBe("updated");
+  });
+
+  it("ends the previous conversation's loading state immediately upon returning home", async () => {
+    const loading = deferred<unknown>();
+    backend({ "GET /conversations/36/messages?project_id=1": () => loading.promise });
+    await useProjects().loadProjectData(1);
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    expect(wrapper.find(".skeleton").exists()).toBe(true);
+    await router.push("/p/1");
+    await settle();
+    expect(wrapper.find(".skeleton").exists()).toBe(false);
+    loading.resolve({ items: [] });
+    await settle();
+    expect(wrapper.find(".skeleton").exists()).toBe(false);
+  });
+
+  it("clicks through 本轮 → 会话固定 → 项目默认 → 本轮 and verifies both PUTs", async () => {
+    let revision = 4;
+    const calls = backend({
+      "GET /projects/1/sources": () => ({ project_id: 1, revision, items: [] }),
+      "PUT /projects/1/sources": ({ body }) => ({
+        project_id: 1, revision: ++revision, items: (body as { sources: ProjectSource[] }).sources,
+      }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option(), "turn");
+    const { wrapper } = await mountProject("/p/1/c/36");
+    const button = () => wrapper.get(".fo-ctx__state");
+    expect(button().text()).toBe("本轮");
+    for (const [label, mode] of [["会话固定", "fixed"], ["项目默认", "default"], ["本轮", "default"]]) {
+      await button().trigger("click");
+      await settle();
+      expect(button().text()).toBe(label);
+      expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode }]);
+    }
+    expect(calls.filter((call) => call.method === "PUT").map((call) => call.body)).toEqual([
+      { expected_revision: 4, sources: [expect.objectContaining({ source_id: "28", version: "73" })] },
+      { expected_revision: 5, sources: [] },
+    ]);
+  });
+});
