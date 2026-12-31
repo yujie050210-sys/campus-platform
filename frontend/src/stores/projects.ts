@@ -21,6 +21,7 @@ import {
   listProjectConversations,
   listProjects,
   replaceProjectSources,
+  PROJECT_SOURCE_KINDS,
   type ContextOption,
   type Project,
   type ProjectSource,
@@ -51,6 +52,13 @@ export interface PinnedSession {
   projectId: number;
 }
 
+/** 同一来源同时存在多个版本：必须由用户明确选择，不静默替换（§3.1）。 */
+export interface VersionConflict {
+  key: string;
+  title: string;
+  candidates: { version: string; state: ContextState; mode: ContextMode }[];
+}
+
 export interface TurnRefreshPlan {
   /** 用户明确确认改用的新版本。 */
   updates: { key: string; kind: ProjectSourceKind; source_id: string; version: string; title?: string }[];
@@ -67,6 +75,9 @@ export const CONTEXT_STATE_LABELS: Record<ContextState, string> = {
 export function contextKey(item: { kind: string; source_id: string }): string {
   return `${item.kind}:${item.source_id}`;
 }
+
+/** 同一来源多状态并存时的展示优先级：会话固定 > 本轮 > 项目默认（本地显式选择不被项目默认覆盖）。 */
+const STATE_RANK: Record<ContextState, number> = { session: 3, turn: 2, project: 1 };
 
 /** 提交 mode：会话固定用 fixed；本轮与项目默认用 default。 */
 export function contextModeOf(item: Pick<ContextItem, "state" | "mode">): ContextMode {
@@ -168,6 +179,8 @@ export const useProjects = defineStore("folio-projects", () => {
   const onlySelectedBySlot = ref<Record<string, boolean>>({});
   /** 槽键 → 开启「仅用所选资料」时用户显式加入本轮的项目默认项。 */
   const defaultIncludes = ref<Record<string, string[]>>({});
+  /** 槽键 → 来源键 → 用户明确选定的版本（多版本并存时的显式选择）。 */
+  const versionPicks = ref<Record<string, Record<string, string>>>({});
   /** 槽键 → 草稿（仅内存，不落盘）。 */
   const drafts = ref<Record<string, string>>({});
   /** 完整归属键（工作区:代次:项目:类型:来源:版本）→ 候选。 */
@@ -214,6 +227,7 @@ export const useProjects = defineStore("folio-projects", () => {
     sessionPins.value = {};
     onlySelectedBySlot.value = {};
     defaultIncludes.value = {};
+    versionPicks.value = {};
     drafts.value = {};
     optionCache.value = {};
     latestOptions.value = {};
@@ -245,6 +259,17 @@ export const useProjects = defineStore("folio-projects", () => {
     const nextOnly: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(only)) if (v === true && keep(k)) nextOnly[k] = true;
     onlySelectedBySlot.value = nextOnly;
+    const picks = (raw.picks && typeof raw.picks === "object" ? raw.picks : {}) as Record<string, unknown>;
+    const nextPicks: Record<string, Record<string, string>> = {};
+    for (const [k, v] of Object.entries(picks)) {
+      if (!keep(k) || !v || typeof v !== "object") continue;
+      const inner: Record<string, string> = {};
+      for (const [key, version] of Object.entries(v as Record<string, unknown>)) {
+        if (typeof version === "string") inner[key] = version;
+      }
+      nextPicks[k] = inner;
+    }
+    versionPicks.value = nextPicks;
   }
 
   function saveLocal() {
@@ -256,6 +281,7 @@ export const useProjects = defineStore("folio-projects", () => {
       session: sessionPins.value,
       only: onlySelectedBySlot.value,
       includes: defaultIncludes.value,
+      picks: versionPicks.value,
     });
   }
 
@@ -303,16 +329,19 @@ export const useProjects = defineStore("folio-projects", () => {
     const nextSession = { ...sessionPins.value };
     const nextOnly = { ...onlySelectedBySlot.value };
     const nextIncludes = { ...defaultIncludes.value };
+    const nextPicks = { ...versionPicks.value };
     const nextDrafts = { ...drafts.value };
     delete nextTurn[key];
     delete nextSession[key];
     delete nextOnly[key];
     delete nextIncludes[key];
+    delete nextPicks[key];
     delete nextDrafts[key];
     turnItems.value = nextTurn;
     sessionPins.value = nextSession;
     onlySelectedBySlot.value = nextOnly;
     defaultIncludes.value = nextIncludes;
+    versionPicks.value = nextPicks;
     drafts.value = nextDrafts;
   }
 
@@ -553,16 +582,79 @@ export const useProjects = defineStore("folio-projects", () => {
     });
   }
 
-  /** 合并三态：同一资料只出现一次，优先级 项目默认 > 会话固定 > 本轮。 */
+  /**
+   * 合并三态：同一资料只出现一次。
+   * 版本以用户明确选定的为准；未选定时按 会话固定 > 本轮 > 项目默认 展示，
+   * 本地显式选择不被项目默认覆盖；不同版本并存由 versionConflicts 要求用户明确选择。
+   */
   function itemsFor(projectId: number | null, conversationId: number | null): ContextItem[] {
     if (projectId === null) return [];
     loadLocal();
     const slot = slotKey(projectId, conversationId);
+    const picks = versionPicks.value[slot] ?? {};
     const merged = new Map<string, ContextItem>();
-    for (const item of turnItems.value[slot] ?? []) merged.set(contextKey(item), item);
-    for (const item of sessionPins.value[slot] ?? []) merged.set(contextKey(item), item);
-    for (const item of projectItems(projectId)) merged.set(contextKey(item), item);
+    const consider = (item: ContextItem) => {
+      const key = contextKey(item);
+      const current = merged.get(key);
+      if (!current) {
+        merged.set(key, item);
+        return;
+      }
+      const picked = picks[key];
+      if (picked) {
+        if (current.version !== picked && item.version === picked) merged.set(key, item);
+        return;
+      }
+      if (STATE_RANK[item.state] > STATE_RANK[current.state]) merged.set(key, item);
+    };
+    for (const item of turnItems.value[slot] ?? []) consider(item);
+    for (const item of sessionPins.value[slot] ?? []) consider(item);
+    for (const item of projectItems(projectId)) consider(item);
     return Array.from(merged.values());
+  }
+
+  /**
+   * 本轮最终清单里同一来源存在多个版本、且用户尚未明确选择：发送前必须解决（§3.1）。
+   * 只看本轮实际会用到的候选（开启「仅用所选资料」时未加入本轮的项目默认项不算）。
+   */
+  function versionConflicts(projectId: number | null, conversationId: number | null): VersionConflict[] {
+    if (projectId === null) return [];
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    const picks = versionPicks.value[slot] ?? {};
+    const only = onlySelectedBySlot.value[slot] === true;
+    const included = new Set(defaultIncludes.value[slot] ?? []);
+    const byKey = new Map<string, ContextItem[]>();
+    const add = (item: ContextItem) => {
+      const key = contextKey(item);
+      if (item.state === "project" && only && !included.has(key)) return;
+      const list = byKey.get(key);
+      if (list) list.push(item);
+      else byKey.set(key, [item]);
+    };
+    for (const item of turnItems.value[slot] ?? []) add(item);
+    for (const item of sessionPins.value[slot] ?? []) add(item);
+    for (const item of projectItems(projectId)) add(item);
+    const conflicts: VersionConflict[] = [];
+    for (const [key, list] of byKey) {
+      if (new Set(list.map((item) => item.version)).size < 2) continue;
+      if (list.some((item) => item.version === picks[key])) continue;
+      const top = list.reduce((a, b) => (STATE_RANK[b.state] > STATE_RANK[a.state] ? b : a));
+      conflicts.push({
+        key,
+        title: top.title,
+        candidates: list.map((item) => ({ version: item.version, state: item.state, mode: contextModeOf(item) })),
+      });
+    }
+    return conflicts;
+  }
+
+  /** 用户明确选定某来源在本槽使用的版本。 */
+  function setVersionPick(projectId: number, conversationId: number | null, key: string, version: string) {
+    loadLocal();
+    const slot = slotKey(projectId, conversationId);
+    versionPicks.value = { ...versionPicks.value, [slot]: { ...(versionPicks.value[slot] ?? {}), [key]: version } };
+    saveLocal();
   }
 
   function onlySelected(projectId: number | null, conversationId: number | null = null): boolean {
@@ -634,9 +726,12 @@ export const useProjects = defineStore("folio-projects", () => {
     const turn = (turnItems.value[slot] ?? []).filter((i) => contextKey(i) !== key);
     const session = (sessionPins.value[slot] ?? []).filter((i) => contextKey(i) !== key);
     const includes = (defaultIncludes.value[slot] ?? []).filter((k) => k !== key);
+    const picks = { ...(versionPicks.value[slot] ?? {}) };
+    delete picks[key];
     turnItems.value = { ...turnItems.value, [slot]: turn };
     sessionPins.value = { ...sessionPins.value, [slot]: session };
     defaultIncludes.value = { ...defaultIncludes.value, [slot]: includes };
+    versionPicks.value = { ...versionPicks.value, [slot]: picks };
     return { wasProject: ownsProject && sources.value.length !== before };
   }
 
@@ -759,6 +854,30 @@ export const useProjects = defineStore("folio-projects", () => {
     saveLocal();
   }
 
+  /** 显式选版只对仍然存在的候选有效：候选都不在了就清掉，避免用过期选择静默替换新版本。 */
+  function prunePicks(slot: string): boolean {
+    const picks = versionPicks.value[slot];
+    if (!picks || !Object.keys(picks).length) return false;
+    const versions = new Map<string, Set<string>>();
+    const add = (item: { kind: string; source_id: string; version: string }) => {
+      const key = contextKey(item);
+      const set = versions.get(key);
+      if (set) set.add(item.version);
+      else versions.set(key, new Set([item.version]));
+    };
+    for (const item of turnItems.value[slot] ?? []) add(item);
+    for (const item of sessionPins.value[slot] ?? []) add(item);
+    if (dataProjectId.value !== null) for (const item of projectItems(dataProjectId.value)) add(item);
+    const next: Record<string, string> = {};
+    let changed = false;
+    for (const [key, version] of Object.entries(picks)) {
+      if (versions.get(key)?.has(version)) next[key] = version;
+      else changed = true;
+    }
+    if (changed) versionPicks.value = { ...versionPicks.value, [slot]: next };
+    return changed;
+  }
+
   /** 成功后只移除本次已提交的本轮选择；发送期间新加的选择保留。 */
   function clearSubmittedTurn(
     projectId: number,
@@ -772,17 +891,35 @@ export const useProjects = defineStore("folio-projects", () => {
     const next = list.filter(
       (item) => !done.has(`${item.kind}:${item.source_id}:${item.version}:${contextModeOf(item)}`),
     );
-    if (next.length === list.length) return;
+    // 「加入本轮」是一次性标记：本次以项目默认身份提交过的项，成功后不再自动带入下一轮
+    const localVersions = new Map<string, string>();
+    for (const item of [...list, ...(sessionPins.value[slot] ?? [])]) {
+      localVersions.set(contextKey(item), item.version);
+    }
+    const submittedAsProject = new Set(
+      submitted
+        .filter((s) => localVersions.get(`${s.kind}:${s.source_id}`) !== s.version)
+        .map((s) => `${s.kind}:${s.source_id}`),
+    );
+    const includes = defaultIncludes.value[slot] ?? [];
+    const nextIncludes = includes.filter((key) => !submittedAsProject.has(key));
+    const picksChanged = prunePicks(slot);
+    if (next.length === list.length && nextIncludes.length === includes.length && !picksChanged) return;
     turnItems.value = { ...turnItems.value, [slot]: next };
+    defaultIncludes.value = { ...defaultIncludes.value, [slot]: nextIncludes };
     saveLocal();
   }
 
-  /** 新会话拿到 id 后，把本轮选择、会话固定、仅用所选、加入标记与草稿从临时槽迁到真实会话。 */
-  function adoptNewSessionPins(projectId: number, conversationId: number) {
+  /**
+   * 新会话拿到 id 后，把本轮选择、会话固定、仅用所选、加入标记与草稿从临时槽迁到真实会话。
+   * fromSlot：指定来源槽（发送前置阶段用户已切走时用），缺省取当前临时槽；两者相同时才作废当前令牌。
+   */
+  function adoptNewSessionPins(projectId: number, conversationId: number, fromSlot?: string) {
     loadLocal();
-    const from = slotKey(projectId, null);
+    const current = slotKey(projectId, null);
+    const from = fromSlot ?? current;
     const to = slotKey(projectId, conversationId);
-    newSlots.delete(projectId);
+    if (current === from) newSlots.delete(projectId);
     if (from === to) return;
     const merge = (a: ContextItem[], b: ContextItem[]) => {
       const merged = new Map<string, ContextItem>();
@@ -798,6 +935,10 @@ export const useProjects = defineStore("folio-projects", () => {
     defaultIncludes.value = {
       ...defaultIncludes.value,
       [to]: Array.from(new Set([...(defaultIncludes.value[to] ?? []), ...(defaultIncludes.value[from] ?? [])])),
+    };
+    versionPicks.value = {
+      ...versionPicks.value,
+      [to]: { ...(versionPicks.value[from] ?? {}), ...(versionPicks.value[to] ?? {}) },
     };
     if (drafts.value[from] !== undefined && drafts.value[to] === undefined) {
       drafts.value = { ...drafts.value, [to]: drafts.value[from] };
@@ -818,11 +959,13 @@ export const useProjects = defineStore("folio-projects", () => {
   async function readyRevision(projectId: number): Promise<number> {
     loadLocal();
     await persistChain;
+    // 标记属于上一个项目上下文时先切到本项目（换项目会作废旧标记），再判定
+    if (dataProjectId.value !== projectId) await loadProjectData(projectId);
     if (refreshRequired.value) {
       // 版本已变化或刷新失败：只能由用户确认刷新结果后解除，禁止自动重试发送。
       throw new Error("项目资料版本已变化，请先确认刷新结果后再发送");
     }
-    if (dataProjectId.value !== projectId || !sourcesReady.value) await loadProjectData(projectId);
+    if (!sourcesReady.value) await loadProjectData(projectId);
     if (dataProjectId.value !== projectId || !sourcesReady.value || sourcesRevision.value < 1) {
       throw new Error(dataError.value || "项目资料清单暂不可用");
     }
@@ -840,30 +983,57 @@ export const useProjects = defineStore("folio-projects", () => {
   ): Promise<{ revision: number; options: ContextOption[]; degraded: boolean; message: string }> {
     loadLocal();
     await persistChain;
+    if (dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
+    const previousRefreshRequired = refreshRequired.value;
     refreshRequired.value = true;
+    // 每页 100，最多 20 页；超出即视为无法完整核对，刷新失败而不是误判「已撤回」
+    const MAX_PAGES = 20;
     try {
       const res = await reloadSources(projectId);
-      const first = await listContextOptions(projectId, { limit: 100 });
-      if (dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
-      if (first.degraded) throw new Error(first.message || "资料候选暂不可用");
-      const options = [...first.items];
-      const seen = new Set(options.map(contextKey));
-      // 首页之外的来源按标题搜索补查；补查失败即视为刷新失败，不做「查不到就移除」。
-      for (const lookup of lookups) {
-        if (seen.has(`${lookup.kind}:${lookup.source_id}`) || !lookup.title) continue;
-        const page = await listContextOptions(projectId, { q: lookup.title, kinds: [lookup.kind], limit: 100 });
+      const options: ContextOption[] = [];
+      const seen = new Set<string>();
+      const page = async (query: { q?: string; kinds: readonly ProjectSourceKind[]; cursor: string | null }) => {
+        const result = await listContextOptions(projectId, { ...query, limit: 100 });
+        // 项目已切换：刷新结果作废
         if (dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
-        if (page.degraded) throw new Error(page.message || "资料候选暂不可用");
-        for (const option of page.items) {
-          if (seen.has(contextKey(option))) continue;
-          seen.add(contextKey(option));
+        // 候选降级：无法确认当前授权候选，刷新失败；不得把「查不到」当成「已撤回」
+        if (result.degraded) throw new Error(result.message || "资料候选暂不可用");
+        for (const option of result.items) {
+          const key = contextKey(option);
+          if (seen.has(key)) continue;
+          seen.add(key);
           options.push(option);
+        }
+        return result.nextCursor;
+      };
+      // §7.3 步骤 2：按 kinds + 分页取全量当前授权候选；取全后仍不存在的来源才是已撤回/删除/不可访问
+      let cursor: string | null = null;
+      for (let index = 0; index < MAX_PAGES; index += 1) {
+        cursor = await page({ kinds: PROJECT_SOURCE_KINDS, cursor });
+        if (!cursor) break;
+      }
+      if (cursor) {
+        // 全量分页超限：逐项按标题搜索补查（同样分页，且只认 (kind, source_id) 精确命中，不按标题相似替换）。
+        // 任何一项仍无法确认（没有标题、搜索分页也超限或搜不到）都让刷新失败：
+        // 分不清「未找到」与「已撤回」时不得给「只能移除」；发送保持禁止，由用户重试刷新。
+        for (const lookup of lookups) {
+          const key = `${lookup.kind}:${lookup.source_id}`;
+          if (seen.has(key)) continue;
+          if (!lookup.title) throw new Error("资料候选过多，无法完整核对");
+          let next: string | null = null;
+          for (let index = 0; index < MAX_PAGES && !seen.has(key); index += 1) {
+            next = await page({ q: lookup.title, kinds: [lookup.kind], cursor: next });
+            if (!next) break;
+          }
+          if (!seen.has(key)) throw new Error("资料候选过多，无法完整核对");
         }
       }
       rememberOptions(projectId, options);
       return { revision: res.revision, options, degraded: false, message: "" };
     } catch (err) {
       if (dataProjectId.value === projectId) sourcesReady.value = false;
+      // 刷新期间项目已切换：标记属于旧项目，不留在新项目上
+      else refreshRequired.value = previousRefreshRequired;
       throw err instanceof Error ? err : new Error("资料刷新失败");
     }
   }
@@ -885,8 +1055,6 @@ export const useProjects = defineStore("folio-projects", () => {
     const slot = slotKey(projectId, conversationId);
     const updates = new Map(plan.updates.map((u) => [u.key, u]));
     const removes = new Set(plan.removes);
-    // 用户确认即代表已看过刷新结果；之后用 PUT 返回的新 revision 发全新一轮。
-    refreshRequired.value = false;
     const patch = (list: ContextItem[]) =>
       list
         .filter((item) => !removes.has(contextKey(item)))
@@ -917,17 +1085,27 @@ export const useProjects = defineStore("folio-projects", () => {
     const strip = (s: ProjectSource) => `${s.kind}:${s.source_id}:${s.version}:${s.mode}`;
     let revision = sourcesRevision.value;
     if (nextSources.map(strip).join("|") !== sources.value.map(strip).join("|")) {
-      const res = await replaceProjectSources(projectId, {
-        expected_revision: sourcesRevision.value,
-        sources: nextSources,
+      // 与项目默认写入串行；PUT 成功前 refreshRequired 保持为真，发送继续禁止
+      const seq = dataSeq;
+      const run = persistChain.then(async () => {
+        if (seq !== dataSeq || dataProjectId.value !== projectId) throw new Error("项目已切换，刷新结果已丢弃");
+        const res = await replaceProjectSources(projectId, {
+          expected_revision: sourcesRevision.value,
+          sources: nextSources,
+        });
+        if (seq === dataSeq && dataProjectId.value === projectId) {
+          sources.value = res.items;
+          sourcesRevision.value = res.revision;
+          sourcesReady.value = true;
+          sourcesError.value = "";
+        }
+        return res.revision;
       });
-      if (dataProjectId.value === projectId) {
-        sources.value = res.items;
-        sourcesRevision.value = res.revision;
-        sourcesReady.value = true;
-        sourcesError.value = "";
-      }
-      revision = res.revision;
+      persistChain = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      revision = await run;
     }
     turnItems.value = { ...turnItems.value, [slot]: patch(turnItems.value[slot] ?? []) };
     sessionPins.value = { ...sessionPins.value, [slot]: patch(sessionPins.value[slot] ?? []) };
@@ -935,7 +1113,13 @@ export const useProjects = defineStore("folio-projects", () => {
       ...defaultIncludes.value,
       [slot]: (defaultIncludes.value[slot] ?? []).filter((key) => !removes.has(key)),
     };
+    // 版本已变或已移除：之前的显式选版作废
+    const picks = { ...(versionPicks.value[slot] ?? {}) };
+    for (const key of removes) delete picks[key];
+    for (const update of plan.updates) delete picks[update.key];
+    versionPicks.value = { ...versionPicks.value, [slot]: picks };
     saveLocal();
+    // 用户确认即代表已看过刷新结果；之后用 PUT 返回的新 revision 发全新一轮。
     refreshRequired.value = false;
     return { revision };
   }
@@ -959,6 +1143,7 @@ export const useProjects = defineStore("folio-projects", () => {
     sessionPins,
     onlySelectedBySlot,
     defaultIncludes,
+    versionPicks,
     optionCache,
     slotEpoch,
     defaultProject,
@@ -987,6 +1172,8 @@ export const useProjects = defineStore("folio-projects", () => {
     itemsFor,
     finalItems,
     turnSources,
+    versionConflicts,
+    setVersionPick,
     stateOf,
     onlySelected,
     setOnlySelected,

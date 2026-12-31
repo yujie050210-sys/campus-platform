@@ -25,6 +25,7 @@ import {
   useProjects,
   type ContextItem,
   type ContextState,
+  type VersionConflict,
 } from "../stores/projects";
 
 const props = defineProps<{ projectId: number; conversationId: number | null }>();
@@ -59,6 +60,13 @@ const finalItems = computed(() => store.finalItems(props.projectId, props.conver
 const finalKeys = computed(() => new Set(finalItems.value.map(contextKey)));
 const isDefaultIncluded = (key: string): boolean =>
   store.isDefaultIncluded(props.projectId, props.conversationId, key);
+/** 同一来源多个版本并存、尚未明确选择：必须由用户选定后才能发送（§3.1）。 */
+const conflicts = computed<VersionConflict[]>(() =>
+  store.versionConflicts(props.projectId, props.conversationId),
+);
+function pickVersion(conflict: VersionConflict, version: string) {
+  store.setVersionPick(props.projectId, props.conversationId, conflict.key, version);
+}
 
 function kindLabel(kind: ProjectSourceKind): string {
   return KIND_LABELS[kind];
@@ -236,6 +244,23 @@ defineExpose({ openPicker, closePicker });
           <X :size="12" />
         </button>
       </span>
+    </div>
+
+    <div v-if="conflicts.length" class="fo-ctx__conflicts" role="alert" data-testid="context-version-conflicts">
+      <p class="fo-ctx__note">同一资料选中了多个版本，请明确选择本轮要用的版本；未选择前不会发送。</p>
+      <div v-for="conflict in conflicts" :key="conflict.key" class="fo-ctx__conflict">
+        <b>{{ conflict.title }}</b>
+        <button
+          v-for="candidate in conflict.candidates"
+          :key="candidate.version"
+          type="button"
+          class="fo-ctx__include"
+          :data-testid="`context-version-${conflict.key}-${candidate.version}`"
+          @click="pickVersion(conflict, candidate.version)"
+        >
+          v{{ candidate.version }} · {{ CONTEXT_STATE_LABELS[candidate.state] }}
+        </button>
+      </div>
     </div>
 
     <div class="fo-ctx__bar">
@@ -564,6 +589,32 @@ defineExpose({ openPicker, closePicker });
   background: var(--fo-soft, #f5f6f8);
   color: var(--fo-ink, #1d2024);
   font-weight: 600;
+}
+
+.fo-ctx__conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--fo-border-focus, #afb7c4);
+  border-radius: 11px;
+  background: var(--fo-soft, #f5f6f8);
+}
+
+.fo-ctx__conflicts .fo-ctx__note {
+  padding: 0;
+}
+
+.fo-ctx__conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.fo-ctx__conflict b {
+  font-weight: 500;
 }
 
 .fo-ctx__warn {

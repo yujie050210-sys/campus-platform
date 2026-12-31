@@ -1,6 +1,7 @@
 /**
  * F02-03（0017）§8 T14 前端用例：
  * 工作区 / 项目切换、同项目不同会话、离线桌面、迟到响应、草稿与请求 ID 对账。
+ * 另含 Foxtrot 复核修订（P0-1、P1-1~4、P2-1~4）的回归用例。
  * 全部使用合成数据，接口按契约 §2 的形状打桩。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +21,7 @@ const authState = vi.hoisted(() => ({
 }));
 
 let requestSeq = 0;
+let idemSeq = 0;
 
 vi.mock("../api/client", () => {
   class ApiError extends Error {
@@ -39,7 +41,7 @@ vi.mock("../api/client", () => {
       requestSeq += 1;
       return `${prefix}-${requestSeq}`;
     },
-    newIdempotencyKey: () => "idem-test",
+    newIdempotencyKey: () => `idem-${++idemSeq}`,
   };
 });
 vi.mock("../stores/auth", async () => {
@@ -185,10 +187,17 @@ function backend(overrides: Record<string, ApiHandler> = {}): ApiCall[] {
       body: (options.body ?? {}) as Record<string, unknown>,
       headers: options.headers ?? {},
     });
-    const handler = overrides[`${method} ${path}`] ?? overrides[path];
+    // 键可以 `METHOD path`、仅 path，或以 `*` 结尾的前缀
+    const key = `${method} ${path}`;
+    const prefix = Object.keys(overrides).find((candidate) => candidate.endsWith("*") && key.startsWith(candidate.slice(0, -1)));
+    const handler = overrides[key] ?? overrides[path] ?? (prefix ? overrides[prefix] : undefined);
     if (handler) return handler(options);
     if (path === "/conversations?project_id=1") return { items: [projectConversation()] };
+    if (path === "/conversations?project_id=2") return { items: [projectConversation({ id: 50, project_id: 2 })] };
+    if (path === "/projects/2/sources") return { project_id: 2, revision: 2, items: [PROJECT_2_SOURCE] };
+    if (path.startsWith("/projects/2/context-options")) return { items: [], next_cursor: null };
     if (path === "/projects/1/sources") return { project_id: 1, revision: 4, items: [PROJECT_SOURCE] };
+    if (path.startsWith("/projects/1/context-options")) return { items: [], next_cursor: null };
     if (/\/conversations\/\d+\/messages\?project_id=1$/.test(path)) return { items: [] };
     return { items: [] };
   }) as never);
@@ -241,17 +250,35 @@ async function mountProject(initialPath: string): Promise<{ wrapper: ReturnType<
   return { wrapper, router };
 }
 
-async function submit(wrapper: ReturnType<typeof mount>, text: string): Promise<void> {
+/** 提交后只等微任务：请求仍在途时返回，便于测试在响应到达前切换视图。 */
+async function submitInFlight(wrapper: ReturnType<typeof mount>, text: string): Promise<void> {
   await wrapper.find("textarea.composer-input").setValue(text);
   await wrapper.find("form.composer").trigger("submit");
+  await flushPromises();
+  await flushPromises();
+}
+
+async function submit(wrapper: ReturnType<typeof mount>, text: string): Promise<void> {
+  await submitInFlight(wrapper, text);
   await settle();
 }
+
+function textareaValue(wrapper: ReturnType<typeof mount>): string {
+  return (wrapper.find("textarea.composer-input").element as HTMLTextAreaElement).value;
+}
+
+function idemKeys(calls: ApiCall[]): string[] {
+  return calls.filter((call) => call.method === "POST" && call.path === "/conversations").map((call) => call.headers["X-Idempotency-Key"]);
+}
+
+const PROJECT_2_SOURCE: ProjectSource = { kind: "file", source_id: "55", version: "9", mode: "default", title: "项目2资料" };
 
 beforeEach(() => {
   pinia = createPinia();
   setActivePinia(pinia);
   mockedApi.mockReset();
   requestSeq = 0;
+  idemSeq = 0;
   localStorage.clear();
   const auth = useAuth();
   auth.workspaceId = "ws-1";
@@ -268,6 +295,8 @@ afterEach(() => {
 });
 
 const TURN_PATH = "/conversations/36/turns?project_id=1";
+/** 刷新时按 kinds + 分页取全量候选的首页路径。 */
+const OPTIONS_ALL = "/projects/1/context-options?kinds=file%2Cpack%2Csession&limit=100";
 const QUESTION = "结合这两份资料说明申请条件。";
 
 describe("F02-03 T14 · per_turn 在线发送与对账", () => {
@@ -649,7 +678,7 @@ describe("F02-03 T14 · REVISION_CONFLICT 刷新与确认", () => {
           ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
           : { project_id: 1, revision: 5, items: [] };
       },
-      "GET /projects/1/context-options?limit=100": () => ({
+      [`GET ${OPTIONS_ALL}`]: () => ({
         items: [option({ version: "74", title: "申请规定 v2" })],
         next_cursor: null,
       }),
@@ -711,7 +740,7 @@ describe("F02-03 T14 · REVISION_CONFLICT 刷新与确认", () => {
 
   it("keeps sending forbidden when the refresh itself fails and never falls back to full-library retrieval", async () => {
     const calls = backend({
-      "GET /projects/1/context-options?limit=100": () => {
+      [`GET ${OPTIONS_ALL}`]: () => {
         throw new ApiError("INTERNAL_ERROR", "候选不可用", 500);
       },
       [`POST ${TURN_PATH}`]: () => {
@@ -771,5 +800,586 @@ describe("F02-03 O-001 / O-002 · 项目参数", () => {
     expect(callsTo(calls, "/conversations/10/messages").some((call) => call.method === "POST")).toBe(true);
     expect(calls.some((call) => call.path.includes("project_id"))).toBe(false);
     expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+  });
+});
+
+describe("F02-03 复核修订 · P0-1 发送前置切换不丢正文", () => {
+  it("keeps the submitted text in the created conversation slot when the user switches away while the conversation is being created", async () => {
+    const creating = deferred<unknown>();
+    const calls = backend({
+      "POST /conversations": () => creating.promise,
+      "POST /conversations/40/turns?project_id=1": (options) =>
+        turnOk({
+          requestId: String((options.body as { client_request_id: string }).client_request_id),
+          conversationId: 40,
+        }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, null, option({ kind: "pack", source_id: "p1", version: "d1" }), "turn");
+
+    const { wrapper, router } = await mountProject("/p/1");
+    await submitInFlight(wrapper, QUESTION);
+    expect(idemKeys(calls)).toHaveLength(1);
+
+    // 创建在途时切到另一个会话
+    await router.push("/p/1/c/37");
+    await settle();
+    creating.resolve(projectConversation({ id: 40, title: QUESTION }));
+    await settle();
+
+    // 没有发出 /turns；当前视图没有乐观消息，也没有被写入正文
+    expect(calls.filter((call) => call.path.includes("/turns"))).toHaveLength(0);
+    expect(wrapper.findAll(".message")).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe("");
+    expect(router.currentRoute.value.path).toBe("/p/1/c/37");
+    // 正文与临时槽选择都留在新建的会话槽里
+    expect(store.draftFor(store.slotKey(1, 40))).toBe(QUESTION);
+    expect(store.itemsFor(1, 40).map((item) => `${item.source_id}:${item.state}`)).toEqual(["p1:turn", "28:project"]);
+    expect(store.sessions.some((c) => c.id === 40)).toBe(true);
+
+    await router.push("/p/1/c/40");
+    await settle();
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+  });
+
+  it("returns the text to the origin conversation when a pending project-default write delays the send and the user switches away", async () => {
+    const writing = deferred<unknown>();
+    const calls = backend({ "PUT /projects/1/sources": () => writing.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    void store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "project");
+    await settle();
+    expect(callsTo(calls, "/projects/1/sources").filter((call) => call.method === "PUT")).toHaveLength(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(calls.filter((call) => call.path.includes("/turns"))).toHaveLength(0);
+
+    await router.push("/p/1/c/37");
+    await settle();
+    writing.resolve({
+      project_id: 1,
+      revision: 5,
+      items: [{ kind: "pack", source_id: "p1", version: "d1", mode: "default", title: "奖学金知识包" }],
+    });
+    await settle();
+
+    expect(calls.filter((call) => call.path.includes("/turns"))).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe("");
+    expect(store.draftFor(store.slotKey(1, 36))).toBe(QUESTION);
+
+    await router.push("/p/1/c/36");
+    await settle();
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+  });
+});
+
+describe("F02-03 复核修订 · P1-1 刷新面板离开期间完成", () => {
+  function refreshBackend(refreshing: { promise: Promise<unknown> }) {
+    let sourcesReads = 0;
+    return backend({
+      "GET /projects/1/sources": () => {
+        sourcesReads += 1;
+        return sourcesReads === 1
+          ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
+          : { project_id: 1, revision: 5, items: [] };
+      },
+      [`GET ${OPTIONS_ALL}`]: () => refreshing.promise,
+      [`POST ${TURN_PATH}`]: () => {
+        throw new ApiError("REVISION_CONFLICT", "项目版本已变化", 409);
+      },
+    });
+  }
+
+  it("lands the refresh result on the origin conversation when it completes while the user is away", async () => {
+    const refreshing = deferred<unknown>();
+    const calls = refreshBackend(refreshing);
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(true);
+
+    await router.push("/p/1/c/37");
+    await settle();
+    refreshing.resolve({ items: [option({ version: "74", title: "申请规定 v2" })], next_cursor: null });
+    await settle();
+
+    await router.push("/p/1/c/36");
+    await settle();
+    // 不停在 busy：结果按槽落盘，回到原会话即可继续确认
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(false);
+    const item = wrapper.find('[data-testid="turn-refresh-item-file:28"]');
+    expect(item.exists()).toBe(true);
+    expect(item.attributes("data-state")).toBe("updated");
+    const confirm = wrapper.find('[data-testid="turn-refresh-confirm"]');
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(true);
+    await wrapper.find('[data-testid="turn-refresh-choice-file:28-update"]').trigger("click");
+    await nextTick();
+    expect((confirm.element as HTMLButtonElement).disabled).toBe(false);
+
+    // 别的会话不受影响
+    await router.push("/p/1/c/37");
+    await settle();
+    expect(wrapper.find('[data-testid="turn-refresh-panel"]').exists()).toBe(false);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+  });
+
+  it("shows a retryable error instead of staying busy when the refresh fails while the user is away", async () => {
+    const refreshing = deferred<unknown>();
+    const calls = refreshBackend(refreshing);
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(true);
+
+    await router.push("/p/1/c/37");
+    await settle();
+    refreshing.reject(new ApiError("INTERNAL_ERROR", "候选不可用", 500));
+    await settle();
+
+    await router.push("/p/1/c/36");
+    await settle();
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="turn-refresh-error"]').text()).toContain("资料刷新失败");
+    expect(wrapper.find('[data-testid="turn-refresh-retry"]').exists()).toBe(true);
+    expect((wrapper.find('[data-testid="turn-refresh-confirm"]').element as HTMLButtonElement).disabled).toBe(true);
+
+    // 发送仍然禁止，且不回退全库检索
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+    expect(wrapper.find(".composer-error").text()).toContain("确认处理方式");
+  });
+});
+
+describe("F02-03 复核修订 · P1-2 代次变化作废在途逐轮", () => {
+  it("discards an in-flight turn response that resolves after the workspace generation changed", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({ [`POST ${TURN_PATH}`]: () => late.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "turn");
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+
+    useAuth().generation = 2;
+    await nextTick();
+    await settle();
+    expect(wrapper.find(".pending").exists()).toBe(false);
+
+    late.resolve(turnOk({ requestId: "turn-1" }));
+    await settle();
+
+    // 旧代次的回答不得重新展示，也不得留下待对账或草稿
+    expect(wrapper.text()).not.toContain("申请条件见规定第一条");
+    expect(wrapper.findAll(".message")).toHaveLength(0);
+    expect(wrapper.find('[data-testid="turn-unknown-banner"]').exists()).toBe(false);
+    expect(textareaValue(wrapper)).toBe("");
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+  });
+});
+
+describe("F02-03 复核修订 · P1-3 详情迟到不发错会话", () => {
+  it("drops a late conversation detail after switching conversations: nothing is sent", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({
+      "/conversations?project_id=1": () => ({ items: [projectConversation({ id: 37 })] }),
+      "/conversations/36?project_id=1": () => late.promise,
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    expect(callsTo(calls, "/conversations/36?project_id=1")).toHaveLength(1);
+
+    await router.push("/p/1/c/37");
+    await settle();
+    late.resolve({ conversation: projectConversation() });
+    await settle();
+
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    expect(wrapper.find(".composer-error").text()).toContain("会话已切换");
+    expect(textareaValue(wrapper)).toBe("");
+    expect(store.draftFor(store.slotKey(1, 36))).toBe(QUESTION);
+  });
+
+  it("drops a late conversation detail after switching projects: nothing is created or sent in the new project", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({
+      "/conversations?project_id=1": () => ({ items: [] }),
+      "/conversations/36?project_id=1": () => late.promise,
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    expect(callsTo(calls, "/conversations/36?project_id=1")).toHaveLength(1);
+
+    await router.push("/p/2/c/50");
+    await settle();
+    late.resolve({ conversation: projectConversation() });
+    await settle();
+
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    expect(router.currentRoute.value.path).toBe("/p/2/c/50");
+    expect(store.draftFor(store.slotKey(1, 36))).toBe(QUESTION);
+  });
+});
+
+describe("F02-03 复核修订 · P1-4 同源多版本不静默合并", () => {
+  it("refuses to send while two versions of one source are selected and submits the version the user picks", async () => {
+    let reads = 0;
+    const calls = backend({
+      "GET /projects/1/sources": () => {
+        reads += 1;
+        return reads === 1
+          ? { project_id: 1, revision: 3, items: [] }
+          : { project_id: 1, revision: 4, items: [PROJECT_SOURCE] };
+      },
+      [`POST ${TURN_PATH}`]: (options) =>
+        turnOk({ requestId: String((options.body as { client_request_id: string }).client_request_id) }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ version: "72", title: "申请规定 旧版" }), "session");
+    // 另一个窗口把项目默认更新成 v73
+    await store.reloadSources(1);
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(0);
+    expect(wrapper.find(".composer-error").text()).toContain("多个版本");
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+    expect(wrapper.find('[data-testid="context-version-conflicts"]').exists()).toBe(true);
+    // fixed v72 不被项目默认 v73 静默覆盖
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "72", mode: "fixed" }]);
+
+    await wrapper.find('[data-testid="context-version-file:28-73"]').trigger("click");
+    await nextTick();
+    expect(wrapper.find('[data-testid="context-version-conflicts"]').exists()).toBe(false);
+
+    await submit(wrapper, QUESTION);
+    const turnCalls = callsTo(calls, TURN_PATH);
+    expect(turnCalls).toHaveLength(1);
+    expect(turnCalls[0].body.sources).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
+  });
+});
+
+describe("F02-03 复核修订 · P2-1 / P2-2 / P2-3 / P2-4", () => {
+  it("P2-1: drops the one-shot 加入本轮 mark of a submitted project default after a successful turn", async () => {
+    const calls = backend({
+      [`POST ${TURN_PATH}`]: (options) =>
+        turnOk({ requestId: String((options.body as { client_request_id: string }).client_request_id) }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "session");
+    store.setOnlySelected(1, true, 36);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    expect(wrapper.find('[data-testid="context-final-count"]').text()).toContain("本轮将使用 2 项");
+    await submit(wrapper, QUESTION);
+
+    const turnCalls = callsTo(calls, TURN_PATH);
+    expect(turnCalls).toHaveLength(1);
+    expect(turnCalls[0].body.sources).toEqual([
+      { kind: "pack", source_id: "p1", version: "d1", mode: "fixed" },
+      { kind: "file", source_id: "28", version: "73", mode: "default" },
+    ]);
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(false);
+    expect(wrapper.find('[data-testid="context-final-count"]').text()).toContain("本轮将使用 1 项");
+
+    await submit(wrapper, "第二个问题");
+    const again = callsTo(calls, TURN_PATH);
+    expect(again).toHaveLength(2);
+    expect(again[1].body.sources).toEqual([{ kind: "pack", source_id: "p1", version: "d1", mode: "fixed" }]);
+  });
+
+  it("P2-2: finds a source beyond the first pages by title search before deciding it is withdrawn", async () => {
+    let sourcesReads = 0;
+    let fullPages = 0;
+    let searches = 0;
+    backend({
+      "GET /projects/1/sources": () => {
+        sourcesReads += 1;
+        return sourcesReads === 1
+          ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
+          : { project_id: 1, revision: 5, items: [] };
+      },
+      "GET /projects/1/context-options?kinds=*": () => {
+        fullPages += 1;
+        return {
+          items: [option({ source_id: `f${fullPages}`, version: "1", title: `其他资料 ${fullPages}` })],
+          next_cursor: `c${fullPages}`,
+        };
+      },
+      "GET /projects/1/context-options?q=*": () => {
+        searches += 1;
+        return { items: [option({ version: "74", title: "申请规定 v2" })], next_cursor: null };
+      },
+      [`POST ${TURN_PATH}`]: () => {
+        throw new ApiError("REVISION_CONFLICT", "项目版本已变化", 409);
+      },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+
+    expect(fullPages).toBe(20);
+    expect(searches).toBe(1);
+    // 不是「只能移除」：按标题搜到新版，交给用户确认
+    expect(wrapper.find('[data-testid="turn-refresh-item-file:28"]').attributes("data-state")).toBe("updated");
+    expect(wrapper.find('[data-testid="turn-refresh-choice-file:28-update"]').exists()).toBe(true);
+  });
+
+  it("P2-3: reuses the same creation key after a network TypeError and uses a new one only after a deterministic rejection", async () => {
+    let creates = 0;
+    const calls = backend({
+      "POST /conversations": () => {
+        creates += 1;
+        if (creates === 1) throw new TypeError("Failed to fetch");
+        if (creates === 2) throw new ApiError("VALIDATION_ERROR", "标题无效", 422);
+        return projectConversation({ id: 40, title: QUESTION });
+      },
+      "POST /conversations/40/turns?project_id=1": (options) =>
+        turnOk({
+          requestId: String((options.body as { client_request_id: string }).client_request_id),
+          conversationId: 40,
+        }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper } = await mountProject("/p/1");
+    await submit(wrapper, QUESTION);
+    expect(wrapper.find(".composer-error").text()).toContain("网络已断开");
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+
+    await submit(wrapper, QUESTION);
+    expect(wrapper.find(".composer-error").text()).toContain("标题无效");
+
+    await submit(wrapper, QUESTION);
+    const keys = idemKeys(calls);
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]); // 网络结果未知：同键重试，不重复建会话
+    expect(keys[2]).not.toBe(keys[1]); // 确定性拒绝：换新键
+    expect(callsTo(calls, "/conversations/40/turns?project_id=1")).toHaveLength(1);
+    expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+  });
+
+  it("P2-4: never preselects keep on an updated fixed source and stops offering keep after the server rejects it again", async () => {
+    let turnCount = 0;
+    let sourcesReads = 0;
+    const calls = backend({
+      "GET /projects/1/sources": () => {
+        sourcesReads += 1;
+        return { project_id: 1, revision: sourcesReads === 1 ? 4 : 5, items: [] };
+      },
+      [`GET ${OPTIONS_ALL}`]: () => ({ items: [option({ version: "74", title: "申请规定 v2" })], next_cursor: null }),
+      [`POST ${TURN_PATH}`]: (options) => {
+        turnCount += 1;
+        if (turnCount <= 2) throw new ApiError("SOURCE_UNAVAILABLE", "来源版本已变化", 409);
+        return turnOk({ requestId: String((options.body as { client_request_id: string }).client_request_id) });
+      },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ version: "72", title: "申请规定 旧版" }), "session");
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+
+    // 不预选：必须由用户明确选择
+    const keep = wrapper.find('[data-testid="turn-refresh-choice-file:28-keep"]');
+    expect(keep.exists()).toBe(true);
+    expect(keep.attributes("aria-checked")).toBe("false");
+    expect((wrapper.find('[data-testid="turn-refresh-confirm-send"]').element as HTMLButtonElement).disabled).toBe(true);
+
+    await keep.trigger("click");
+    await nextTick();
+    await wrapper.find('[data-testid="turn-refresh-confirm-send"]').trigger("click");
+    await settle();
+
+    // 保留旧版再次被服务端拒绝：不再提供「保留原版本」，避免来回循环
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(2);
+    expect(wrapper.find('[data-testid="turn-refresh-choice-file:28-keep"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="turn-refresh-choice-file:28-update"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="turn-refresh-choice-file:28-update"]').trigger("click");
+    await nextTick();
+    await wrapper.find('[data-testid="turn-refresh-confirm-send"]').trigger("click");
+    await settle();
+
+    const turnCalls = callsTo(calls, TURN_PATH);
+    expect(turnCalls).toHaveLength(3);
+    expect(turnCalls[2].body.sources).toEqual([{ kind: "file", source_id: "28", version: "74", mode: "fixed" }]);
+    expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+  });
+});
+
+describe("F02-03 待决点 · INTERNAL_ERROR 按结果未知处理", () => {
+  it("treats a 500 INTERNAL_ERROR as result-unknown: keeps the draft and reuses the original request ID to reconcile", async () => {
+    let turnCount = 0;
+    const calls = backend({
+      [`POST ${TURN_PATH}`]: (options) => {
+        turnCount += 1;
+        const body = options.body as { client_request_id: string };
+        if (turnCount === 1) throw new ApiError("INTERNAL_ERROR", "内部错误", 500);
+        return turnOk({ requestId: body.client_request_id, replayed: true });
+      },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+
+    expect(wrapper.find('[data-testid="turn-unknown-banner"]').exists()).toBe(true);
+    expect(wrapper.findAll(".message")).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+    const first = callsTo(calls, TURN_PATH)[0].body;
+
+    // 同文重试：沿用原请求号与原业务输入，不自动换键
+    await wrapper.find("form.composer").trigger("submit");
+    await settle();
+
+    const turnCalls = callsTo(calls, TURN_PATH);
+    expect(turnCalls).toHaveLength(2);
+    expect(turnCalls[1].body).toEqual(first);
+    expect(wrapper.find('[data-testid="turn-unknown-banner"]').exists()).toBe(false);
+    expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+  });
+});
+
+describe("F02-03 T14 · 项目切换", () => {
+  it("a late turn response after switching projects never writes into the new project view", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({ [`POST ${TURN_PATH}`]: () => late.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "turn");
+    await store.toggleOption(1, 36, option({ kind: "session", source_id: "31", version: "t1" }), "session");
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+
+    await router.push("/p/2/c/50");
+    await settle();
+    await store.loadProjectData(2);
+    late.resolve(turnOk({ requestId: "turn-1" }));
+    await settle();
+
+    expect(wrapper.text()).not.toContain("申请条件见规定第一条");
+    expect(wrapper.findAll(".message")).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe("");
+    // 旧项目：已提交的本轮选择清掉，会话固定保留；新项目只看到自己的资料
+    expect(store.itemsFor(1, 36).map((item) => `${item.source_id}:${item.state}`)).toEqual(["31:session"]);
+    expect(store.itemsFor(2, 50).map((item) => `${item.source_id}:${item.state}`)).toEqual(["55:project"]);
+  });
+
+  it("keeps drafts per project and drops a stale refresh panel on project switch", async () => {
+    let sourcesReads = 0;
+    const calls = backend({
+      "GET /projects/1/sources": () => {
+        sourcesReads += 1;
+        return sourcesReads === 1
+          ? { project_id: 1, revision: 4, items: [PROJECT_SOURCE] }
+          : { project_id: 1, revision: 5, items: [] };
+      },
+      [`GET ${OPTIONS_ALL}`]: () => ({ items: [option({ version: "74", title: "申请规定 v2" })], next_cursor: null }),
+      [`POST ${TURN_PATH}`]: () => {
+        throw new ApiError("REVISION_CONFLICT", "项目版本已变化", 409);
+      },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(wrapper.find('[data-testid="turn-refresh-panel"]').exists()).toBe(true);
+
+    await router.push("/p/2/c/50");
+    await settle();
+    await store.loadProjectData(2);
+    expect(wrapper.find('[data-testid="turn-refresh-panel"]').exists()).toBe(false);
+    expect(textareaValue(wrapper)).toBe("");
+    await wrapper.find("textarea.composer-input").setValue("项目2草稿");
+
+    // 回到项目 1：旧面板已作废（由服务端重新裁决），两个项目的草稿各自保留
+    await router.push("/p/1/c/36");
+    await settle();
+    expect(wrapper.find('[data-testid="turn-refresh-panel"]').exists()).toBe(false);
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+    expect(store.draftFor(store.slotKey(2, 50))).toBe("项目2草稿");
+
+    // 换项目即作废旧项目的「待确认刷新」：标记与面板都不带回；过期默认已被后端隐藏，最终清单为空时拒绝发送
+    expect(store.refreshRequired).toBe(false);
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+    expect(wrapper.find('[data-testid="turn-refresh-panel"]').exists()).toBe(false);
+    expect(wrapper.find(".composer-error").text()).toContain("本轮还没有可用资料");
+    expect(textareaValue(wrapper)).toBe(QUESTION);
+    expect(store.refreshRequired).toBe(false);
+  });
+});
+
+describe("F02-03 复核修订 · ContextPicker 三态与最终清单", () => {
+  it("shows the final list count, marks project defaults as not final under 仅用所选资料, and toggles 加入本轮", async () => {
+    const calls = backend({
+      [`POST ${TURN_PATH}`]: (options) =>
+        turnOk({ requestId: String((options.body as { client_request_id: string }).client_request_id) }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1", title: "奖学金知识包" }), "session");
+
+    const { wrapper } = await mountProject("/p/1/c/36");
+    const count = () => wrapper.find('[data-testid="context-final-count"]').text();
+    const projectChip = () => wrapper.findAll(".fo-ctx__chip").find((chip) => chip.attributes("data-kind") === "file")!;
+
+    // 关闭「仅用所选资料」：项目默认 + 会话固定都进最终清单
+    expect(count()).toContain("本轮将使用 2 项");
+    expect(projectChip().classes()).not.toContain("is-not-final");
+    expect(wrapper.find('[data-testid="context-include-file:28"]').exists()).toBe(false);
+
+    await wrapper.find('[data-testid="context-only-selected"]').trigger("click");
+    await nextTick();
+    expect(store.onlySelected(1, 36)).toBe(true);
+    expect(count()).toContain("本轮将使用 1 项");
+    expect(projectChip().classes()).toContain("is-not-final");
+
+    // 项目默认项须显式加入本轮
+    const include = wrapper.find('[data-testid="context-include-file:28"]');
+    expect(include.text()).toBe("加入本轮");
+    expect(include.attributes("aria-pressed")).toBe("false");
+    await include.trigger("click");
+    await nextTick();
+    expect(count()).toContain("本轮将使用 2 项");
+    expect(projectChip().classes()).not.toContain("is-not-final");
+    expect(wrapper.find('[data-testid="context-include-file:28"]').text()).toBe("已加入本轮");
+
+    // 取消加入：回到弱化显示，不静默提交
+    await wrapper.find('[data-testid="context-include-file:28"]').trigger("click");
+    await nextTick();
+    expect(count()).toContain("本轮将使用 1 项");
+    expect(projectChip().classes()).toContain("is-not-final");
+
+    await submit(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)[0].body.sources).toEqual([
+      { kind: "pack", source_id: "p1", version: "d1", mode: "fixed" },
+    ]);
   });
 });

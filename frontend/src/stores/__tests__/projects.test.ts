@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   listContextOptions: vi.fn(),
   listProjectConversations: vi.fn(),
   createProjectConversation: vi.fn(),
+  PROJECT_SOURCE_KINDS: ["file", "pack", "session"],
 }));
 
 /** 工作区身份可改：代次变化后旧状态必须清空。 */
@@ -48,7 +49,7 @@ beforeEach(() => {
   localStorage.clear();
   auth.workspaceId = "ws-test";
   auth.generation = 1;
-  for (const fn of Object.values(api)) fn.mockReset();
+  for (const fn of Object.values(api)) if (typeof fn === "function") fn.mockReset();
   api.listContextOptions.mockResolvedValue({ items: [], nextCursor: null, degraded: false, message: "" });
   api.listProjectConversations.mockResolvedValue([]);
 });
@@ -440,6 +441,215 @@ describe("folio projects store", () => {
 
     expect(api.replaceProjectSources).toHaveBeenLastCalledWith(1, { expected_revision: 4, sources: [] });
     expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.state}`)).toEqual(["p1:session"]);
+  });
+
+  /* ---------------- Foxtrot 复核修订（P1-4 / P2-1 / P2-2） ---------------- */
+
+  it("P1-4: a pinned version is never silently replaced by a different project default version", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "file", source_id: "28", version: "72", title: "申请规定 旧版" }), "session");
+
+    // 另一个窗口把项目默认更新成 v73：重新读取后本地固定仍是 v72
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 5,
+      items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
+    });
+    await store.reloadSources(1);
+
+    // fixed v72 保留：项目默认的 v73 不得静默覆盖它
+    expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.version}:${i.state}`)).toEqual(["28:72:session"]);
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "72", mode: "fixed" }]);
+    // 两个版本同时在最终清单里：必须由用户明确选择
+    expect(store.versionConflicts(1, 36)).toEqual([
+      {
+        key: "file:28",
+        title: "申请规定 旧版",
+        candidates: [
+          { version: "72", state: "session", mode: "fixed" },
+          { version: "73", state: "project", mode: "default" },
+        ],
+      },
+    ]);
+    // 另一个会话只有项目默认：没有冲突
+    expect(store.versionConflicts(1, 37)).toEqual([]);
+
+    store.setVersionPick(1, 36, "file:28", "73");
+    expect(store.versionConflicts(1, 36)).toEqual([]);
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
+    // 选版按槽保存，别的会话不受影响
+    expect(store.turnSources(1, 37)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
+
+    // 显式选版随状态落盘，重开后仍在
+    setActivePinia(createPinia());
+    const reopened = useProjects();
+    await reopened.loadProjectData(1);
+    expect(reopened.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
+    expect(reopened.versionConflicts(1, 36)).toEqual([]);
+  });
+
+  it("P1-4: a turn version wins over a different project default version until the user picks one", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "turn");
+
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 5,
+      items: [{ kind: "pack", source_id: "p1", version: "d2", mode: "default", title: "奖学金知识包" }],
+    });
+    await store.reloadSources(1);
+
+    expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.version}:${i.state}`)).toEqual(["p1:d1:turn"]);
+    expect(store.versionConflicts(1, 36).map((c) => c.candidates.map((x) => x.version))).toEqual([["d1", "d2"]]);
+    // 开启「仅用所选资料」且未加入本轮的项目默认项不参与本轮，不构成冲突
+    store.setOnlySelected(1, true, 36);
+    expect(store.versionConflicts(1, 36)).toEqual([]);
+
+    store.setVersionPick(1, 36, "pack:p1", "d1");
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "pack", source_id: "p1", version: "d1", mode: "default" }]);
+    // 候选都没了之后过期选版被清掉，不静默替换新版本
+    api.replaceProjectSources.mockResolvedValue({ project_id: 1, revision: 6, items: [] });
+    await store.removeItem(1, 36, "pack:p1");
+    expect(Object.values(store.versionPicks).every((picks) => Object.keys(picks).length === 0)).toBe(true);
+    expect(store.itemsFor(1, 36)).toEqual([]);
+  });
+
+  it("P2-1: clears the one-shot 加入本轮 marks of submitted project defaults after success", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 4,
+      items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
+    });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "session");
+    store.setOnlySelected(1, true, 36);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+
+    const submitted = store.turnSources(1, 36);
+    expect(submitted.map((s) => s.source_id)).toEqual(["p1", "28"]);
+    store.clearSubmittedTurn(1, 36, submitted);
+
+    // 下一轮不再自动带入；项目默认本身保持挂载
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(false);
+    expect(store.turnSources(1, 36).map((s) => s.source_id)).toEqual(["p1"]);
+    expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.state}`)).toEqual(["p1:session", "28:project"]);
+
+    // 发送期间才加入的标记不在本次提交里：保留
+    store.setDefaultIncluded(1, 36, "file:28", true);
+    store.clearSubmittedTurn(1, 36, [{ kind: "pack", source_id: "p1", version: "d1", mode: "fixed" }]);
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(true);
+  });
+
+  it("P2-2: pages through every candidate page on refresh before treating a source as withdrawn", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 4,
+      items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
+    });
+    await store.loadProjectData(1);
+
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 5, items: [] });
+    api.listContextOptions
+      .mockResolvedValueOnce({
+        items: [option({ source_id: "1", version: "v1", title: "第一页" })],
+        nextCursor: "c1",
+        degraded: false,
+        message: "",
+      })
+      .mockResolvedValueOnce({
+        items: [option({ source_id: "28", version: "74", title: "申请规定 v2" })],
+        nextCursor: null,
+        degraded: false,
+        message: "",
+      });
+
+    const fresh = await store.refreshForTurn(1);
+    expect(api.listContextOptions).toHaveBeenNthCalledWith(1, 1, { kinds: ["file", "pack", "session"], cursor: null, limit: 100 });
+    expect(api.listContextOptions).toHaveBeenNthCalledWith(2, 1, { kinds: ["file", "pack", "session"], cursor: "c1", limit: 100 });
+    expect(fresh.options.map((o) => o.source_id)).toEqual(["1", "28"]);
+    expect(fresh.revision).toBe(5);
+  });
+
+  it("P2-2: when full paging overflows, falls back to a per-title search and fails instead of guessing when a source cannot be confirmed", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+
+    const pages = Array.from({ length: 20 }, (_, index) => ({
+      items: [option({ source_id: String(index + 1), version: "v1", title: `资料${index + 1}` })],
+      nextCursor: `c${index + 1}`,
+      degraded: false,
+      message: "",
+    }));
+    api.listContextOptions.mockReset();
+    for (const page of pages) api.listContextOptions.mockResolvedValueOnce(page);
+    api.listContextOptions.mockResolvedValueOnce({
+      items: [option({ kind: "file", source_id: "28", version: "74", title: "申请规定 v2" })],
+      nextCursor: null,
+      degraded: false,
+      message: "",
+    });
+
+    const fresh = await store.refreshForTurn(1, [{ kind: "file", source_id: "28", title: "申请规定" }]);
+    expect(api.listContextOptions).toHaveBeenCalledTimes(21);
+    expect(api.listContextOptions).toHaveBeenLastCalledWith(1, { q: "申请规定", kinds: ["file"], cursor: null, limit: 100 });
+    expect(fresh.options.some((o) => o.source_id === "28")).toBe(true);
+
+    // 仍无法确认（没有标题可搜）：刷新失败，发送保持禁止，而不是给「只能移除」
+    api.listContextOptions.mockReset();
+    for (const page of pages) api.listContextOptions.mockResolvedValueOnce(page);
+    api.listContextOptions.mockResolvedValue({ items: [], nextCursor: null, degraded: false, message: "" });
+    await expect(store.refreshForTurn(1, [{ kind: "file", source_id: "99", title: "" }])).rejects.toThrow("无法完整核对");
+    await expect(store.readyRevision(1)).rejects.toThrow("请先确认刷新结果");
+  });
+
+  it("keeps sending forbidden when the confirmed PUT fails, and serializes it with default writes", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 4,
+      items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
+    });
+    await store.loadProjectData(1);
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 5, items: [] });
+    api.listContextOptions.mockResolvedValue({
+      items: [option({ kind: "file", source_id: "28", version: "74", title: "申请规定 v2" })],
+      nextCursor: null,
+      degraded: false,
+      message: "",
+    });
+    await store.refreshForTurn(1);
+
+    api.replaceProjectSources.mockRejectedValueOnce(new ApiError("REVISION_CONFLICT", "冲突", 409));
+    await expect(
+      store.applyTurnRefresh(1, 36, {
+        updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "申请规定 v2" }],
+        removes: [],
+      }),
+    ).rejects.toThrow();
+    // PUT 没成功之前不能发送
+    await expect(store.readyRevision(1)).rejects.toThrow("请先确认刷新结果");
+
+    api.replaceProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 6,
+      items: [{ kind: "file", source_id: "28", version: "74", mode: "default", title: "申请规定 v2" }],
+    });
+    await store.applyTurnRefresh(1, 36, {
+      updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "申请规定 v2" }],
+      removes: [],
+    });
+    expect(api.replaceProjectSources).toHaveBeenLastCalledWith(1, {
+      expected_revision: 5,
+      sources: [{ kind: "file", source_id: "28", version: "74", mode: "default", title: "申请规定 v2" }],
+    });
+    expect(await store.readyRevision(1)).toBe(6);
   });
 
   it("refuses to send when the project source list is degraded", async () => {

@@ -10,6 +10,7 @@
  * 供 @ 选择器在失败时继续可用。其余接口失败照常抛 ApiError，由调用方决定回退。
  */
 import { api, ApiError } from "./client";
+import { normalizeCitationId } from "./citations";
 import type { Conversation, Message, TurnPublicContext, TurnResponse } from "./types";
 
 export type ProjectSourceKind = "file" | "pack" | "session";
@@ -223,6 +224,12 @@ export interface TurnInput {
 /** 非流式逐轮生成的上限：模型生成可能超过桌面端默认 15 秒，超时按「结果未知」对账。 */
 export const TURN_TIMEOUT_MS = 180_000;
 
+/** 引用元素必须是对象且带合法编号（文档正整数或 `s-{turn_id}-{citation_no}`）；坏元素直接丢弃，不让渲染层抛错。 */
+function isCitationLike(value: unknown): boolean {
+  const r = rec(value);
+  return positiveInt(r.citation_no) !== null && normalizeCitationId(r.citation_id) !== "";
+}
+
 function parseMessage(raw: unknown, role: "user" | "assistant"): Message | null {
   const r = rec(raw);
   if (positiveInt(r.id) === null || r.role !== role || typeof r.content !== "string") return null;
@@ -234,7 +241,7 @@ function parseMessage(raw: unknown, role: "user" | "assistant"): Message | null 
     answer_status: (r.answer_status ?? null) as Message["answer_status"],
     reason_code: text(r.reason_code),
     created_at: text(r.created_at),
-    citations: Array.isArray(r.citations) ? (r.citations as Message["citations"]) : [],
+    citations: (Array.isArray(r.citations) ? r.citations.filter(isCitationLike) : []) as Message["citations"],
     feedback: (r.feedback ?? null) as Message["feedback"],
     ...(r.masked === true ? { masked: true } : {}),
     ...(typeof r.mask_reason === "string" ? { mask_reason: r.mask_reason } : {}),
