@@ -490,6 +490,22 @@ describe("folio projects store", () => {
     expect(reopened.versionConflicts(1, 36)).toEqual([]);
   });
 
+  it("P1-4: keeps the existing merge priority when the same version is both pinned and a project default", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({
+      project_id: 1,
+      revision: 4,
+      items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
+    });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "file", source_id: "28", version: "73" }), "session");
+
+    // 同版本并存：仍按项目默认展示与提交，没有冲突
+    expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.version}:${i.state}`)).toEqual(["28:73:project"]);
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
+    expect(store.versionConflicts(1, 36)).toEqual([]);
+  });
+
   it("P1-4: a turn version wins over a different project default version until the user picks one", async () => {
     const store = useProjects();
     api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });

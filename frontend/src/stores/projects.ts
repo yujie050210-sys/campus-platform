@@ -584,8 +584,9 @@ export const useProjects = defineStore("folio-projects", () => {
 
   /**
    * 合并三态：同一资料只出现一次。
-   * 版本以用户明确选定的为准；未选定时按 会话固定 > 本轮 > 项目默认 展示，
-   * 本地显式选择不被项目默认覆盖；不同版本并存由 versionConflicts 要求用户明确选择。
+   * 版本以用户明确选定的为准；未选定时同版本沿用既有优先级（项目默认 > 会话固定 > 本轮），
+   * 不同版本则 会话固定 > 本轮 > 项目默认，本地显式选择不被项目默认覆盖；
+   * 不同版本并存由 versionConflicts 要求用户明确选择。
    */
   function itemsFor(projectId: number | null, conversationId: number | null): ContextItem[] {
     if (projectId === null) return [];
@@ -605,6 +606,12 @@ export const useProjects = defineStore("folio-projects", () => {
         if (current.version !== picked && item.version === picked) merged.set(key, item);
         return;
       }
+      // 同版本并存：沿用既有合并优先级（项目默认 > 会话固定 > 本轮），不改变已有展示与提交 mode
+      if (current.version === item.version) {
+        merged.set(key, item);
+        return;
+      }
+      // 版本不同：本地显式选择（会话固定 > 本轮）不被项目默认静默覆盖
       if (STATE_RANK[item.state] > STATE_RANK[current.state]) merged.set(key, item);
     };
     for (const item of turnItems.value[slot] ?? []) consider(item);
