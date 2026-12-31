@@ -488,22 +488,33 @@ describe("folio projects store", () => {
     await reopened.loadProjectData(1);
     expect(reopened.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
     expect(reopened.versionConflicts(1, 36)).toEqual([]);
+    // 仅用所选时，之前选过的项目默认不参与本轮，不能连同固定版本一起被过滤掉。
+    reopened.setOnlySelected(1, true, 36);
+    expect(reopened.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "72", mode: "fixed" }]);
   });
 
   it("P1-4: keeps the existing merge priority when the same version is both pinned and a project default", async () => {
     const store = useProjects();
+    api.getProjectSources.mockResolvedValueOnce({ project_id: 1, revision: 3, items: [] });
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "file", source_id: "28", version: "73" }), "session");
     api.getProjectSources.mockResolvedValue({
       project_id: 1,
       revision: 4,
       items: [{ kind: "file", source_id: "28", version: "73", mode: "default", title: "申请规定" }],
     });
-    await store.loadProjectData(1);
-    await store.toggleOption(1, 36, option({ kind: "file", source_id: "28", version: "73" }), "session");
+    await store.reloadSources(1);
+    expect(store.sessionPins[store.slotKey(1, 36)]).toHaveLength(1);
 
     // 同版本并存：仍按项目默认展示与提交，没有冲突
     expect(store.itemsFor(1, 36).map((i) => `${i.source_id}:${i.version}:${i.state}`)).toEqual(["28:73:project"]);
     expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "default" }]);
     expect(store.versionConflicts(1, 36)).toEqual([]);
+    store.setOnlySelected(1, true, 36);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+    store.clearSubmittedTurn(1, 36, store.turnSources(1, 36));
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(false);
+    expect(store.turnSources(1, 36)).toEqual([{ kind: "file", source_id: "28", version: "73", mode: "fixed" }]);
   });
 
   it("P1-4: a turn version wins over a different project default version until the user picks one", async () => {
@@ -559,6 +570,51 @@ describe("folio projects store", () => {
     store.setDefaultIncluded(1, 36, "file:28", true);
     store.clearSubmittedTurn(1, 36, [{ kind: "pack", source_id: "p1", version: "d1", mode: "fixed" }]);
     expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(true);
+  });
+
+  it("discards late refresh candidates even if the new workspace has the same project ID", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    const pending = deferred<unknown>();
+    const started = deferred<void>();
+    api.listContextOptions.mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const refresh = store.refreshForTurn(1);
+    await started.promise;
+    auth.generation += 1;
+    store.resetLocal();
+    await store.loadProjectData(1);
+    pending.resolve({ items: [option()], nextCursor: null, degraded: false, message: "" });
+    await expect(refresh).rejects.toThrow();
+    expect(store.optionCache).toEqual({});
+    expect(await store.readyRevision(1)).toBe(4);
+  });
+
+  it("does not clear a new project's pending confirmation when an old refresh PUT completes", async () => {
+    const store = useProjects();
+    api.getProjectSources.mockResolvedValue({ project_id: 1, revision: 4, items: [] });
+    await store.loadProjectData(1);
+    const pending = deferred<unknown>();
+    const started = deferred<void>();
+    api.replaceProjectSources.mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const confirmation = store.applyTurnRefresh(1, 36, {
+      updates: [{ key: "file:28", kind: "file", source_id: "28", version: "74", title: "规定" }],
+      removes: [],
+    });
+    await started.promise;
+    api.getProjectSources.mockResolvedValue({ project_id: 2, revision: 1, items: [] });
+    await store.loadProjectData(2);
+    store.refreshRequired = true;
+    pending.resolve({ project_id: 1, revision: 5, items: [] });
+    await expect(confirmation).rejects.toThrow();
+    expect(store.refreshRequired).toBe(true);
+    expect(store.sourcesRevision).toBe(1);
   });
 
   it("P2-2: pages through every candidate page on refresh before treating a source as withdrawn", async () => {

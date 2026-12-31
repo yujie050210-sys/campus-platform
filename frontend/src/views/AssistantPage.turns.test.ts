@@ -804,6 +804,43 @@ describe("F02-03 O-001 / O-002 · 项目参数", () => {
 });
 
 describe("F02-03 复核修订 · P0-1 发送前置切换不丢正文", () => {
+  it("keeps a new draft starting with the submitted text while creating a conversation", async () => {
+    const creating = deferred<unknown>();
+    backend({
+      "POST /conversations": () => creating.promise,
+      "POST /conversations/40/turns?project_id=1": () => turnOk({ requestId: "turn-1", conversationId: 40 }),
+    });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1");
+    await submitInFlight(wrapper, QUESTION);
+    await wrapper.find("textarea.composer-input").setValue(QUESTION + "请给出例子。");
+    creating.resolve(projectConversation({ id: 40 }));
+    await settle();
+    expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+    expect(textareaValue(wrapper)).toBe(QUESTION + "请给出例子。");
+  });
+
+  it("keeps new input with the creating conversation and restores the destination's own draft immediately", async () => {
+    const creating = deferred<unknown>();
+    const calls = backend({ "POST /conversations": () => creating.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    store.setDraftFor(store.slotKey(1, 37), "会话37的草稿");
+    const { wrapper, router } = await mountProject("/p/1");
+    await submitInFlight(wrapper, QUESTION);
+    await wrapper.find("textarea.composer-input").setValue("下一问");
+
+    await router.push("/p/1/c/37");
+    await settle();
+    expect(textareaValue(wrapper)).toBe("会话37的草稿");
+    creating.resolve(projectConversation({ id: 40 }));
+    await settle();
+
+    expect(textareaValue(wrapper)).toBe("会话37的草稿");
+    expect(store.draftFor(store.slotKey(1, 40))).toBe(QUESTION + "\n下一问");
+    expect(calls.some((call) => call.path.includes("/turns"))).toBe(false);
+  });
+
   it("keeps the submitted text in the created conversation slot when the user switches away while the conversation is being created", async () => {
     const creating = deferred<unknown>();
     const calls = backend({
@@ -892,6 +929,25 @@ describe("F02-03 复核修订 · P1-1 刷新面板离开期间完成", () => {
     });
   }
 
+  it("updates a busy panel when the user returns before the candidates arrive", async () => {
+    const refreshing = deferred<unknown>();
+    refreshBackend(refreshing);
+    await useProjects().loadProjectData(1);
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    await router.push("/p/1/c/37");
+    await settle();
+    await router.push("/p/1/c/36");
+    await settle();
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(true);
+
+    refreshing.resolve({ items: [], next_cursor: null });
+    await settle();
+    expect(wrapper.find('[data-testid="turn-refresh-loading"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="turn-refresh-item-file:28"]').attributes("data-state")).toBe("missing");
+    expect(wrapper.get('[data-testid="turn-refresh-confirm"]').attributes("disabled")).toBeUndefined();
+  });
+
   it("lands the refresh result on the origin conversation when it completes while the user is away", async () => {
     const refreshing = deferred<unknown>();
     const calls = refreshBackend(refreshing);
@@ -957,6 +1013,27 @@ describe("F02-03 复核修订 · P1-1 刷新面板离开期间完成", () => {
 });
 
 describe("F02-03 复核修订 · P1-2 代次变化作废在途逐轮", () => {
+  it("does not add an old workspace's late creation or input to the new workspace", async () => {
+    const creating = deferred<unknown>();
+    const calls = backend({ "POST /conversations": () => creating.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1");
+    await submitInFlight(wrapper, QUESTION);
+    await wrapper.find("textarea.composer-input").setValue("旧工作区新输入");
+    useAuth().workspaceId = "ws-2";
+    store.resetLocal();
+    await store.loadProjectData(1);
+    await settle();
+    expect(textareaValue(wrapper)).toBe("");
+
+    creating.resolve(projectConversation({ id: 40 }));
+    await settle();
+    expect(store.sessions.map((item) => item.id)).toEqual([36]);
+    expect(store.draftFor(store.slotKey(1, 40))).toBe("");
+    expect(calls.some((call) => call.path.includes("/turns"))).toBe(false);
+  });
+
   it("discards an in-flight turn response that resolves after the workspace generation changed", async () => {
     const late = deferred<unknown>();
     const calls = backend({ [`POST ${TURN_PATH}`]: () => late.promise });
@@ -986,11 +1063,33 @@ describe("F02-03 复核修订 · P1-2 代次变化作废在途逐轮", () => {
 });
 
 describe("F02-03 复核修订 · P1-3 详情迟到不发错会话", () => {
+  it("ignores a mode lookup from an earlier generation even on the same route", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({
+      "/conversations?project_id=1": () => ({ items: [] }),
+      "/conversations/36?project_id=1": () => late.promise,
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    expect(callsTo(calls, "/conversations/36?project_id=1")).toHaveLength(1);
+    useAuth().generation = 2;
+    await settle();
+    await wrapper.find("textarea.composer-input").setValue("新代次草稿");
+    late.resolve({ conversation: projectConversation() });
+    await settle();
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    expect(textareaValue(wrapper)).toBe("新代次草稿");
+    expect(wrapper.find(".composer-error").exists()).toBe(false);
+  });
+
   it("drops a late conversation detail after switching conversations: nothing is sent", async () => {
     const late = deferred<unknown>();
     const calls = backend({
       "/conversations?project_id=1": () => ({ items: [projectConversation({ id: 37 })] }),
       "/conversations/36?project_id=1": () => late.promise,
+      "/conversations/37/messages?project_id=1": () => { throw new ApiError("NOT_FOUND", "会话37不可用", 404); },
     });
     const store = useProjects();
     await store.loadProjectData(1);
@@ -1001,13 +1100,35 @@ describe("F02-03 复核修订 · P1-3 详情迟到不发错会话", () => {
 
     await router.push("/p/1/c/37");
     await settle();
+    expect(wrapper.get(".composer-error").text()).toBe("会话37不可用");
     late.resolve({ conversation: projectConversation() });
     await settle();
 
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
-    expect(wrapper.find(".composer-error").text()).toContain("会话已切换");
+    expect(wrapper.get(".composer-error").text()).toBe("会话37不可用");
     expect(textareaValue(wrapper)).toBe("");
     expect(store.draftFor(store.slotKey(1, 36))).toBe(QUESTION);
+  });
+
+  it("keeps the latest route and draft when a project list arrives after a second navigation", async () => {
+    const late = deferred<unknown>();
+    const calls = backend({
+      "/conversations?project_id=2": () => late.promise,
+      "/conversations/51?project_id=2": () => ({ conversation: projectConversation({ id: 51, project_id: 2 }) }),
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper, router } = await mountProject("/p/1/c/36");
+    await router.push("/p/2/c/50");
+    await settle();
+    await router.push("/p/2/c/51");
+    await settle();
+    await wrapper.find("textarea.composer-input").setValue("会话51的草稿");
+    late.resolve({ items: [projectConversation({ id: 50, project_id: 2 })] });
+    await settle();
+    expect(router.currentRoute.value.path).toBe("/p/2/c/51");
+    expect(textareaValue(wrapper)).toBe("会话51的草稿");
+    expect(callsTo(calls, "/conversations/50/messages?project_id=2")).toHaveLength(0);
   });
 
   it("drops a late conversation detail after switching projects: nothing is created or sent in the new project", async () => {
@@ -1105,6 +1226,21 @@ describe("F02-03 复核修订 · P2-1 / P2-2 / P2-3 / P2-4", () => {
     expect(again[1].body.sources).toEqual([{ kind: "pack", source_id: "p1", version: "d1", mode: "fixed" }]);
   });
 
+  it("P2-1: preserves a default explicitly added for the next turn while the first POST is pending", async () => {
+    const pending = deferred<unknown>();
+    const calls = backend({ [`POST ${TURN_PATH}`]: () => pending.promise });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submitInFlight(wrapper, QUESTION);
+    expect(callsTo(calls, TURN_PATH)).toHaveLength(1);
+    store.setOnlySelected(1, true, 36);
+    store.setDefaultIncluded(1, 36, "file:28", true);
+    pending.resolve(turnOk({ requestId: "turn-1" }));
+    await settle();
+    expect(store.isDefaultIncluded(1, 36, "file:28")).toBe(true);
+  });
+
   it("P2-2: finds a source beyond the first pages by title search before deciding it is withdrawn", async () => {
     let sourcesReads = 0;
     let fullPages = 0;
@@ -1144,6 +1280,23 @@ describe("F02-03 复核修订 · P2-1 / P2-2 / P2-3 / P2-4", () => {
     expect(wrapper.find('[data-testid="turn-refresh-choice-file:28-update"]').exists()).toBe(true);
   });
 
+  it("P2-3: keeps an uncertain creation key within its own workspace generation", async () => {
+    const calls = backend({
+      "POST /conversations": () => { throw new ApiError("INTERNAL_ERROR", "结果未知", 500); },
+    });
+    await useProjects().loadProjectData(1);
+    const { wrapper } = await mountProject("/p/1");
+    await submit(wrapper, QUESTION);
+    await submit(wrapper, QUESTION);
+    useAuth().generation = 2;
+    await settle();
+    await submit(wrapper, QUESTION);
+    const keys = idemKeys(calls);
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
   it("P2-3: reuses the same creation key after a network TypeError and uses a new one only after a deterministic rejection", async () => {
     let creates = 0;
     const calls = backend({
@@ -1177,6 +1330,24 @@ describe("F02-03 复核修订 · P2-1 / P2-2 / P2-3 / P2-4", () => {
     expect(keys[2]).not.toBe(keys[1]); // 确定性拒绝：换新键
     expect(callsTo(calls, "/conversations/40/turns?project_id=1")).toHaveLength(1);
     expect(wrapper.findAll(".message.assistant")).toHaveLength(1);
+  });
+
+  it("P2-4: never offers a historical fixed pack after its membership changes", async () => {
+    backend({
+      "GET /projects/1/sources": () => ({ project_id: 1, revision: 4, items: [] }),
+      [`GET ${OPTIONS_ALL}`]: () => ({
+        items: [option({ kind: "pack", source_id: "p1", version: "d2" })], next_cursor: null,
+      }),
+      [`POST ${TURN_PATH}`]: () => { throw new ApiError("SOURCE_UNAVAILABLE", "来源版本已变化", 409); },
+    });
+    const store = useProjects();
+    await store.loadProjectData(1);
+    await store.toggleOption(1, 36, option({ kind: "pack", source_id: "p1", version: "d1" }), "session");
+    const { wrapper } = await mountProject("/p/1/c/36");
+    await submit(wrapper, QUESTION);
+    expect(wrapper.get('[data-testid="turn-refresh-item-pack:p1"]').attributes("data-state")).toBe("updated");
+    expect(wrapper.find('[data-testid="turn-refresh-choice-pack:p1-keep"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="turn-refresh-choice-pack:p1-update"]').attributes("aria-checked")).toBe("false");
   });
 
   it("P2-4: never preselects keep on an updated fixed source and stops offering keep after the server rejects it again", async () => {
